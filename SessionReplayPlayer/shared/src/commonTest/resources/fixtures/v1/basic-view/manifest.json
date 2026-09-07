@@ -1,0 +1,21 @@
+{
+    "fixtureId": "v1/basic-view",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "AndroidSessionReplay",
+        "recorderVersion": "0.1.0",
+        "scenario": "basic-view"
+    },
+    "replayFile": "basic-view.replay",
+    "requirements": {
+        "minimumFullSnapshots": 3,
+        "requiredEvents": [
+            "recordingStarted",
+            "click",
+            "scroll",
+            "recordingStopped"
+        ],
+        "timestampsNonDecreasing": true
+    }
+}

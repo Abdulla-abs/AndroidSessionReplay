@@ -11,6 +11,13 @@
 **/.idea/
 **/.aicodequalityrisk/
 
+# Fixture host staging (formal fixtures live under SessionReplayPlayer test resources)
+/fixtures/.generated/**
+!/fixtures/.generated/.gitkeep
+/fixtures/v1/**
+!/fixtures/v1/.gitkeep
+!/fixtures/README.md
+
 # IDE and OS files
 .DS_Store
 Thumbs.db

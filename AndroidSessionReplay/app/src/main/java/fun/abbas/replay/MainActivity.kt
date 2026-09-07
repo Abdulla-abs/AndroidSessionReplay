@@ -27,6 +27,8 @@ class MainActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tick = 0
     private var autoTickEnabled = false
+    /** When false, Start only records intentional UI changes (stable fixtures). */
+    private var autoTickOnStart = true
 
     private val autoTickRunnable = object : Runnable {
         override fun run() {
@@ -46,6 +48,8 @@ class MainActivity : AppCompatActivity() {
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
+
+        autoTickOnStart = intent.getBooleanExtra(EXTRA_AUTO_TICK, true)
 
         recorder = DefaultReplayRecorder(
             activity = this,
@@ -73,18 +77,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStart.setOnClickListener {
-            val dir = File(cacheDir, "replays").also { it.mkdirs() }
-            val result = recorder.start(
-                ReplayOutput(
-                    directory = dir,
-                    fileName = "demo-session.replay",
-                ),
-            )
+            val output = resolveReplayOutput()
+            val result = recorder.start(output)
             result.onSuccess {
-                autoTickEnabled = true
-                mainHandler.removeCallbacks(autoTickRunnable)
-                mainHandler.post(autoTickRunnable)
-                statusText.text = "Recording → ${dir.absolutePath}"
+                if (autoTickOnStart) {
+                    autoTickEnabled = true
+                    mainHandler.removeCallbacks(autoTickRunnable)
+                    mainHandler.post(autoTickRunnable)
+                }
+                statusText.text = "Recording → ${output.finalFile.absolutePath}"
             }.onFailure {
                 toast(it.message ?: "start failed")
             }
@@ -141,6 +142,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resolveReplayOutput(): ReplayOutput {
+        val fileName = intent.getStringExtra(EXTRA_REPLAY_FILE_NAME) ?: "demo-session.replay"
+        val subdir = intent.getStringExtra(EXTRA_REPLAY_SUBDIR) ?: "replays"
+        val useExternal = intent.getBooleanExtra(EXTRA_USE_EXTERNAL_FILES, false)
+        val base = if (useExternal) {
+            getExternalFilesDir(null) ?: cacheDir
+        } else {
+            cacheDir
+        }
+        val dir = File(base, subdir).also { it.mkdirs() }
+        return ReplayOutput(directory = dir, fileName = fileName)
+    }
+
+    companion object {
+        const val EXTRA_REPLAY_FILE_NAME = "replay_file_name"
+        const val EXTRA_REPLAY_SUBDIR = "replay_subdir"
+        const val EXTRA_USE_EXTERNAL_FILES = "use_external_files"
+        const val EXTRA_AUTO_TICK = "auto_tick"
     }
 
     private class DemoAdapter(

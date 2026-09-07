@@ -1,0 +1,18 @@
+{
+    "fixtureId": "v1/privacy-edit-text",
+    "checkpoints": [
+        {
+            "name": "final",
+            "positionMs": 1727,
+            "requiredNodeTexts": [],
+            "requiredNodeTypes": [
+                "editText"
+            ]
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": [
+        "secret-password",
+        "plain-secret-value"
+    ]
+}

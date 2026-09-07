@@ -1,0 +1,26 @@
+{
+    "fixtureId": "v1/pause-resume",
+    "checkpoints": [
+        {
+            "name": "before-pause",
+            "positionMs": 731,
+            "requiredNodeTexts": [
+                "Dynamic text: 0"
+            ],
+            "requiredNodeTypes": []
+        },
+        {
+            "name": "after-resume",
+            "positionMs": 1793,
+            "requiredNodeTexts": [
+                "Dynamic text: 0"
+            ],
+            "requiredNodeTypes": []
+        }
+    ],
+    "requiredEventTypes": [
+        "recordingPaused",
+        "recordingResumed"
+    ],
+    "forbiddenPlainTexts": []
+}

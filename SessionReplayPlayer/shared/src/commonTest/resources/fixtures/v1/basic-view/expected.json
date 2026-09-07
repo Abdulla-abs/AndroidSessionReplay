@@ -1,0 +1,26 @@
+{
+    "fixtureId": "v1/basic-view",
+    "checkpoints": [
+        {
+            "name": "initial",
+            "positionMs": 0,
+            "requiredNodeTexts": [
+                "Dynamic text: 0"
+            ],
+            "requiredNodeTypes": []
+        },
+        {
+            "name": "after-text-change",
+            "positionMs": 652,
+            "requiredNodeTexts": [
+                "Dynamic text: 1"
+            ],
+            "requiredNodeTypes": []
+        }
+    ],
+    "requiredEventTypes": [
+        "click",
+        "scroll"
+    ],
+    "forbiddenPlainTexts": []
+}

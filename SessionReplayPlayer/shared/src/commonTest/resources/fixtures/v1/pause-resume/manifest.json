@@ -1,0 +1,21 @@
+{
+    "fixtureId": "v1/pause-resume",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "AndroidSessionReplay",
+        "recorderVersion": "0.1.0",
+        "scenario": "pause-resume"
+    },
+    "replayFile": "pause-resume.replay",
+    "requirements": {
+        "minimumFullSnapshots": 3,
+        "requiredEvents": [
+            "recordingStarted",
+            "recordingPaused",
+            "recordingResumed",
+            "recordingStopped"
+        ],
+        "timestampsNonDecreasing": true
+    }
+}
