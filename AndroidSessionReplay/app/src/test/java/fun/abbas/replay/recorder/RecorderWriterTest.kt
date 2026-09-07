@@ -300,20 +300,23 @@ class RecordingTaskQueueTest {
     }
 
     @Test
-    fun shutdownDoesNotRequireQueueSlot() {
-        val queue = RecordingTaskQueue(capacity = 1)
+    fun tracksPeakAndRejectedCriticalCount() {
+        val queue = RecordingTaskQueue(capacity = 2)
         assertEquals(
             OfferResult.Accepted,
-            queue.offer(RecorderTask.Event("recordingStarted", 0, critical = true)),
+            queue.offer(RecorderTask.Event("a", 0, critical = true)),
         )
-        queue.requestShutdown()
-        assertTrue(queue.isShutdownRequested())
+        assertEquals(
+            OfferResult.Accepted,
+            queue.offer(RecorderTask.Event("b", 1, critical = true)),
+        )
+        assertEquals(2, queue.peak)
         assertEquals(
             OfferResult.RejectedCritical,
-            queue.offer(RecorderTask.Event("recordingStopped", 1, critical = true)),
+            queue.offer(RecorderTask.Event("c", 2, critical = true)),
         )
-        val first = queue.poll(100)
-        assertTrue(first is RecorderTask.Event)
-        assertNull(queue.poll(50))
+        assertEquals(1L, queue.rejectedCriticalCount)
+        assertEquals(2, queue.size)
+        assertEquals(2, queue.peak)
     }
 }

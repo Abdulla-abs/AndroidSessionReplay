@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.capture
 
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
@@ -7,6 +8,7 @@ import android.view.Window
 import androidx.recyclerview.widget.RecyclerView
 import `fun`.abbas.replay.recorder.internal.OfferResult
 import `fun`.abbas.replay.recorder.internal.RecorderTask
+import `fun`.abbas.replay.recorder.internal.RecordingPerformanceMetrics
 import `fun`.abbas.replay.recorder.internal.RecordingTaskQueue
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -28,6 +30,7 @@ class WindowCaptureSession(
     private val isRecording: () -> Boolean,
     private val elapsedMs: () -> Long,
     private val onCriticalRejected: () -> Unit,
+    private val metrics: RecordingPerformanceMetrics? = null,
 ) {
     private val decorView: View = window.decorView
     private var lastSignature: Long? = null
@@ -82,8 +85,8 @@ class WindowCaptureSession(
     fun captureFullSnapshot(critical: Boolean): Boolean {
         if (!isRecording() && !critical) return true
         val timestampMs = elapsedMs()
-        val tree = capture.capture(decorView, screenId)
-        lastSignature = ViewTreeSignature.compute(decorView, privacyMask)
+        val tree = timedCapture()
+        lastSignature = timedSignature()
         lastFullSnapshotMs = timestampMs
         lastSampleMs = timestampMs
         return offerTask(
@@ -97,27 +100,46 @@ class WindowCaptureSession(
 
     private fun onPreDraw() {
         if (!isRecording()) return
-        val now = elapsedMs()
-        if (now - lastSampleMs < sampleIntervalMs) return
+        val preDrawStartNs = SystemClock.elapsedRealtimeNanos()
+        try {
+            val now = elapsedMs()
+            if (now - lastSampleMs < sampleIntervalMs) return
 
-        val signature = ViewTreeSignature.compute(decorView, privacyMask)
-        val periodicDue = now - lastFullSnapshotMs >= fullSnapshotIntervalMs
-        val changed = lastSignature == null || signature != lastSignature
-        if (!changed && !periodicDue) return
+            val signature = timedSignature()
+            val periodicDue = now - lastFullSnapshotMs >= fullSnapshotIntervalMs
+            val changed = lastSignature == null || signature != lastSignature
+            if (!changed && !periodicDue) return
 
-        lastSampleMs = now
-        lastSignature = signature
-        val tree = capture.capture(decorView, screenId)
-        if (periodicDue) {
-            lastFullSnapshotMs = now
+            lastSampleMs = now
+            lastSignature = signature
+            val tree = timedCapture()
+            if (periodicDue) {
+                lastFullSnapshotMs = now
+            }
+            offerTask(
+                RecorderTask.FullSnapshot(
+                    timestampMs = now,
+                    tree = tree,
+                    critical = periodicDue,
+                ),
+            )
+        } finally {
+            metrics?.preDraw?.record(SystemClock.elapsedRealtimeNanos() - preDrawStartNs)
         }
-        offerTask(
-            RecorderTask.FullSnapshot(
-                timestampMs = now,
-                tree = tree,
-                critical = periodicDue,
-            ),
-        )
+    }
+
+    private fun timedSignature(): Long {
+        val startNs = SystemClock.elapsedRealtimeNanos()
+        val signature = ViewTreeSignature.compute(decorView, privacyMask)
+        metrics?.signature?.record(SystemClock.elapsedRealtimeNanos() - startNs)
+        return signature
+    }
+
+    private fun timedCapture(): CapturedTree {
+        val startNs = SystemClock.elapsedRealtimeNanos()
+        val tree = capture.capture(decorView, screenId)
+        metrics?.capture?.record(SystemClock.elapsedRealtimeNanos() - startNs)
+        return tree
     }
 
     private fun handleTouch(event: MotionEvent) {
@@ -226,6 +248,7 @@ class WindowCaptureSession(
         return when (queue.offer(task)) {
             OfferResult.Accepted, OfferResult.DroppedSample -> true
             OfferResult.RejectedCritical -> {
+                metrics?.noteRejectedCritical()
                 onCriticalRejected()
                 false
             }

@@ -6,5 +6,10 @@ import `fun`.abbas.session_replay_player.replay.source.ReplaySource
 interface ReplayDecoder {
     fun decode(json: String): Result<ReplayDocument>
 
-    fun decode(source: ReplaySource): Result<ReplayDocument> = decode(source.readText())
+    fun decode(source: ReplaySource): Result<ReplayDocument> =
+        try {
+            decode(source.readText())
+        } catch (error: ReplayDecodeError) {
+            Result.failure(error)
+        }
 }

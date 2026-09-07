@@ -6,9 +6,19 @@ import kotlinx.serialization.json.Json
 
 class JsonReplayDecoder(
     private val json: Json = defaultJson,
+    private val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
 ) : ReplayDecoder {
 
     override fun decode(json: String): Result<ReplayDocument> {
+        val utf8Bytes = json.encodeToByteArray().size.toLong()
+        if (utf8Bytes > maxFileBytes) {
+            return Result.failure(
+                ReplayDecodeError.LimitExceeded(
+                    "JSON size $utf8Bytes exceeds maxFileBytes=$maxFileBytes",
+                ),
+            )
+        }
+
         val document = try {
             this.json.decodeFromString(ReplayDocument.serializer(), json)
         } catch (error: SerializationException) {
@@ -36,5 +46,8 @@ class JsonReplayDecoder(
             isLenient = false
             classDiscriminator = "type"
         }
+
+        /** Matches recorder default; oversized fixtures must fail fast. */
+        const val DEFAULT_MAX_FILE_BYTES: Long = 32L * 1024L * 1024L
     }
 }

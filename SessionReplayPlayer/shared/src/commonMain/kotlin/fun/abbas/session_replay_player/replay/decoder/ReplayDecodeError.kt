@@ -33,4 +33,7 @@ sealed class ReplayDecodeError(message: String) : Exception(message) {
     )
 
     data object NoFullSnapshot : ReplayDecodeError("Replay contains no Full Snapshot")
+
+    class LimitExceeded(val reason: String) :
+        ReplayDecodeError("Replay limit exceeded: $reason")
 }

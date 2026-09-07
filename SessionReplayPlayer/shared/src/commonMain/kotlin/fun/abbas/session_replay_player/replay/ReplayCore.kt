@@ -39,6 +39,7 @@ object ReplayCore {
         is ReplayDecodeError.DiffApplyError ->
             "Diff frame ${error.frameIndex} operation ${error.operationIndex}: ${error.reason}"
         is ReplayDecodeError.NoFullSnapshot -> "Replay has no Full Snapshot"
+        is ReplayDecodeError.LimitExceeded -> "Replay limit exceeded: ${error.reason}"
         else -> error.message ?: "Unknown replay error"
     }
 }

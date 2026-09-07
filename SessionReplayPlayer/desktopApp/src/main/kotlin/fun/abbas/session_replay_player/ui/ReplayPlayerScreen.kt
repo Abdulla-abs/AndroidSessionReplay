@@ -24,7 +24,12 @@ import `fun`.abbas.session_replay_player.player.model.PlayerAction
 import `fun`.abbas.session_replay_player.player.model.PlayerEvent
 import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
 import `fun`.abbas.session_replay_player.player.viewmodel.ReplayPlayerViewModel
+import `fun`.abbas.session_replay_player.replay.ReplayCore
+import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
+import `fun`.abbas.session_replay_player.replay.decoder.ReplayDecodeError
 import `fun`.abbas.session_replay_player.replay.resource.createJvmReplayResourceLoader
+import `fun`.abbas.session_replay_player.replay.source.ReplaySource
+import `fun`.abbas.session_replay_player.replay.source.fromFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -43,7 +48,10 @@ fun ReplayPlayerScreen(
                     val picked = DesktopReplayFilePicker.pickReplayFile() ?: return@collect
                     val contentResult = runCatching {
                         withContext(Dispatchers.IO) {
-                            picked.file.readText(Charsets.UTF_8)
+                            ReplaySource.fromFile(
+                                file = picked.file,
+                                maxFileBytes = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
+                            ).readText()
                         }
                     }
                     contentResult.fold(
@@ -56,11 +64,11 @@ fun ReplayPlayerScreen(
                             )
                         },
                         onFailure = { error ->
-                            viewModel.onAction(
-                                PlayerAction.LoadFailed(
-                                    message = "Failed to read file: ${error.message ?: "unknown error"}",
-                                ),
-                            )
+                            val message = when (error) {
+                                is ReplayDecodeError -> ReplayCore.mapErrorMessage(error)
+                                else -> "Failed to read file: ${error.message ?: "unknown error"}"
+                            }
+                            viewModel.onAction(PlayerAction.LoadFailed(message = message))
                         },
                     )
                 }

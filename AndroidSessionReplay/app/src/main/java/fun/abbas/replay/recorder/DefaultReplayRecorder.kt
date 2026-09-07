@@ -15,6 +15,7 @@ import `fun`.abbas.replay.recorder.capture.ViewTreeCapture
 import `fun`.abbas.replay.recorder.capture.WindowCaptureSession
 import `fun`.abbas.replay.recorder.internal.OfferResult
 import `fun`.abbas.replay.recorder.internal.RecorderTask
+import `fun`.abbas.replay.recorder.internal.RecordingPerformanceMetrics
 import `fun`.abbas.replay.recorder.internal.RecordingTaskQueue
 import `fun`.abbas.replay.recorder.writer.AtomicReplayFileWriter
 import `fun`.abbas.replay.recorder.writer.RecordingSessionBuffer
@@ -53,6 +54,7 @@ class DefaultReplayRecorder(
     private var identityMap: ViewIdentityMap? = null
     private var writerThread: Thread? = null
     private var pendingFinalize: PendingFinalize? = null
+    private var metrics: RecordingPerformanceMetrics? = null
     private val writerFailure = AtomicReference<Throwable?>(null)
 
     override fun start(output: ReplayOutput): Result<Unit> = synchronized(lock) {
@@ -74,7 +76,11 @@ class DefaultReplayRecorder(
             passwordPlaceholder = config.passwordPlaceholder,
         )
         val capture = ViewTreeCapture(identityMap, privacyMask)
-        val queue = RecordingTaskQueue(config.queueCapacity)
+        val metrics = RecordingPerformanceMetrics(queueCapacity = config.queueCapacity)
+        val queue = RecordingTaskQueue(
+            capacity = config.queueCapacity,
+            onSizeChanged = { metrics.noteQueueSize(it) },
+        )
         val buffer = RecordingSessionBuffer(TimelineNormalizer(config.maxDurationMs))
         writerFailure.set(null)
         pendingFinalize = null
@@ -85,11 +91,12 @@ class DefaultReplayRecorder(
         this.queue = queue
         this.buffer = buffer
         this.identityMap = identityMap
+        this.metrics = metrics
         this.header = buildHeader(activity)
 
         writerThread = Thread(
             {
-                runWriterLoop(queue, buffer)
+                runWriterLoop(queue, buffer, metrics)
             },
             "replay-recorder-writer",
         ).also { it.start() }
@@ -110,6 +117,7 @@ class DefaultReplayRecorder(
             isRecording = { stateValue == RecorderState.Recording },
             elapsedMs = ::elapsedMs,
             onCriticalRejected = { abortForQueueOverflow() },
+            metrics = metrics,
         )
         this.session = session
 
@@ -183,6 +191,7 @@ class DefaultReplayRecorder(
             ?: return Result.failure(RecorderError.WriteFailed("Missing recording id"))
 
         val durationMs = elapsedMs()
+        val finalizeStartedAtNs = SystemClock.elapsedRealtimeNanos()
         try {
             session?.captureFullSnapshot(critical = true)
             enqueueEvent("recordingStopped", critical = true)
@@ -195,6 +204,7 @@ class DefaultReplayRecorder(
                 header = header,
                 recordingId = recordingId,
                 durationMs = durationMs,
+                finalizeStartedAtNs = finalizeStartedAtNs,
                 onComplete = onComplete,
             )
             queue.requestShutdown()
@@ -205,6 +215,7 @@ class DefaultReplayRecorder(
     private fun runWriterLoop(
         queue: RecordingTaskQueue,
         buffer: RecordingSessionBuffer,
+        metrics: RecordingPerformanceMetrics,
     ) {
         try {
             while (true) {
@@ -213,34 +224,45 @@ class DefaultReplayRecorder(
                     if (queue.isShutdownRequested()) {
                         val remaining = ArrayList<RecorderTask>()
                         queue.drainTo(remaining)
-                        applyTasks(buffer, remaining)
+                        applyTasks(buffer, remaining, metrics)
                         break
                     }
                     continue
                 }
-                applyTask(buffer, task)
+                applyTask(buffer, task, metrics)
             }
         } catch (error: Exception) {
             writerFailure.compareAndSet(null, error)
             buffer.markFailed(error.message ?: "Writer loop failed", error)
         } finally {
-            completeFinalize(queue, buffer)
+            completeFinalize(queue, buffer, metrics)
         }
     }
 
-    private fun applyTasks(buffer: RecordingSessionBuffer, tasks: List<RecorderTask>) {
+    private fun applyTasks(
+        buffer: RecordingSessionBuffer,
+        tasks: List<RecorderTask>,
+        metrics: RecordingPerformanceMetrics,
+    ) {
         for (task in tasks) {
-            applyTask(buffer, task)
+            applyTask(buffer, task, metrics)
         }
     }
 
-    private fun applyTask(buffer: RecordingSessionBuffer, task: RecorderTask) {
+    private fun applyTask(
+        buffer: RecordingSessionBuffer,
+        task: RecorderTask,
+        metrics: RecordingPerformanceMetrics,
+    ) {
         when (task) {
-            is RecorderTask.FullSnapshot -> buffer.addFullSnapshot(
-                timestampMs = task.timestampMs,
-                screenId = task.tree.screenId,
-                nodes = task.tree.nodes,
-            )
+            is RecorderTask.FullSnapshot -> {
+                buffer.addFullSnapshot(
+                    timestampMs = task.timestampMs,
+                    screenId = task.tree.screenId,
+                    nodes = task.tree.nodes,
+                )
+                metrics.noteFullSnapshot()
+            }
 
             is RecorderTask.Event -> buffer.addEvent(task.type, task.timestampMs, task.payload)
         }
@@ -249,6 +271,7 @@ class DefaultReplayRecorder(
     private fun completeFinalize(
         queue: RecordingTaskQueue,
         buffer: RecordingSessionBuffer,
+        metrics: RecordingPerformanceMetrics,
     ) {
         val pending = synchronized(lock) { pendingFinalize }
         if (pending == null) {
@@ -272,6 +295,12 @@ class DefaultReplayRecorder(
                 else -> {
                     val document = buffer.buildDocument(pending.header)
                     AtomicReplayFileWriter(config.maxFileBytes).write(document, pending.output).map { file ->
+                        metrics.mergeQueuePeak(queue.peak)
+                        metrics.mergeRejectedCriticalCount(queue.rejectedCriticalCount)
+                        metrics.setFinalizeTimeMs(
+                            ((SystemClock.elapsedRealtimeNanos() - pending.finalizeStartedAtNs) / 1_000_000L)
+                                .coerceAtLeast(0L),
+                        )
                         ReplayFile(
                             recordingId = pending.recordingId,
                             file = file,
@@ -279,6 +308,7 @@ class DefaultReplayRecorder(
                             frameCount = buffer.frameCount,
                             eventCount = buffer.eventCount,
                             droppedSampleCount = queue.droppedSampleCount,
+                            performance = metrics.buildSummary(),
                         )
                     }
                 }
@@ -311,13 +341,17 @@ class DefaultReplayRecorder(
         ) {
             OfferResult.Accepted -> true
             OfferResult.DroppedSample -> true
-            OfferResult.RejectedCritical -> false
+            OfferResult.RejectedCritical -> {
+                metrics?.noteRejectedCritical()
+                false
+            }
         }
     }
 
     private fun abortForQueueOverflow() = synchronized(lock) {
         writerFailure.compareAndSet(null, RecorderError.QueueOverflow())
         buffer?.markFailed("Critical recorder task rejected: queue full")
+        metrics?.noteRejectedCritical()
         if (stateValue == RecorderState.Recording || stateValue == RecorderState.Paused) {
             stateValue = RecorderState.Stopped
             session?.stop()
@@ -358,6 +392,7 @@ class DefaultReplayRecorder(
         identityMap = null
         writerThread = null
         pendingFinalize = null
+        metrics = null
         output = null
         header = null
         recordingId = null
@@ -368,6 +403,7 @@ class DefaultReplayRecorder(
         val header: ReplayHeader,
         val recordingId: String,
         val durationMs: Long,
+        val finalizeStartedAtNs: Long,
         val onComplete: (Result<ReplayFile>) -> Unit,
     )
 }

@@ -9,4 +9,5 @@ data class ReplayFile(
     val frameCount: Int,
     val eventCount: Int,
     val droppedSampleCount: Long,
+    val performance: RecordingPerformanceSummary? = null,
 )

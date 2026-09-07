@@ -39,6 +39,7 @@ sealed interface OfferResult {
  */
 class RecordingTaskQueue(
     private val capacity: Int,
+    private val onSizeChanged: ((Int) -> Unit)? = null,
 ) {
     init {
         require(capacity > 0) { "capacity must be > 0" }
@@ -47,18 +48,30 @@ class RecordingTaskQueue(
     private val lock = Any()
     private val deque = ArrayDeque<RecorderTask>(capacity)
     private val droppedSamples = AtomicLong(0)
+    private val rejectedCritical = AtomicLong(0)
+    private var peakSize = 0
 
     @Volatile
     private var shutdownRequested = false
 
     val droppedSampleCount: Long get() = droppedSamples.get()
 
+    val rejectedCriticalCount: Long get() = rejectedCritical.get()
+
+    val peak: Int
+        get() = synchronized(lock) { peakSize }
+
     val size: Int
         get() = synchronized(lock) { deque.size }
 
     fun offer(task: RecorderTask): OfferResult = synchronized(lock) {
         if (shutdownRequested) {
-            return if (task.critical) OfferResult.RejectedCritical else OfferResult.DroppedSample
+            return if (task.critical) {
+                rejectedCritical.incrementAndGet()
+                OfferResult.RejectedCritical
+            } else {
+                OfferResult.DroppedSample
+            }
         }
         if (!task.critical) {
             if (deque.size >= capacity) {
@@ -66,12 +79,14 @@ class RecordingTaskQueue(
                 return OfferResult.DroppedSample
             }
             deque.addLast(task)
+            noteSizeLocked()
             (lock as Object).notifyAll()
             return OfferResult.Accepted
         }
 
         if (deque.size < capacity) {
             deque.addLast(task)
+            noteSizeLocked()
             (lock as Object).notifyAll()
             return OfferResult.Accepted
         }
@@ -88,11 +103,21 @@ class RecordingTaskQueue(
             }
         }
         if (!evicted) {
+            rejectedCritical.incrementAndGet()
             return OfferResult.RejectedCritical
         }
         deque.addLast(task)
+        noteSizeLocked()
         (lock as Object).notifyAll()
         return OfferResult.Accepted
+    }
+
+    private fun noteSizeLocked() {
+        val current = deque.size
+        if (current > peakSize) {
+            peakSize = current
+        }
+        onSizeChanged?.invoke(current)
     }
 
     fun requestShutdown() = synchronized(lock) {
@@ -124,6 +149,7 @@ class RecordingTaskQueue(
 
     fun clear() = synchronized(lock) {
         deque.clear()
+        peakSize = 0
         shutdownRequested = false
         (lock as Object).notifyAll()
     }
