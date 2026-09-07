@@ -1,0 +1,7 @@
+TEAM_ID=
+
+PRODUCT_NAME=SessionReplayPlayer
+PRODUCT_BUNDLE_IDENTIFIER=fun.abbas.session_replay_player.SessionReplayPlayer$(TEAM_ID)
+
+CURRENT_PROJECT_VERSION=1
+MARKETING_VERSION=1.0

@@ -1,0 +1,14 @@
+{
+  "format": "android-session-replay",
+  "version": 99,
+  "header": {
+    "createdAtMs": 1710000000000,
+    "screenWidthPx": 1080,
+    "screenHeightPx": 2400,
+    "density": 3.0,
+    "orientation": "portrait",
+    "recorderVersion": "0.1.0"
+  },
+  "frames": [],
+  "events": []
+}

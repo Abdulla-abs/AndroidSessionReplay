@@ -1,0 +1,57 @@
+# Format Compatibility Policy
+
+## Current version
+
+当前唯一冻结格式为：
+
+```text
+format = android-session-replay
+version = 1
+```
+
+权威定义见 [REPLAY_FORMAT_V1.md](REPLAY_FORMAT_V1.md)。
+
+## Reader policy
+
+Player：
+
+- 严格检查 `format` 和 `version`。
+- 忽略未知可选字段。
+- 对未知 Diff 操作延迟到 apply 阶段处理，以便当前 segment 可恢复。
+- 不允许把未知字段推断为已有字段。
+
+## Writer policy
+
+Recorder：
+
+- 只能输出已经在 v1 文档中定义的字段和操作。
+- 不得输出超过默认资源限制的文件。
+- 输出前必须保证 frames/events 时间戳有序。
+- 输出前必须保证节点树通过双向关系、环和可达性校验。
+
+## Versioning
+
+以下变更必须升级主版本：
+
+- 改变字段含义
+- 删除必填字段
+- 改变时间戳单位
+- 改变 Diff 应用语义
+- 改变 Full Snapshot 恢复语义
+- 改变资源字节完整性规则
+
+以下变更可以保持 v1：
+
+- 新增可选元数据字段
+- 新增可忽略的 Event 类型
+- 新增 Player 可以安全跳过的诊断字段
+
+## Test fixtures
+
+每次格式变更都必须更新：
+
+- 最小 Full Snapshot fixture
+- Diff fixture
+- Screenshot/resource fixture
+- 非法文件 fixture
+- 兼容性测试

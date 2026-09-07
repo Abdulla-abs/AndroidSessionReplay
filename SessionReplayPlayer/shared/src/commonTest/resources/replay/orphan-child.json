@@ -1,0 +1,45 @@
+{
+  "format": "android-session-replay",
+  "version": 1,
+  "header": {
+    "createdAtMs": 1710000000000,
+    "screenWidthPx": 1080,
+    "screenHeightPx": 2400,
+    "density": 3.0,
+    "orientation": "portrait",
+    "recorderVersion": "0.1.0"
+  },
+  "frames": [
+    {
+      "type": "full",
+      "timestampMs": 0,
+      "nodes": [
+        {
+          "id": 1,
+          "parentId": null,
+          "type": "container",
+          "left": 0,
+          "top": 0,
+          "right": 10,
+          "bottom": 10,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "children": []
+        },
+        {
+          "id": 2,
+          "parentId": 1,
+          "type": "text",
+          "left": 0,
+          "top": 0,
+          "right": 5,
+          "bottom": 5,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "children": []
+        }
+      ]
+    }
+  ],
+  "events": []
+}

@@ -1,0 +1,20 @@
+package `fun`.abbas.replay.recorder.api
+
+import java.io.File
+
+/**
+ * Where the final `.replay` file should be written.
+ * A temporary sibling file is used until validation succeeds.
+ */
+data class ReplayOutput(
+    val directory: File,
+    val fileName: String = "session.replay",
+) {
+    init {
+        require(fileName.isNotBlank()) { "fileName must not be blank" }
+        require(fileName.endsWith(".replay")) { "fileName must end with .replay" }
+    }
+
+    val finalFile: File get() = File(directory, fileName)
+    val tempFile: File get() = File(directory, "$fileName.tmp")
+}

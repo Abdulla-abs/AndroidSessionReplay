@@ -1,0 +1,130 @@
+package `fun`.abbas.replay.recorder.internal
+
+import `fun`.abbas.replay.recorder.capture.CapturedTree
+import kotlinx.serialization.json.JsonElement
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicLong
+
+sealed interface RecorderTask {
+    /** Lifecycle / forced full snapshots must not be silently dropped. */
+    val critical: Boolean
+
+    data class FullSnapshot(
+        val timestampMs: Long,
+        val tree: CapturedTree,
+        override val critical: Boolean,
+    ) : RecorderTask
+
+    data class Event(
+        val type: String,
+        val timestampMs: Long,
+        val payload: JsonElement? = null,
+        override val critical: Boolean = true,
+    ) : RecorderTask
+}
+
+sealed interface OfferResult {
+    data object Accepted : OfferResult
+    data object DroppedSample : OfferResult
+    data object RejectedCritical : OfferResult
+}
+
+/**
+ * Truly capacity-bounded queue between main-thread capture and the background writer.
+ *
+ * - Non-critical tasks are dropped when full.
+ * - Critical tasks try to free space by evicting the oldest non-critical task.
+ * - If the queue is full of critical tasks, critical offer fails ([OfferResult.RejectedCritical]).
+ * - Shutdown is signaled separately so it cannot block or grow the queue.
+ */
+class RecordingTaskQueue(
+    private val capacity: Int,
+) {
+    init {
+        require(capacity > 0) { "capacity must be > 0" }
+    }
+
+    private val lock = Any()
+    private val deque = ArrayDeque<RecorderTask>(capacity)
+    private val droppedSamples = AtomicLong(0)
+
+    @Volatile
+    private var shutdownRequested = false
+
+    val droppedSampleCount: Long get() = droppedSamples.get()
+
+    val size: Int
+        get() = synchronized(lock) { deque.size }
+
+    fun offer(task: RecorderTask): OfferResult = synchronized(lock) {
+        if (shutdownRequested) {
+            return if (task.critical) OfferResult.RejectedCritical else OfferResult.DroppedSample
+        }
+        if (!task.critical) {
+            if (deque.size >= capacity) {
+                droppedSamples.incrementAndGet()
+                return OfferResult.DroppedSample
+            }
+            deque.addLast(task)
+            (lock as Object).notifyAll()
+            return OfferResult.Accepted
+        }
+
+        if (deque.size < capacity) {
+            deque.addLast(task)
+            (lock as Object).notifyAll()
+            return OfferResult.Accepted
+        }
+
+        val iterator = deque.iterator()
+        var evicted = false
+        while (iterator.hasNext()) {
+            val existing = iterator.next()
+            if (!existing.critical) {
+                iterator.remove()
+                droppedSamples.incrementAndGet()
+                evicted = true
+                break
+            }
+        }
+        if (!evicted) {
+            return OfferResult.RejectedCritical
+        }
+        deque.addLast(task)
+        (lock as Object).notifyAll()
+        return OfferResult.Accepted
+    }
+
+    fun requestShutdown() = synchronized(lock) {
+        shutdownRequested = true
+        (lock as Object).notifyAll()
+    }
+
+    /**
+     * @return next task, or `null` when shutdown was requested and the queue is empty.
+     */
+    fun poll(timeoutMs: Long): RecorderTask? = synchronized(lock) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (deque.isEmpty()) {
+            if (shutdownRequested) return null
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0L) return null
+            (lock as Object).wait(remaining)
+        }
+        return deque.removeFirst()
+    }
+
+    fun drainTo(destination: MutableCollection<RecorderTask>) = synchronized(lock) {
+        while (deque.isNotEmpty()) {
+            destination.add(deque.removeFirst())
+        }
+    }
+
+    fun isShutdownRequested(): Boolean = shutdownRequested
+
+    fun clear() = synchronized(lock) {
+        deque.clear()
+        shutdownRequested = false
+        (lock as Object).notifyAll()
+    }
+}

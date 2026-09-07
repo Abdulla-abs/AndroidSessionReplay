@@ -1,0 +1,386 @@
+package `fun`.abbas.session_replay_player.player.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import `fun`.abbas.session_replay_player.player.EventWindow
+import `fun`.abbas.session_replay_player.player.hitTest
+import `fun`.abbas.session_replay_player.player.model.PlayerAction
+import `fun`.abbas.session_replay_player.player.model.PlayerEvent
+import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
+import `fun`.abbas.session_replay_player.player.model.PlayerSettings
+import `fun`.abbas.session_replay_player.player.model.PlayerUiState
+import `fun`.abbas.session_replay_player.player.timeline.PlaybackClock
+import `fun`.abbas.session_replay_player.player.unreachableNodeIds
+import `fun`.abbas.session_replay_player.replay.ReplayCore
+import `fun`.abbas.session_replay_player.replay.model.ReplayResource
+import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.resource.ReplayPlaceholders
+import `fun`.abbas.session_replay_player.replay.resource.ReplayResourceLoader
+import `fun`.abbas.session_replay_player.replay.resource.ResourceLoadState
+import `fun`.abbas.session_replay_player.replay.timeline.FullSnapshotTimeline
+import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class ReplayPlayerViewModel(
+    private val resourceLoader: ReplayResourceLoader? = null,
+) : ViewModel() {
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val eventsChannel = Channel<PlayerEvent>(Channel.BUFFERED)
+    val events = eventsChannel.receiveAsFlow()
+
+    private val clock = PlaybackClock()
+    private var timeline: FullSnapshotTimeline? = null
+    private var resourcesById: Map<String, ReplayResource> = emptyMap()
+    private var playbackJob: Job? = null
+    private var loadJob: Job? = null
+    private var loadGeneration: Long = 0L
+    private var lastStructureRevision: Long? = null
+    private val resourceJobs = HashMap<String, Job>()
+    private val monotonic = TimeSource.Monotonic
+    private var originMark: TimeSource.Monotonic.ValueTimeMark = monotonic.markNow()
+
+    fun onAction(action: PlayerAction) {
+        when (action) {
+            PlayerAction.OpenFile -> viewModelScope.launch {
+                eventsChannel.send(PlayerEvent.RequestOpenFile)
+            }
+            is PlayerAction.FileSelected -> loadFile(action.sourceName, action.content)
+            is PlayerAction.LoadFailed -> failLoad(action.message)
+            PlayerAction.Play -> play()
+            PlayerAction.Pause -> pause()
+            PlayerAction.Stop -> stop()
+            is PlayerAction.SeekTo -> seekTo(action.positionMs)
+            PlayerAction.SeekStarted -> clock.beginSeek()
+            PlayerAction.SeekEnded -> {
+                clock.endSeek(nowRealtimeMs())
+                if (clock.isPlaying) ensurePlaybackLoop()
+            }
+            is PlayerAction.SetSpeed -> {
+                clock.setSpeed(action.speed)
+                _state.update { it.copy(speed = clock.speed) }
+            }
+            PlayerAction.ToggleBounds -> _state.update { current ->
+                val showBounds = !current.showBounds
+                current.copy(
+                    showBounds = showBounds,
+                    unreachableNodeIds = if (showBounds) {
+                        current.currentState?.unreachableNodeIds().orEmpty()
+                    } else {
+                        emptyList()
+                    },
+                    selectedNodeId = if (showBounds) current.selectedNodeId else null,
+                )
+            }
+            PlayerAction.ToggleEvents -> _state.update { it.copy(showEvents = !it.showEvents) }
+            PlayerAction.ToggleScreenshotBase -> _state.update {
+                it.copy(showScreenshotBase = !it.showScreenshotBase)
+            }
+            PlayerAction.ToggleStructuredOverlay -> _state.update {
+                it.copy(showStructuredOverlay = !it.showStructuredOverlay)
+            }
+            PlayerAction.DismissRecoveryWarning -> _state.update { it.copy(recoveryWarning = null) }
+            is PlayerAction.SelectNode -> _state.update { it.copy(selectedNodeId = action.nodeId) }
+            is PlayerAction.SelectAtSource -> selectAtSource(action.x, action.y)
+        }
+    }
+
+    private fun failLoad(message: String) {
+        loadJob?.cancel()
+        loadGeneration += 1
+        playbackJob?.cancel()
+        cancelAllResourceJobs()
+        clock.pause()
+        timeline = null
+        resourcesById = emptyMap()
+        lastStructureRevision = null
+        clock.reset(0)
+        _state.update {
+            it.copy(
+                loadState = PlayerLoadState.Failed(message),
+                positionMs = 0,
+                isPlaying = false,
+                isCompleted = false,
+                currentState = null,
+                selectedNodeId = null,
+                unreachableNodeIds = emptyList(),
+                resourceStates = emptyMap(),
+                recoveryWarning = null,
+            )
+        }
+    }
+
+    private fun loadFile(sourceName: String, content: String) {
+        loadJob?.cancel()
+        playbackJob?.cancel()
+        cancelAllResourceJobs()
+        clock.pause()
+        timeline = null
+        resourcesById = emptyMap()
+        lastStructureRevision = null
+        val generation = ++loadGeneration
+        _state.update {
+            PlayerUiState(
+                loadState = PlayerLoadState.Loading,
+                speed = it.speed,
+                showBounds = it.showBounds,
+                showEvents = it.showEvents,
+                showScreenshotBase = it.showScreenshotBase,
+                showStructuredOverlay = it.showStructuredOverlay,
+            )
+        }
+
+        loadJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                when {
+                    content.isBlank() -> Result.failure(IllegalArgumentException("Replay file is empty"))
+                    else -> ReplayCore.timelineOf(content)
+                }
+            }
+            if (generation != loadGeneration) return@launch
+
+            result.fold(
+                onSuccess = { loaded ->
+                    if (generation != loadGeneration) return@fold
+                    timeline = loaded
+                    resourcesById = loaded.resources.associateBy { it.id }
+                    clock.reset(loaded.durationMs)
+                    originMark = monotonic.markNow()
+                    val resolved = loaded.resolveAt(0).getOrNull()
+                    lastStructureRevision = resolved?.structureRevisionMs
+                    _state.update {
+                        it.copy(
+                            loadState = PlayerLoadState.Ready(
+                                durationMs = loaded.durationMs,
+                                sourceName = sourceName,
+                                screenWidthPx = loaded.header.screenWidthPx,
+                                screenHeightPx = loaded.header.screenHeightPx,
+                            ),
+                            positionMs = 0,
+                            isPlaying = false,
+                            isCompleted = false,
+                            currentState = resolved?.state,
+                            selectedNodeId = null,
+                            unreachableNodeIds = resolved?.state?.unreachableNodeIds().orEmpty(),
+                            resourceStates = emptyMap(),
+                            recoveryWarning = resolved?.recoveryWarning,
+                        )
+                    }
+                    ensureResourcesFor(resolved?.state)
+                },
+                onFailure = { error ->
+                    if (generation != loadGeneration) return@fold
+                    timeline = null
+                    resourcesById = emptyMap()
+                    lastStructureRevision = null
+                    clock.reset(0)
+                    _state.update {
+                        it.copy(
+                            loadState = PlayerLoadState.Failed(mapLoadError(error)),
+                            positionMs = 0,
+                            isPlaying = false,
+                            isCompleted = false,
+                            currentState = null,
+                            selectedNodeId = null,
+                            unreachableNodeIds = emptyList(),
+                            resourceStates = emptyMap(),
+                            recoveryWarning = null,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun play() {
+        if (_state.value.loadState !is PlayerLoadState.Ready) return
+        clock.play(nowRealtimeMs())
+        _state.update { it.copy(isPlaying = clock.isPlaying, isCompleted = false) }
+        ensurePlaybackLoop()
+        publishPosition(clock.positionMs, force = true)
+    }
+
+    private fun pause() {
+        clock.pause()
+        playbackJob?.cancel()
+        _state.update { it.copy(isPlaying = false) }
+    }
+
+    private fun stop() {
+        clock.stop()
+        playbackJob?.cancel()
+        _state.update { it.copy(isPlaying = false, isCompleted = false) }
+        publishPosition(0, force = true)
+    }
+
+    private fun seekTo(positionMs: Long) {
+        if (_state.value.loadState !is PlayerLoadState.Ready) return
+        clock.seekTo(positionMs)
+        val completed = clock.positionMs >= clock.durationMs && clock.durationMs > 0
+        _state.update {
+            it.copy(
+                isPlaying = clock.isPlaying,
+                isCompleted = completed,
+            )
+        }
+        if (!clock.isPlaying) {
+            playbackJob?.cancel()
+        }
+        publishPosition(clock.positionMs, force = true)
+    }
+
+    private fun selectAtSource(x: Double, y: Double) {
+        val hit = _state.value.currentState?.hitTest(x, y)
+        _state.update { it.copy(selectedNodeId = hit?.id) }
+    }
+
+    private fun ensurePlaybackLoop() {
+        if (playbackJob?.isActive == true) return
+        playbackJob = viewModelScope.launch {
+            while (isActive && clock.isPlaying) {
+                val tick = clock.tick(nowRealtimeMs())
+                publishPosition(tick.positionMs)
+                if (tick.completed) {
+                    _state.update { it.copy(isPlaying = false, isCompleted = true) }
+                    break
+                }
+                delay(PlayerSettings.PLAYBACK_TICK_MS)
+            }
+        }
+    }
+
+    private fun publishPosition(positionMs: Long, force: Boolean = false) {
+        val loaded = timeline ?: return
+        val prev = _state.value
+        if (!force &&
+            positionMs == prev.positionMs &&
+            clock.isPlaying == prev.isPlaying
+        ) {
+            return
+        }
+
+        val resolved = loaded.resolveAt(positionMs).getOrNull()
+        val revision = resolved?.structureRevisionMs
+        val previousState = prev.currentState
+        val replayState = if (
+            resolved != null &&
+            revision != null &&
+            revision == lastStructureRevision &&
+            previousState != null &&
+            previousState.nodes.isNotEmpty()
+        ) {
+            previousState.copy(
+                timestampMs = positionMs,
+                visibleEvents = loaded.eventsUpTo(positionMs),
+                screenshotResourceId = resolved.state.screenshotResourceId,
+            )
+        } else {
+            lastStructureRevision = revision
+            resolved?.state
+        }
+
+        _state.update {
+            it.copy(
+                positionMs = positionMs,
+                isPlaying = clock.isPlaying,
+                currentState = replayState,
+                unreachableNodeIds = if (it.showBounds) {
+                    replayState?.unreachableNodeIds().orEmpty()
+                } else {
+                    emptyList()
+                },
+                recoveryWarning = resolved?.recoveryWarning ?: it.recoveryWarning,
+            )
+        }
+        ensureResourcesFor(replayState)
+    }
+
+    private fun ensureResourcesFor(replayState: ReplayState?) {
+        val loader = resourceLoader ?: return
+        if (replayState == null) return
+
+        val needed = LinkedHashSet<String>()
+        replayState.screenshotResourceId?.let { needed += it }
+        replayState.nodes.values.forEach { node ->
+            node.resourceId?.let { needed += it }
+        }
+
+        // Cancel obsolete loads.
+        val obsolete = resourceJobs.keys.filter { it !in needed }
+        obsolete.forEach { id ->
+            resourceJobs.remove(id)?.cancel()
+        }
+
+        needed.forEach { id ->
+            val existing = _state.value.resourceStates[id]
+            if (existing is ResourceLoadState.Ready || existing is ResourceLoadState.Loading) {
+                return@forEach
+            }
+            if (resourceJobs[id]?.isActive == true) return@forEach
+
+            val resource = resourcesById[id]
+            if (resource == null) {
+                _state.update {
+                    it.copy(
+                        resourceStates = it.resourceStates + (
+                            id to ResourceLoadState.Failed("missing resource $id")
+                            ),
+                    )
+                }
+                return@forEach
+            }
+
+            _state.update {
+                it.copy(resourceStates = it.resourceStates + (id to ResourceLoadState.Loading))
+            }
+            val generation = loadGeneration
+            resourceJobs[id] = viewModelScope.launch(Dispatchers.Default) {
+                val result = runCatching { loader.load(resource) }
+                if (generation != loadGeneration) return@launch
+                _state.update { current ->
+                    val nextState = result.fold(
+                        onSuccess = { ResourceLoadState.Ready(it) },
+                        onFailure = {
+                            ResourceLoadState.Failed(it.message ?: "load failed")
+                        },
+                    )
+                    // Keep placeholder image available via Failed; canvas draws FAILED bitmap.
+                    current.copy(resourceStates = current.resourceStates + (id to nextState))
+                }
+            }
+        }
+    }
+
+    private fun cancelAllResourceJobs() {
+        resourceJobs.values.forEach { it.cancel() }
+        resourceJobs.clear()
+    }
+
+    private fun nowRealtimeMs(): Long = originMark.elapsedNow().inWholeMilliseconds
+
+    private fun mapLoadError(error: Throwable): String = when {
+        error.message?.contains("empty", ignoreCase = true) == true -> "Empty replay file"
+        else -> ReplayCore.mapErrorMessage(error)
+    }
+
+    /** Events currently shown in the overlay for the active position. */
+    fun visibleOverlayEvents() =
+        EventWindow.filterVisible(
+            events = timeline?.events.orEmpty(),
+            positionMs = _state.value.positionMs,
+        )
+
+    fun placeholderImage() = ReplayPlaceholders.FAILED
+}
