@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -224,18 +226,13 @@ fun EventListPanel(
                     listState.animateScrollToItem(scrollTo)
                 }
             }
-            LazyColumn(
-                state = listState,
-                modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(items, key = { it.index }) { item ->
-                    EventListRow(
-                        item = item,
-                        onClick = { onJumpToEvent(item.index) },
-                    )
+            Row(modifier = modifier.fillMaxSize()) {
+                LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    items(items, key = { it.index }) { item ->
+                        EventListRow(item = item, onClick = { onJumpToEvent(item.index) })
+                    }
                 }
+                VerticalScrollbar(adapter = rememberScrollbarAdapter(listState), modifier = Modifier.fillMaxHeight().padding(start = 4.dp))
             }
         }
     }

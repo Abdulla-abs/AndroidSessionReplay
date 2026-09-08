@@ -2,6 +2,7 @@ package `fun`.abbas.session_replay_player.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -99,23 +100,14 @@ fun PlaybackControls(
             Text("Stop")
         }
 
-        TextButton(
-            onClick = { speedMenuOpen = true },
-            enabled = ready,
-            modifier = Modifier.testTag(PlayerUiTags.SPEED),
-        ) {
-            Text("${formatSpeed(state.speed)} ▾")
-        }
-        DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
-            PlayerSettings.playbackSpeeds.forEach { speed ->
-                DropdownMenuItem(
-                    text = { Text(formatSpeed(speed)) },
-                    onClick = {
-                        onSpeed(speed)
-                        speedMenuOpen = false
-                    },
-                    modifier = Modifier.testTag(PlayerUiTags.speedOption(speed)),
-                )
+        Box {
+            TextButton(onClick = { speedMenuOpen = true }, enabled = ready, modifier = Modifier.testTag(PlayerUiTags.SPEED)) {
+                Text("${formatSpeed(state.speed)} ▾")
+            }
+            DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
+                PlayerSettings.playbackSpeeds.forEach { speed ->
+                    DropdownMenuItem(text = { Text(formatSpeed(speed)) }, onClick = { onSpeed(speed); speedMenuOpen = false }, modifier = Modifier.testTag(PlayerUiTags.speedOption(speed)))
+                }
             }
         }
 

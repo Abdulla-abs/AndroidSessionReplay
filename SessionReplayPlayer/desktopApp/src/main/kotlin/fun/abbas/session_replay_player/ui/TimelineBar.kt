@@ -56,29 +56,6 @@ fun TimelineBar(
                     .height(4.dp)
                     .background(Color(0xFF444444)),
             )
-            if (durationMs > 0L) {
-                timelineMarkers.forEach { marker ->
-                    val fraction = (marker.timestampMs.toFloat() / durationMs).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset(x = trackWidth * fraction - 1.5.dp)
-                            .width(3.dp)
-                            .height(14.dp)
-                            .background(frameMarkerColor(marker.kind), RoundedCornerShape(1.dp)),
-                    )
-                }
-                events.forEach { event ->
-                    val fraction = (event.timestampMs.toFloat() / durationMs).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset(x = trackWidth * fraction - 2.dp)
-                            .size(4.dp)
-                            .background(eventMarkerColor(event.type), CircleShape),
-                    )
-                }
-            }
             Slider(
                 value = progress,
                 onValueChange = { value ->
@@ -97,6 +74,17 @@ fun TimelineBar(
                     .fillMaxWidth()
                     .align(Alignment.Center),
             )
+            // Keep event/frame markers visible above the slider track.
+            if (durationMs > 0L) {
+                timelineMarkers.forEach { marker ->
+                    val fraction = (marker.timestampMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                    Box(Modifier.align(Alignment.CenterStart).offset(x = trackWidth * fraction - 1.5.dp).width(3.dp).height(14.dp).background(frameMarkerColor(marker.kind), RoundedCornerShape(1.dp)))
+                }
+                events.forEach { event ->
+                    val fraction = (event.timestampMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                    Box(Modifier.align(Alignment.CenterStart).offset(x = trackWidth * fraction - 2.dp).size(4.dp).background(eventMarkerColor(event.type), CircleShape))
+                }
+            }
         }
 
         Row(
