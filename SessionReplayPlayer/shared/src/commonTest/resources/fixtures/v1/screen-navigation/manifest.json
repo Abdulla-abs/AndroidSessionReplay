@@ -1,0 +1,22 @@
+{
+    "fixtureId": "v1/screen-navigation",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "AndroidSessionReplay",
+        "recorderVersion": "0.1.0",
+        "scenario": "screen-navigation"
+    },
+    "replayFile": "screen-navigation.replay",
+    "requirements": {
+        "minimumFullSnapshots": 4,
+        "requiredEvents": [
+            "recordingStarted",
+            "activityChanged",
+            "recordingStopped"
+        ],
+        "timestampsNonDecreasing": true,
+        "minimumDiffFrames": 0,
+        "minimumScreenshotFrames": 0
+    }
+}

@@ -1,0 +1,22 @@
+{
+    "fixtureId": "v1/recycler-scroll",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "AndroidSessionReplay",
+        "recorderVersion": "0.1.0",
+        "scenario": "recycler-scroll"
+    },
+    "replayFile": "recycler-scroll.replay",
+    "requirements": {
+        "minimumFullSnapshots": 3,
+        "requiredEvents": [
+            "recordingStarted",
+            "scroll",
+            "recordingStopped"
+        ],
+        "timestampsNonDecreasing": true,
+        "minimumDiffFrames": 0,
+        "minimumScreenshotFrames": 0
+    }
+}

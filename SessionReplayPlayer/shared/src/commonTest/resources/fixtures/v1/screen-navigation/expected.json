@@ -1,0 +1,36 @@
+{
+    "fixtureId": "v1/screen-navigation",
+    "checkpoints": [
+        {
+            "name": "home",
+            "positionMs": 1,
+            "requiredNodeTexts": [
+                "Screen: Home"
+            ],
+            "requiredNodeTypes": [],
+            "requiredScreenId": "MainActivity"
+        },
+        {
+            "name": "detail",
+            "positionMs": 1046,
+            "requiredNodeTexts": [
+                "Screen: Detail"
+            ],
+            "requiredNodeTypes": [],
+            "requiredScreenId": "DetailActivity"
+        },
+        {
+            "name": "home-return",
+            "positionMs": 2290,
+            "requiredNodeTexts": [
+                "Screen: Home"
+            ],
+            "requiredNodeTypes": [],
+            "requiredScreenId": "MainActivity"
+        }
+    ],
+    "requiredEventTypes": [
+        "activityChanged"
+    ],
+    "forbiddenPlainTexts": []
+}

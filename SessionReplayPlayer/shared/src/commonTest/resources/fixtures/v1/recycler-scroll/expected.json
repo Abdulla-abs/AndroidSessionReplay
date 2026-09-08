@@ -1,0 +1,27 @@
+{
+    "fixtureId": "v1/recycler-scroll",
+    "checkpoints": [
+        {
+            "name": "initial-list",
+            "positionMs": 4,
+            "requiredNodeTexts": [
+                "Item 1"
+            ],
+            "requiredNodeTypes": [],
+            "requiredScreenId": "MainActivity"
+        },
+        {
+            "name": "after-scroll",
+            "positionMs": 1455,
+            "requiredNodeTexts": [
+                "Item 20"
+            ],
+            "requiredNodeTypes": [],
+            "requiredScreenId": "MainActivity"
+        }
+    ],
+    "requiredEventTypes": [
+        "scroll"
+    ],
+    "forbiddenPlainTexts": []
+}

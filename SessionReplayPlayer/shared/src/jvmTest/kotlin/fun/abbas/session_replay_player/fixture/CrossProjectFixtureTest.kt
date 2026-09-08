@@ -9,7 +9,13 @@ class CrossProjectFixtureTest {
     @Test
     fun committedV1FixturesPassDecoderTimelineAndExpected() {
         val ran = runner.runAllFromClasspath("fixtures/v1")
-        val expected = listOf("basic-view", "pause-resume", "privacy-edit-text")
+        val expected = listOf(
+            "basic-view",
+            "pause-resume",
+            "privacy-edit-text",
+            "recycler-scroll",
+            "screen-navigation",
+        )
         for (name in expected) {
             assertTrue(
                 name in ran,
