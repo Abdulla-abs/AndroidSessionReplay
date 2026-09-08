@@ -18,6 +18,18 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtimeCompose)
 
     implementation(libs.compose.uiToolingPreview)
+
+    testImplementation(compose.desktop.uiTestJUnit4)
+    testImplementation(compose.desktop.currentOs)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
+}
+
+// Reuse shared v1 fixtures (device + synthetic) for desktop Compose UI tests.
+sourceSets {
+    named("test") {
+        resources.srcDir(project(":shared").file("src/commonTest/resources"))
+    }
 }
 
 compose.desktop {

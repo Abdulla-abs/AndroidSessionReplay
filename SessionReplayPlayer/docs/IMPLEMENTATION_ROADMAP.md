@@ -27,7 +27,7 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
   - 非法文件负向测试（IllegalReplayFixtureTest）。
   - Replay Format v1 兼容性规则见 FORMAT_COMPATIBILITY.md。
   - Desktop Compose UI 自动化：:desktopApp:test（ReplayPlayerComposeUiTest）覆盖打开/播放暂停/帧步进/时间轴/倍速/事件跳转/画布选节点/检查器/Recovery·Screenshot 状态。
-  - 待办：时间轴图例、节点首次/末次出现、当前帧 JSON 导出 → 然后进入阶段 D。
+  - 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧/异常恢复）。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）。
 
 ## 3. 产品边界

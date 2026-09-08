@@ -9,9 +9,12 @@ import `fun`.abbas.session_replay_player.player.model.PlayerEvent
 import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
 import `fun`.abbas.session_replay_player.player.model.PlayerSettings
 import `fun`.abbas.session_replay_player.player.model.PlayerUiState
+import `fun`.abbas.session_replay_player.player.model.buildTimelineAnalysis
 import `fun`.abbas.session_replay_player.player.timeline.PlaybackClock
 import `fun`.abbas.session_replay_player.player.unreachableNodeIds
 import `fun`.abbas.session_replay_player.replay.ReplayCore
+import `fun`.abbas.session_replay_player.replay.export.toPrettyJson
+import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 import `fun`.abbas.session_replay_player.replay.model.ReplayResource
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
 import `fun`.abbas.session_replay_player.replay.resource.ReplayPlaceholders
@@ -19,6 +22,7 @@ import `fun`.abbas.session_replay_player.replay.resource.ReplayResourceLoader
 import `fun`.abbas.session_replay_player.replay.resource.ResourceLoadState
 import `fun`.abbas.session_replay_player.replay.timeline.FullSnapshotTimeline
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +38,7 @@ import kotlinx.coroutines.withContext
 
 class ReplayPlayerViewModel(
     private val resourceLoader: ReplayResourceLoader? = null,
+    private val loadDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -62,7 +67,10 @@ class ReplayPlayerViewModel(
             PlayerAction.Play -> play()
             PlayerAction.Pause -> pause()
             PlayerAction.Stop -> stop()
+            PlayerAction.PreviousFrame -> stepFrame(previous = true)
+            PlayerAction.NextFrame -> stepFrame(previous = false)
             is PlayerAction.SeekTo -> seekTo(action.positionMs)
+            is PlayerAction.JumpToEvent -> jumpToEvent(action.eventIndex)
             PlayerAction.SeekStarted -> clock.beginSeek()
             PlayerAction.SeekEnded -> {
                 clock.endSeek(nowRealtimeMs())
@@ -81,7 +89,6 @@ class ReplayPlayerViewModel(
                     } else {
                         emptyList()
                     },
-                    selectedNodeId = if (showBounds) current.selectedNodeId else null,
                 )
             }
             PlayerAction.ToggleEvents -> _state.update { it.copy(showEvents = !it.showEvents) }
@@ -94,6 +101,20 @@ class ReplayPlayerViewModel(
             PlayerAction.DismissRecoveryWarning -> _state.update { it.copy(recoveryWarning = null) }
             is PlayerAction.SelectNode -> _state.update { it.copy(selectedNodeId = action.nodeId) }
             is PlayerAction.SelectAtSource -> selectAtSource(action.x, action.y)
+            PlayerAction.CopyCurrentFrameJson -> copyCurrentFrameJson()
+        }
+    }
+
+    private fun copyCurrentFrameJson() {
+        viewModelScope.launch {
+            val snapshot = _state.value
+            val replayState = snapshot.currentState
+            if (replayState == null || !snapshot.isReady) {
+                eventsChannel.send(PlayerEvent.FrameJsonUnavailable("No frame loaded"))
+                return@launch
+            }
+            val json = replayState.toPrettyJson(snapshot.frameKind)
+            eventsChannel.send(PlayerEvent.FrameJsonReady(json))
         }
     }
 
@@ -114,10 +135,19 @@ class ReplayPlayerViewModel(
                 isPlaying = false,
                 isCompleted = false,
                 currentState = null,
+                frameKind = ReplayFrameKind.None,
+                activeFullSnapshotTimestampMs = null,
+                structureRevisionMs = null,
+                canGoPreviousFrame = false,
+                canGoNextFrame = false,
+                events = emptyList(),
+                selectedEventIndex = null,
                 selectedNodeId = null,
                 unreachableNodeIds = emptyList(),
                 resourceStates = emptyMap(),
                 recoveryWarning = null,
+                timelineMarkers = emptyList(),
+                nodeAppearances = emptyMap(),
             )
         }
     }
@@ -143,7 +173,7 @@ class ReplayPlayerViewModel(
         }
 
         loadJob = viewModelScope.launch {
-            val result = withContext(Dispatchers.Default) {
+            val result = withContext(loadDispatcher) {
                 when {
                     content.isBlank() -> Result.failure(IllegalArgumentException("Replay file is empty"))
                     else -> ReplayCore.timelineOf(content)
@@ -160,6 +190,7 @@ class ReplayPlayerViewModel(
                     originMark = monotonic.markNow()
                     val resolved = loaded.resolveAt(0).getOrNull()
                     lastStructureRevision = resolved?.structureRevisionMs
+                    val analysis = loaded.buildTimelineAnalysis()
                     _state.update {
                         it.copy(
                             loadState = PlayerLoadState.Ready(
@@ -172,6 +203,15 @@ class ReplayPlayerViewModel(
                             isPlaying = false,
                             isCompleted = false,
                             currentState = resolved?.state,
+                            frameKind = resolved?.frameKind ?: ReplayFrameKind.None,
+                            activeFullSnapshotTimestampMs = resolved?.activeFullSnapshotTimestampMs,
+                            structureRevisionMs = resolved?.structureRevisionMs,
+                            canGoPreviousFrame = loaded.previousFrameTimestamp(0) != null,
+                            canGoNextFrame = loaded.nextFrameTimestamp(0) != null,
+                            events = loaded.events,
+                            timelineMarkers = analysis.markers,
+                            nodeAppearances = analysis.nodeAppearances,
+                            selectedEventIndex = null,
                             selectedNodeId = null,
                             unreachableNodeIds = resolved?.state?.unreachableNodeIds().orEmpty(),
                             resourceStates = emptyMap(),
@@ -193,6 +233,15 @@ class ReplayPlayerViewModel(
                             isPlaying = false,
                             isCompleted = false,
                             currentState = null,
+                            frameKind = ReplayFrameKind.None,
+                            activeFullSnapshotTimestampMs = null,
+                            structureRevisionMs = null,
+                            canGoPreviousFrame = false,
+                            canGoNextFrame = false,
+                            events = emptyList(),
+                            timelineMarkers = emptyList(),
+                            nodeAppearances = emptyMap(),
+                            selectedEventIndex = null,
                             selectedNodeId = null,
                             unreachableNodeIds = emptyList(),
                             resourceStates = emptyMap(),
@@ -223,6 +272,27 @@ class ReplayPlayerViewModel(
         playbackJob?.cancel()
         _state.update { it.copy(isPlaying = false, isCompleted = false) }
         publishPosition(0, force = true)
+    }
+
+    private fun stepFrame(previous: Boolean) {
+        if (_state.value.loadState !is PlayerLoadState.Ready) return
+        val loaded = timeline ?: return
+        val target = if (previous) {
+            loaded.previousFrameTimestamp(clock.positionMs)
+        } else {
+            loaded.nextFrameTimestamp(clock.positionMs)
+        } ?: return
+        pause()
+        _state.update { it.copy(selectedEventIndex = null) }
+        seekTo(target)
+    }
+
+    private fun jumpToEvent(eventIndex: Int) {
+        if (_state.value.loadState !is PlayerLoadState.Ready) return
+        val event = _state.value.events.getOrNull(eventIndex) ?: return
+        pause()
+        _state.update { it.copy(selectedEventIndex = eventIndex) }
+        seekTo(event.timestampMs)
     }
 
     private fun seekTo(positionMs: Long) {
@@ -292,10 +362,19 @@ class ReplayPlayerViewModel(
         }
 
         _state.update {
+            val retainedSelection = it.selectedNodeId?.takeIf { id ->
+                replayState?.nodes?.containsKey(id) == true
+            }
             it.copy(
                 positionMs = positionMs,
                 isPlaying = clock.isPlaying,
                 currentState = replayState,
+                frameKind = resolved?.frameKind ?: ReplayFrameKind.None,
+                activeFullSnapshotTimestampMs = resolved?.activeFullSnapshotTimestampMs,
+                structureRevisionMs = resolved?.structureRevisionMs,
+                canGoPreviousFrame = loaded.previousFrameTimestamp(positionMs) != null,
+                canGoNextFrame = loaded.nextFrameTimestamp(positionMs) != null,
+                selectedNodeId = retainedSelection,
                 unreachableNodeIds = if (it.showBounds) {
                     replayState?.unreachableNodeIds().orEmpty()
                 } else {
@@ -346,7 +425,7 @@ class ReplayPlayerViewModel(
                 it.copy(resourceStates = it.resourceStates + (id to ResourceLoadState.Loading))
             }
             val generation = loadGeneration
-            resourceJobs[id] = viewModelScope.launch(Dispatchers.Default) {
+            resourceJobs[id] = viewModelScope.launch(loadDispatcher) {
                 val result = runCatching { loader.load(resource) }
                 if (generation != loadGeneration) return@launch
                 _state.update { current ->

@@ -1,0 +1,268 @@
+package `fun`.abbas.session_replay_player.ui
+
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import `fun`.abbas.session_replay_player.player.model.PlayerAction
+import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
+import `fun`.abbas.session_replay_player.player.renderer.ReplayCoordinateMapper
+import `fun`.abbas.session_replay_player.player.viewmodel.ReplayPlayerViewModel
+import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+
+/**
+ * Desktop Compose UI automation for the primary analysis loop.
+ * Loads fixtures via [PlayerAction.FileSelected] (no Swing file picker).
+ */
+@OptIn(ExperimentalTestApi::class)
+class ReplayPlayerComposeUiTest {
+
+    @Test
+    fun openReplayShowsSourceAndReadyControls() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+
+        loadFixture(viewModel, "basic-view")
+        waitUntilReady(viewModel)
+
+        onNodeWithTag(PlayerUiTags.SOURCE_NAME).assertTextEquals("basic-view.replay")
+        onNodeWithTag(PlayerUiTags.PLAY).assertIsEnabled()
+        onNodeWithTag(PlayerUiTags.NEXT_FRAME).assertIsEnabled()
+        onNodeWithTag(PlayerUiTags.FRAME_STATUS).assertTextContains("Full", substring = true)
+        onNodeWithTag(PlayerUiTags.CANVAS).assertIsDisplayed()
+        onNodeWithTag(PlayerUiTags.TIMELINE).assertIsDisplayed()
+        onNodeWithTag(PlayerUiTags.ANALYSIS_PANEL).assertIsDisplayed()
+        onNodeWithTag(PlayerUiTags.TIMELINE_LEGEND).assertIsDisplayed()
+    }
+
+    @Test
+    fun playPauseTogglesControlLabel() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "basic-view")
+        waitUntilReady(viewModel)
+
+        onNodeWithTag(PlayerUiTags.PLAY).performClick()
+        waitForIdle()
+        assertTrue(viewModel.state.value.isPlaying)
+        onNodeWithTag(PlayerUiTags.PAUSE).assertIsDisplayed()
+
+        onNodeWithTag(PlayerUiTags.PAUSE).performClick()
+        waitForIdle()
+        assertFalse(viewModel.state.value.isPlaying)
+        onNodeWithTag(PlayerUiTags.PLAY).assertIsDisplayed()
+    }
+
+    @Test
+    fun previousAndNextFrameStepAlongTimeline() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "full-then-diff")
+        waitUntilReady(viewModel)
+
+        val start = viewModel.state.value.positionMs
+        onNodeWithTag(PlayerUiTags.NEXT_FRAME).performClick()
+        waitForIdle()
+        val afterNext = viewModel.state.value.positionMs
+        assertTrue(afterNext > start, "expected next frame to advance position")
+        onNodeWithTag(PlayerUiTags.FRAME_STATUS).assertTextContains("Diff", substring = true)
+
+        onNodeWithTag(PlayerUiTags.PREV_FRAME).performClick()
+        waitForIdle()
+        assertEquals(start, viewModel.state.value.positionMs)
+        onNodeWithTag(PlayerUiTags.FRAME_STATUS).assertTextContains("Full", substring = true)
+    }
+
+    @Test
+    fun timelineSeekMovesPositionLabel() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "basic-view")
+        waitUntilReady(viewModel)
+
+        val duration = viewModel.state.value.durationMs
+        assertTrue(duration > 0L)
+
+        // Click near the right third of the timeline track area.
+        onNodeWithTag(PlayerUiTags.TIMELINE).performTouchInput {
+            click(percentOffset(0.75f, 0.25f))
+        }
+        waitForIdle()
+
+        assertTrue(
+            viewModel.state.value.positionMs > duration / 2,
+            "seek should move past midpoint; position=${viewModel.state.value.positionMs} duration=$duration",
+        )
+        onNodeWithTag(PlayerUiTags.TIMELINE_POSITION).assertIsDisplayed()
+    }
+
+    @Test
+    fun speedMenuChangesPlaybackSpeed() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "basic-view")
+        waitUntilReady(viewModel)
+
+        onNodeWithTag(PlayerUiTags.SPEED).performClick()
+        waitForIdle()
+        onNodeWithTag(PlayerUiTags.speedOption(2f)).performClick()
+        waitForIdle()
+
+        assertEquals(2f, viewModel.state.value.speed)
+        onNodeWithTag(PlayerUiTags.SPEED).assertTextContains("2x", substring = true)
+    }
+
+    @Test
+    fun eventListJumpSeeksAndPauses() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "basic-view")
+        waitUntilReady(viewModel)
+
+        val events = viewModel.state.value.events
+        assertTrue(events.isNotEmpty(), "basic-view should contain events")
+        val targetIndex = events.indexOfFirst { it.timestampMs > 0L }.takeIf { it >= 0 } ?: 0
+        val targetTs = events[targetIndex].timestampMs
+
+        onNodeWithTag(PlayerUiTags.EVENT_LIST).assertIsDisplayed()
+
+        viewModel.onAction(PlayerAction.JumpToEvent(targetIndex))
+        waitForIdle()
+
+        assertEquals(targetTs, viewModel.state.value.positionMs)
+        assertFalse(viewModel.state.value.isPlaying)
+        assertEquals(targetIndex, viewModel.state.value.selectedEventIndex)
+    }
+
+    @Test
+    fun canvasClickUpdatesInspector() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "full-then-diff")
+        waitUntilReady(viewModel)
+
+        val ready = assertIs<PlayerLoadState.Ready>(viewModel.state.value.loadState)
+        val node = viewModel.state.value.currentState?.nodes?.values
+            ?.firstOrNull { !it.text.isNullOrBlank() }
+        assertNotNull(node, "fixture should expose a text node")
+
+        onNodeWithTag(PlayerUiTags.CANVAS).performTouchInput {
+            val mapper = ReplayCoordinateMapper(
+                sourceWidth = ready.screenWidthPx.toFloat(),
+                sourceHeight = ready.screenHeightPx.toFloat(),
+                viewportWidth = width.toFloat(),
+                viewportHeight = height.toFloat(),
+            )
+            val center = mapper.mapPoint(
+                (node.left + node.right) / 2.0,
+                (node.top + node.bottom) / 2.0,
+            )
+            click(Offset(center.x, center.y))
+        }
+        waitForIdle()
+
+        assertEquals(node.id, viewModel.state.value.selectedNodeId)
+        onNodeWithTag(PlayerUiTags.INSPECTOR_ID).assertTextEquals(node.id.toString())
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TYPE).assertTextEquals(node.type)
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals(node.text!!)
+        onNodeWithTag(PlayerUiTags.INSPECTOR_FRAME).assertTextEquals("Full")
+    }
+
+    @Test
+    fun recoveryStatusAndBannerAppearAfterBadDiff() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "diff-recovery")
+        waitUntilReady(viewModel)
+
+        viewModel.onAction(PlayerAction.SeekTo(200))
+        waitForIdle()
+        waitUntil(timeoutMillis = 5_000) {
+            viewModel.state.value.frameKind == ReplayFrameKind.Recovery
+        }
+        waitForIdle()
+
+        onNodeWithTag(PlayerUiTags.FRAME_STATUS).assertTextContains("Recovery", substring = true)
+        onNodeWithTag(PlayerUiTags.RECOVERY_BANNER).assertIsDisplayed()
+        onNodeWithTag(PlayerUiTags.INSPECTOR_FRAME).assertTextEquals("Recovery")
+
+        onNodeWithTag(PlayerUiTags.RECOVERY_DISMISS).performClick()
+        waitForIdle()
+        assertEquals(0, onAllNodesWithTag(PlayerUiTags.RECOVERY_BANNER).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun screenshotOnlyStatusShowsOnScreenshotFrame() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "screenshot-only")
+        waitUntilReady(viewModel)
+
+        viewModel.onAction(PlayerAction.SeekTo(500))
+        waitForIdle()
+        waitUntil(timeoutMillis = 5_000) {
+            viewModel.state.value.frameKind == ReplayFrameKind.Screenshot
+        }
+        waitForIdle()
+
+        onNodeWithTag(PlayerUiTags.FRAME_STATUS).assertTextContains("Screenshot", substring = true)
+        onNodeWithTag(PlayerUiTags.INSPECTOR_FRAME).assertTextEquals("Screenshot")
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.setPlayerContent(
+        viewModel: ReplayPlayerViewModel,
+    ) {
+        setContent {
+            val state by viewModel.state.collectAsState()
+            ReplayPlayerContent(
+                state = state,
+                onAction = viewModel::onAction,
+            )
+        }
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.waitUntilReady(
+        viewModel: ReplayPlayerViewModel,
+    ) {
+        waitUntil(timeoutMillis = 10_000) { viewModel.state.value.isReady }
+        waitForIdle()
+    }
+
+    private fun newViewModel(): ReplayPlayerViewModel =
+        ReplayPlayerViewModel(loadDispatcher = Dispatchers.Default)
+
+    private fun loadFixture(viewModel: ReplayPlayerViewModel, name: String) {
+        val content = readClasspathFixture(name)
+        viewModel.onAction(
+            PlayerAction.FileSelected(
+                sourceName = "$name.replay",
+                content = content,
+            ),
+        )
+    }
+
+    private fun readClasspathFixture(name: String): String {
+        val path = "fixtures/v1/$name/$name.replay"
+        val stream = requireNotNull(javaClass.classLoader.getResourceAsStream(path)) {
+            "Missing classpath fixture: $path"
+        }
+        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+}

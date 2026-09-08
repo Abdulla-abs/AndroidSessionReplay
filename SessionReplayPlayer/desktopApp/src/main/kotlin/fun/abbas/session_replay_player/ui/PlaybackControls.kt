@@ -18,9 +18,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
 import `fun`.abbas.session_replay_player.player.model.PlayerSettings
 import `fun`.abbas.session_replay_player.player.model.PlayerUiState
+import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 
 @Composable
 fun PlaybackControls(
@@ -29,6 +35,8 @@ fun PlaybackControls(
     onPlay: () -> Unit,
     onPause: () -> Unit,
     onStop: () -> Unit,
+    onPreviousFrame: () -> Unit,
+    onNextFrame: () -> Unit,
     onSpeed: (Float) -> Unit,
     onToggleBounds: () -> Unit,
     onToggleEvents: () -> Unit,
@@ -44,23 +52,58 @@ fun PlaybackControls(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Button(onClick = onOpen) {
+        Button(
+            onClick = onOpen,
+            modifier = Modifier.testTag(PlayerUiTags.OPEN),
+        ) {
             Text("Open")
         }
 
+        OutlinedButton(
+            onClick = onPreviousFrame,
+            enabled = ready && state.canGoPreviousFrame,
+            modifier = Modifier.testTag(PlayerUiTags.PREV_FRAME),
+        ) {
+            Text("◀ Frame")
+        }
+
         if (state.isPlaying) {
-            Button(onClick = onPause, enabled = ready) { Text("Pause") }
+            Button(
+                onClick = onPause,
+                enabled = ready,
+                modifier = Modifier.testTag(PlayerUiTags.PAUSE),
+            ) { Text("Pause") }
         } else {
-            Button(onClick = onPlay, enabled = ready) {
+            Button(
+                onClick = onPlay,
+                enabled = ready,
+                modifier = Modifier.testTag(PlayerUiTags.PLAY),
+            ) {
                 Text(if (state.isCompleted) "Replay" else "Play")
             }
         }
 
-        OutlinedButton(onClick = onStop, enabled = ready) {
+        OutlinedButton(
+            onClick = onNextFrame,
+            enabled = ready && state.canGoNextFrame,
+            modifier = Modifier.testTag(PlayerUiTags.NEXT_FRAME),
+        ) {
+            Text("Frame ▶")
+        }
+
+        OutlinedButton(
+            onClick = onStop,
+            enabled = ready,
+            modifier = Modifier.testTag(PlayerUiTags.STOP),
+        ) {
             Text("Stop")
         }
 
-        TextButton(onClick = { speedMenuOpen = true }, enabled = ready) {
+        TextButton(
+            onClick = { speedMenuOpen = true },
+            enabled = ready,
+            modifier = Modifier.testTag(PlayerUiTags.SPEED),
+        ) {
             Text("${formatSpeed(state.speed)} ▾")
         }
         DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
@@ -71,9 +114,12 @@ fun PlaybackControls(
                         onSpeed(speed)
                         speedMenuOpen = false
                     },
+                    modifier = Modifier.testTag(PlayerUiTags.speedOption(speed)),
                 )
             }
         }
+
+        FrameStatusLabel(state = state)
 
         FilterChip(
             selected = state.showEvents,
@@ -100,16 +146,64 @@ fun PlaybackControls(
             enabled = ready,
         )
 
-        val sourceName =
-            (state.loadState as? `fun`.abbas.session_replay_player.player.model.PlayerLoadState.Ready)
-                ?.sourceName
+        val sourceName = (state.loadState as? PlayerLoadState.Ready)?.sourceName
         if (sourceName != null) {
             Text(
                 text = sourceName,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .testTag(PlayerUiTags.SOURCE_NAME),
             )
         }
     }
+}
+
+@Composable
+private fun FrameStatusLabel(state: PlayerUiState) {
+    if (!state.isReady) return
+    val label = when (state.frameKind) {
+        ReplayFrameKind.None -> "Before first frame"
+        ReplayFrameKind.Full -> {
+            val fullTs = state.activeFullSnapshotTimestampMs ?: return
+            "Full @ ${formatReplayTime(fullTs)}"
+        }
+        ReplayFrameKind.Diff -> {
+            val fullTs = state.activeFullSnapshotTimestampMs
+            val rev = state.structureRevisionMs
+            if (fullTs != null && rev != null) {
+                "Diff @ ${formatReplayTime(rev)} (Full @ ${formatReplayTime(fullTs)})"
+            } else {
+                "Diff"
+            }
+        }
+        ReplayFrameKind.Recovery -> {
+            val fullTs = state.activeFullSnapshotTimestampMs
+            if (fullTs != null) {
+                "Recovery (holding Full @ ${formatReplayTime(fullTs)})"
+            } else {
+                "Recovery"
+            }
+        }
+        ReplayFrameKind.Screenshot -> {
+            val fullTs = state.activeFullSnapshotTimestampMs
+            if (fullTs != null) {
+                "Screenshot @ ${formatReplayTime(state.positionMs)} (Full @ ${formatReplayTime(fullTs)})"
+            } else {
+                "Screenshot @ ${formatReplayTime(state.positionMs)}"
+            }
+        }
+    }
+    Text(
+        text = label,
+        color = when (state.frameKind) {
+            ReplayFrameKind.Recovery -> Color(0xFFFFCC80)
+            else -> Color(0xFFB0BEC5)
+        },
+        modifier = Modifier
+            .padding(horizontal = 4.dp)
+            .testTag(PlayerUiTags.FRAME_STATUS)
+            .semantics { contentDescription = "frameKind:${state.frameKind.name}" },
+    )
 }
 
 private fun formatSpeed(speed: Float): String =

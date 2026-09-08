@@ -21,6 +21,16 @@ object EventWindow {
         val minTs = positionMs - lookbackMs
         return events.filter { it.timestampMs in minTs..positionMs }
     }
+
+    /** True when [timestampMs] falls in the overlay lookback window ending at [positionMs]. */
+    fun isNearPosition(
+        timestampMs: Long,
+        positionMs: Long,
+        lookbackMs: Long = PlayerSettings.EVENT_LOOKBACK_MS,
+    ): Boolean {
+        val minTs = positionMs - lookbackMs
+        return timestampMs in minTs..positionMs
+    }
 }
 
 fun ReplayEvent.sourcePointOrNull(): SourcePoint? {

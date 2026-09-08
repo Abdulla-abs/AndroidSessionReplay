@@ -1,6 +1,8 @@
 package `fun`.abbas.session_replay_player.player.model
 
 import `fun`.abbas.session_replay_player.replay.model.DiffRecoveryWarning
+import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
+import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
 import `fun`.abbas.session_replay_player.replay.resource.ResourceLoadState
@@ -25,6 +27,19 @@ data class PlayerUiState(
     val isCompleted: Boolean = false,
     val speed: Float = 1f,
     val currentState: ReplayState? = null,
+    val frameKind: ReplayFrameKind = ReplayFrameKind.None,
+    val activeFullSnapshotTimestampMs: Long? = null,
+    val structureRevisionMs: Long? = null,
+    val canGoPreviousFrame: Boolean = false,
+    val canGoNextFrame: Boolean = false,
+    /** Full session events from the loaded document (not position-filtered). */
+    val events: List<ReplayEvent> = emptyList(),
+    /** Frame-kind ticks for the timeline legend (Full / Diff / Recovery / Screenshot). */
+    val timelineMarkers: List<TimelineFrameMarker> = emptyList(),
+    /** Per-node first/last appearance across reconstructed frame timestamps. */
+    val nodeAppearances: Map<Long, NodeAppearanceSpan> = emptyMap(),
+    /** Index into [events] last jumped to from the event list, if any. */
+    val selectedEventIndex: Int? = null,
     val showBounds: Boolean = false,
     val showEvents: Boolean = true,
     val showScreenshotBase: Boolean = true,
@@ -40,11 +55,28 @@ data class PlayerUiState(
             return currentState?.nodes?.get(id)
         }
 
+    /** Inspector snapshot derived from [selectedNode] and current frame kind. */
+    val selectedNodeInfo: SelectedNodeInfo?
+        get() {
+            val node = selectedNode ?: return null
+            return node.toSelectedNodeInfo(
+                frameKind = frameKind,
+                appearance = nodeAppearances[node.id],
+            )
+        }
+
     val durationMs: Long
         get() = (loadState as? PlayerLoadState.Ready)?.durationMs ?: 0L
 
     val isReady: Boolean
         get() = loadState is PlayerLoadState.Ready
+
+    val eventListItems: List<EventListItem>
+        get() = buildEventListItems(
+            events = events,
+            positionMs = positionMs,
+            selectedEventIndex = selectedEventIndex,
+        )
 }
 
 sealed interface PlayerAction {
@@ -54,9 +86,13 @@ sealed interface PlayerAction {
     data object Play : PlayerAction
     data object Pause : PlayerAction
     data object Stop : PlayerAction
+    data object PreviousFrame : PlayerAction
+    data object NextFrame : PlayerAction
     data class SeekTo(val positionMs: Long) : PlayerAction
     data object SeekStarted : PlayerAction
     data object SeekEnded : PlayerAction
+    /** Pause and seek to [events][[eventIndex]].timestampMs. */
+    data class JumpToEvent(val eventIndex: Int) : PlayerAction
     data class SetSpeed(val speed: Float) : PlayerAction
     data object ToggleBounds : PlayerAction
     data object ToggleEvents : PlayerAction
@@ -65,8 +101,12 @@ sealed interface PlayerAction {
     data object DismissRecoveryWarning : PlayerAction
     data class SelectNode(val nodeId: Long?) : PlayerAction
     data class SelectAtSource(val x: Double, val y: Double) : PlayerAction
+    /** Request clipboard export of the current reconstructed frame as pretty JSON. */
+    data object CopyCurrentFrameJson : PlayerAction
 }
 
 sealed interface PlayerEvent {
     data object RequestOpenFile : PlayerEvent
+    data class FrameJsonReady(val json: String) : PlayerEvent
+    data class FrameJsonUnavailable(val reason: String) : PlayerEvent
 }

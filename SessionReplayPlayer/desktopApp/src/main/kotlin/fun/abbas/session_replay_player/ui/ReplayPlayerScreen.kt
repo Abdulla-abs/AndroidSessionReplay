@@ -16,6 +16,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -23,6 +26,7 @@ import `fun`.abbas.session_replay_player.file.DesktopReplayFilePicker
 import `fun`.abbas.session_replay_player.player.model.PlayerAction
 import `fun`.abbas.session_replay_player.player.model.PlayerEvent
 import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
+import `fun`.abbas.session_replay_player.player.model.PlayerUiState
 import `fun`.abbas.session_replay_player.player.viewmodel.ReplayPlayerViewModel
 import `fun`.abbas.session_replay_player.replay.ReplayCore
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
@@ -40,6 +44,7 @@ fun ReplayPlayerScreen(
     },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -72,25 +77,46 @@ fun ReplayPlayerScreen(
                         },
                     )
                 }
+                is PlayerEvent.FrameJsonReady -> {
+                    clipboard.setText(AnnotatedString(event.json))
+                }
+                is PlayerEvent.FrameJsonUnavailable -> {
+                    // No toast host yet; status remains unchanged.
+                }
             }
         }
     }
 
+    ReplayPlayerContent(
+        state = state,
+        onAction = viewModel::onAction,
+    )
+}
+
+/**
+ * Pure UI tree driven by [PlayerUiState] — used by production screen and Compose UI tests.
+ * Tests inject [PlayerAction.FileSelected] instead of driving the Swing file picker.
+ */
+@Composable
+fun ReplayPlayerContent(
+    state: PlayerUiState,
+    onAction: (PlayerAction) -> Unit,
+) {
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF121212)) {
         Column(modifier = Modifier.fillMaxSize()) {
             PlaybackControls(
                 state = state,
-                onOpen = { viewModel.onAction(PlayerAction.OpenFile) },
-                onPlay = { viewModel.onAction(PlayerAction.Play) },
-                onPause = { viewModel.onAction(PlayerAction.Pause) },
-                onStop = { viewModel.onAction(PlayerAction.Stop) },
-                onSpeed = { viewModel.onAction(PlayerAction.SetSpeed(it)) },
-                onToggleBounds = { viewModel.onAction(PlayerAction.ToggleBounds) },
-                onToggleEvents = { viewModel.onAction(PlayerAction.ToggleEvents) },
-                onToggleScreenshotBase = { viewModel.onAction(PlayerAction.ToggleScreenshotBase) },
-                onToggleStructuredOverlay = {
-                    viewModel.onAction(PlayerAction.ToggleStructuredOverlay)
-                },
+                onOpen = { onAction(PlayerAction.OpenFile) },
+                onPlay = { onAction(PlayerAction.Play) },
+                onPause = { onAction(PlayerAction.Pause) },
+                onStop = { onAction(PlayerAction.Stop) },
+                onPreviousFrame = { onAction(PlayerAction.PreviousFrame) },
+                onNextFrame = { onAction(PlayerAction.NextFrame) },
+                onSpeed = { onAction(PlayerAction.SetSpeed(it)) },
+                onToggleBounds = { onAction(PlayerAction.ToggleBounds) },
+                onToggleEvents = { onAction(PlayerAction.ToggleEvents) },
+                onToggleScreenshotBase = { onAction(PlayerAction.ToggleScreenshotBase) },
+                onToggleStructuredOverlay = { onAction(PlayerAction.ToggleStructuredOverlay) },
             )
 
             when (val load = state.loadState) {
@@ -111,7 +137,8 @@ fun ReplayPlayerScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 2.dp)
                         .background(Color(0x33FF9800))
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 8.dp)
+                        .testTag(PlayerUiTags.RECOVERY_BANNER),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -121,32 +148,47 @@ fun ReplayPlayerScreen(
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
-                        onClick = { viewModel.onAction(PlayerAction.DismissRecoveryWarning) },
+                        onClick = { onAction(PlayerAction.DismissRecoveryWarning) },
+                        modifier = Modifier.testTag(PlayerUiTags.RECOVERY_DISMISS),
                     ) {
                         Text("Dismiss")
                     }
                 }
             }
 
-            ReplayCanvas(
-                state = state,
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .background(Color(0xFF1E1E1E)),
-                onSelectAtSource = { x, y ->
-                    viewModel.onAction(PlayerAction.SelectAtSource(x, y))
-                },
-            )
+                    .fillMaxWidth(),
+            ) {
+                ReplayCanvas(
+                    state = state,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .background(Color(0xFF1E1E1E)),
+                    onSelectAtSource = { x, y ->
+                        onAction(PlayerAction.SelectAtSource(x, y))
+                    },
+                )
+                AnalysisPanel(
+                    state = state,
+                    onJumpToEvent = { index ->
+                        onAction(PlayerAction.JumpToEvent(index))
+                    },
+                    onCopyFrameJson = { onAction(PlayerAction.CopyCurrentFrameJson) },
+                )
+            }
 
             TimelineBar(
                 positionMs = state.positionMs,
                 durationMs = state.durationMs,
-                events = state.currentState?.visibleEvents.orEmpty(),
+                events = state.events,
+                timelineMarkers = state.timelineMarkers,
                 enabled = state.isReady,
-                onSeekStarted = { viewModel.onAction(PlayerAction.SeekStarted) },
-                onSeek = { viewModel.onAction(PlayerAction.SeekTo(it)) },
-                onSeekEnded = { viewModel.onAction(PlayerAction.SeekEnded) },
+                onSeekStarted = { onAction(PlayerAction.SeekStarted) },
+                onSeek = { onAction(PlayerAction.SeekTo(it)) },
+                onSeekEnded = { onAction(PlayerAction.SeekEnded) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp),

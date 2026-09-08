@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,13 +21,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import `fun`.abbas.session_replay_player.player.EventWindow
 import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
@@ -37,7 +36,6 @@ import `fun`.abbas.session_replay_player.player.renderer.ReplayCoordinateMapper
 import `fun`.abbas.session_replay_player.player.scrollDeltaOrNull
 import `fun`.abbas.session_replay_player.player.sourcePointOrNull
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
-import `fun`.abbas.session_replay_player.replay.model.ReplayNode
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
 import `fun`.abbas.session_replay_player.replay.resource.ReplayPlaceholders
 import `fun`.abbas.session_replay_player.replay.resource.ResourceLoadState
@@ -55,7 +53,8 @@ fun ReplayCanvas(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF1E1E1E)),
+            .background(Color(0xFF1E1E1E))
+            .testTag(PlayerUiTags.CANVAS),
     ) {
         if (ready == null || replayState == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -104,9 +103,8 @@ fun ReplayCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(mapper, state.showBounds) {
+                .pointerInput(mapper, ready.screenWidthPx, ready.screenHeightPx) {
                     detectTapGestures { offset ->
-                        if (!state.showBounds) return@detectTapGestures
                         val source = mapper.sourcePosition(offset)
                         onSelectAtSource(source.x, source.y)
                     }
@@ -152,12 +150,12 @@ fun ReplayCanvas(
                     textMeasurer = textMeasurer,
                     imageBitmaps = imageBitmaps,
                 )
-            } else if (state.showBounds) {
-                // Bounds-only still needs node outlines when overlay is hidden.
+            } else if (state.showBounds || state.selectedNodeId != null) {
+                // Bounds-only / selection highlight when structured overlay is hidden.
                 drawNodeTree(
                     replayState = replayState,
                     mapper = mapper,
-                    showBounds = true,
+                    showBounds = state.showBounds,
                     selectedNodeId = state.selectedNodeId,
                     textMeasurer = textMeasurer,
                     imageBitmaps = emptyMap(),
@@ -181,46 +179,6 @@ fun ReplayCanvas(
                 }
             }
         }
-
-        val selected = state.selectedNode
-        if (state.showBounds && selected != null) {
-            NodeInspector(
-                node = selected,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun NodeInspector(
-    node: ReplayNode,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .background(Color(0xCC111111))
-            .padding(12.dp),
-    ) {
-        Text(
-            text = buildString {
-                appendLine("Inspector")
-                appendLine("id: ${node.id}")
-                appendLine("type: ${node.type}")
-                appendLine("parentId: ${node.parentId}")
-                appendLine(
-                    "bounds: [${node.left.toInt()}, ${node.top.toInt()}, " +
-                        "${node.right.toInt()}, ${node.bottom.toInt()}]",
-                )
-                appendLine("text: ${node.text ?: "—"}")
-                appendLine("visibility: ${node.visibility}")
-                append("alpha: ${node.alpha}")
-            },
-            color = Color.White,
-            style = MaterialTheme.typography.bodySmall,
-        )
     }
 }
 
@@ -352,22 +310,32 @@ private fun DrawScope.drawNodeTree(
                 }
             }
 
-            if (showBounds) {
+            if (showBounds || node.id == selectedNodeId) {
+                val isSelected = node.id == selectedNodeId
                 val boundColor =
-                    if (node.id == selectedNodeId) Color(0xFF00E5FF) else Color(0xFF4CAF50)
+                    if (isSelected) Color(0xFF00E5FF) else Color(0xFF4CAF50)
+                if (isSelected) {
+                    drawRect(
+                        color = Color(0x3300E5FF),
+                        topLeft = Offset(rect.left, rect.top),
+                        size = Size(rect.width, rect.height),
+                    )
+                }
                 drawRect(
                     color = boundColor.copy(alpha = 0.9f * effectiveAlpha),
                     topLeft = Offset(rect.left, rect.top),
                     size = Size(rect.width, rect.height),
-                    style = Stroke(width = if (node.id == selectedNodeId) 2.5f else 1f),
+                    style = Stroke(width = if (isSelected) 2.5f else 1f),
                 )
-                drawNodeText(
-                    "#${node.id} ${node.type}",
-                    rect,
-                    boundColor.copy(alpha = effectiveAlpha),
-                    textMeasurer,
-                    yOffset = -14f,
-                )
+                if (showBounds || isSelected) {
+                    drawNodeText(
+                        "#${node.id} ${node.type}",
+                        rect,
+                        boundColor.copy(alpha = effectiveAlpha),
+                        textMeasurer,
+                        yOffset = -14f,
+                    )
+                }
             }
 
             node.children.forEach { childId ->

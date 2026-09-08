@@ -5,7 +5,9 @@ import `fun`.abbas.session_replay_player.replay.model.ReplayNode
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
@@ -21,6 +23,14 @@ class EventWindowTest {
         )
         val visible = EventWindow.filterVisible(events, positionMs = 1000, lookbackMs = 800)
         assertEquals(listOf(500L, 900L), visible.map { it.timestampMs })
+    }
+
+    @Test
+    fun isNearPositionMatchesLookbackWindow() {
+        assertTrue(EventWindow.isNearPosition(500, positionMs = 1000, lookbackMs = 800))
+        assertTrue(EventWindow.isNearPosition(1000, positionMs = 1000, lookbackMs = 800))
+        assertFalse(EventWindow.isNearPosition(100, positionMs = 1000, lookbackMs = 800))
+        assertFalse(EventWindow.isNearPosition(1200, positionMs = 1000, lookbackMs = 800))
     }
 
     @Test
