@@ -1,0 +1,18 @@
+{
+    "fixtureId": "v1/full-then-diff",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "SessionReplayPlayer",
+        "recorderVersion": "0.1.0-synthetic",
+        "scenario": "full-then-diff"
+    },
+    "replayFile": "full-then-diff.replay",
+    "requirements": {
+        "minimumFullSnapshots": 2,
+        "minimumDiffFrames": 3,
+        "minimumScreenshotFrames": 0,
+        "requiredEvents": [],
+        "timestampsNonDecreasing": true
+    }
+}

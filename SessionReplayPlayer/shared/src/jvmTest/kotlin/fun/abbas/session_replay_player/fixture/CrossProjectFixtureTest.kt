@@ -11,10 +11,14 @@ class CrossProjectFixtureTest {
         val ran = runner.runAllFromClasspath("fixtures/v1")
         val expected = listOf(
             "basic-view",
+            "diff-recovery",
+            "diff-then-late-full",
+            "full-then-diff",
             "pause-resume",
             "privacy-edit-text",
             "recycler-scroll",
             "screen-navigation",
+            "screenshot-only",
         )
         for (name in expected) {
             assertTrue(

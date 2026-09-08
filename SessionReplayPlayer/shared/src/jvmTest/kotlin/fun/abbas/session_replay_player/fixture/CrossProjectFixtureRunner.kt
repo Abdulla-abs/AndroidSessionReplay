@@ -1,8 +1,10 @@
 package `fun`.abbas.session_replay_player.fixture
 
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
+import `fun`.abbas.session_replay_player.replay.model.DiffFrame
 import `fun`.abbas.session_replay_player.replay.model.FullSnapshotFrame
 import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
+import `fun`.abbas.session_replay_player.replay.model.ScreenshotFrame
 import `fun`.abbas.session_replay_player.replay.timeline.FullSnapshotTimeline
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -164,6 +166,22 @@ class CrossProjectFixtureRunner(
                 detail = "fullSnapshots=$fullCount minimum=${manifest.requirements.minimumFullSnapshots}",
             )
         }
+        val diffCount = document.frames.count { it is DiffFrame }
+        if (diffCount < manifest.requirements.minimumDiffFrames) {
+            fail(
+                FixtureFailureKind.ContractFailed,
+                manifest,
+                detail = "diffFrames=$diffCount minimum=${manifest.requirements.minimumDiffFrames}",
+            )
+        }
+        val screenshotCount = document.frames.count { it is ScreenshotFrame }
+        if (screenshotCount < manifest.requirements.minimumScreenshotFrames) {
+            fail(
+                FixtureFailureKind.ContractFailed,
+                manifest,
+                detail = "screenshotFrames=$screenshotCount minimum=${manifest.requirements.minimumScreenshotFrames}",
+            )
+        }
         val types = document.events.map { it.type }.toSet()
         val missing = manifest.requirements.requiredEvents.filterNot { it in types }
         if (missing.isNotEmpty()) {
@@ -246,7 +264,7 @@ class CrossProjectFixtureRunner(
 
         var lastError: String? = null
         for (positionMs in positions) {
-            val state = timeline.stateAt(positionMs).getOrElse { error ->
+            val resolved = timeline.resolveAt(positionMs).getOrElse { error ->
                 fail(
                     FixtureFailureKind.TimelineFailed,
                     manifest,
@@ -255,14 +273,46 @@ class CrossProjectFixtureRunner(
                     detail = error.message ?: error.toString(),
                 )
             }
+            val state = resolved.state
             val nodeTexts = state.nodes.values.mapNotNull { it.text }.toSet()
             val nodeTypes = state.nodes.values.map { it.type }.toSet()
             val missingTexts = checkpoint.requiredNodeTexts.filterNot { it in nodeTexts }
             val missingTypes = checkpoint.requiredNodeTypes.filterNot { it in nodeTypes }
-            if (missingTexts.isEmpty() && missingTypes.isEmpty()) {
+            val frameKindMismatch = checkpoint.requiredFrameKind?.let { required ->
+                val actual = resolved.frameKind.name
+                if (!actual.equals(required, ignoreCase = true)) {
+                    "frameKind expected=$required actual=$actual"
+                } else {
+                    null
+                }
+            }
+            val screenIdMismatch = checkpoint.requiredScreenId?.let { required ->
+                if (state.screenId != required) {
+                    "screenId expected=$required actual=${state.screenId}"
+                } else {
+                    null
+                }
+            }
+            if (missingTexts.isEmpty() &&
+                missingTypes.isEmpty() &&
+                frameKindMismatch == null &&
+                screenIdMismatch == null
+            ) {
                 return
             }
-            lastError = "missingTexts=$missingTexts missingTypes=$missingTypes"
+            lastError = buildString {
+                if (missingTexts.isNotEmpty() || missingTypes.isNotEmpty()) {
+                    append("missingTexts=$missingTexts missingTypes=$missingTypes")
+                }
+                frameKindMismatch?.let {
+                    if (isNotEmpty()) append(' ')
+                    append(it)
+                }
+                screenIdMismatch?.let {
+                    if (isNotEmpty()) append(' ')
+                    append(it)
+                }
+            }
         }
 
         fail(

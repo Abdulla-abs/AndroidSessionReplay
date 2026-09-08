@@ -1,0 +1,21 @@
+{
+    "fixtureId": "v1/screenshot-only",
+    "checkpoints": [
+        {
+            "name": "initial-full",
+            "positionMs": 0,
+            "requiredNodeTypes": ["container"],
+            "requiredFrameKind": "Full",
+            "requiredScreenId": "home"
+        },
+        {
+            "name": "screenshot-landing",
+            "positionMs": 500,
+            "requiredNodeTypes": ["container"],
+            "requiredFrameKind": "Screenshot",
+            "requiredScreenId": "home"
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": []
+}

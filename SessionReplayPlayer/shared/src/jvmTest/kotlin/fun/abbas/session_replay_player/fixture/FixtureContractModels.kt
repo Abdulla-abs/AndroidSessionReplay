@@ -24,6 +24,10 @@ data class FixtureRequirements(
     val minimumFullSnapshots: Int,
     val requiredEvents: List<String>,
     val timestampsNonDecreasing: Boolean = true,
+    /** Minimum Diff frames (synthetic Diff packages set this > 0). */
+    val minimumDiffFrames: Int = 0,
+    /** Minimum Screenshot frames. */
+    val minimumScreenshotFrames: Int = 0,
 )
 
 @Serializable
@@ -41,6 +45,9 @@ data class FixtureCheckpoint(
     val positionWindowMs: PositionWindowMs? = null,
     val requiredNodeTexts: List<String> = emptyList(),
     val requiredNodeTypes: List<String> = emptyList(),
+    /** Optional: Full | Diff | Recovery | Screenshot | None */
+    val requiredFrameKind: String? = null,
+    val requiredScreenId: String? = null,
 )
 
 @Serializable

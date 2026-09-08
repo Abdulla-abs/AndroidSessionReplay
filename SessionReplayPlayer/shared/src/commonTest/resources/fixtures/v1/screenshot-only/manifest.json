@@ -1,0 +1,18 @@
+{
+    "fixtureId": "v1/screenshot-only",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "SessionReplayPlayer",
+        "recorderVersion": "0.1.0-synthetic",
+        "scenario": "screenshot-only"
+    },
+    "replayFile": "screenshot-only.replay",
+    "requirements": {
+        "minimumFullSnapshots": 1,
+        "minimumDiffFrames": 0,
+        "minimumScreenshotFrames": 1,
+        "requiredEvents": [],
+        "timestampsNonDecreasing": true
+    }
+}

@@ -239,4 +239,50 @@ data class ReplayResolveResult(
      * (Full Snapshot boundary, applied Diff, or recovery jump).
      */
     val structureRevisionMs: Long? = null,
+    /**
+     * Display kind for the player status chip.
+     * Priority: Recovery → Screenshot-only → Diff → Full → None.
+     */
+    val frameKind: ReplayFrameKind = ReplayFrameKind.None,
 )
+
+/**
+ * Kind shown in the player status chip for the resolved position.
+ *
+ * Frame stepping may land on Full, Diff, or Screenshot timestamps. Screenshot is
+ * reported only when a Screenshot frame exists at the exact position and no
+ * Full/Diff frame shares that timestamp (structure label otherwise wins).
+ */
+enum class ReplayFrameKind {
+    /** Before the first Full Snapshot, or empty timeline. */
+    None,
+    Full,
+    Diff,
+    /** Diff apply failed; UI holds last valid tree and shows [DiffRecoveryWarning]. */
+    Recovery,
+    /** Exact position is a Screenshot frame with no co-timed Full/Diff. */
+    Screenshot,
+}
+
+/**
+ * Classifies the status-chip kind for a resolve position.
+ *
+ * Priority:
+ * 1. [recoveryWarning] present → [ReplayFrameKind.Recovery]
+ * 2. Screenshot-only at exact position → [ReplayFrameKind.Screenshot]
+ * 3. Applied Diff (revision ≠ full) → [ReplayFrameKind.Diff]
+ * 4. Active Full → [ReplayFrameKind.Full]
+ * 5. Else → [ReplayFrameKind.None]
+ */
+fun classifyReplayFrameKind(
+    recoveryWarning: DiffRecoveryWarning?,
+    activeFullSnapshotTimestampMs: Long?,
+    structureRevisionMs: Long?,
+    screenshotOnlyAtPosition: Boolean,
+): ReplayFrameKind {
+    if (recoveryWarning != null) return ReplayFrameKind.Recovery
+    if (screenshotOnlyAtPosition) return ReplayFrameKind.Screenshot
+    val fullTs = activeFullSnapshotTimestampMs ?: return ReplayFrameKind.None
+    val revision = structureRevisionMs ?: return ReplayFrameKind.None
+    return if (revision == fullTs) ReplayFrameKind.Full else ReplayFrameKind.Diff
+}

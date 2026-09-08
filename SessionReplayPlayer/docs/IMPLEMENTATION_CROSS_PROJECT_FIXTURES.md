@@ -348,9 +348,29 @@ Android 项目保留生成测试和生成摘要，但不复制一份相同的 `.
 1. 根目录 `fixtures/` 契约目录与 `.generated` 暂存；
 2. Android instrumentation：`FixtureGenerationInstrumentedTest`（basic-view / pause-resume / privacy-edit-text），经可见 UI 操作；产物镜像到 `Download/asr-fixtures/`；
 3. 主机脚本：`AndroidSessionReplay/scripts/promote-fixture.ps1`、`build-fixture-artifacts.py`；
-4. Player `jvmTest`：`CrossProjectFixtureRunner` + `CrossProjectFixtureTest`；
-5. 正式 fixture（设备 RMX3823 真实生成）：
-   - `fixtures/v1/basic-view/`
-   - `fixtures/v1/pause-resume/`
-   - `fixtures/v1/privacy-edit-text/`
-6. promote 新鲜度校验（P1）：`summary.json` 含 `runId` / `generatedAtMs` / `deviceFingerprint` / `recorderVersion` / `replaySha256`；默认拒绝超过 `MaxAgeMinutes`（120）的 Downloads 残留，可用 `-ExpectedRunId` 精确匹配。
+4. Player `jvmTest`：`CrossProjectFixtureRunner` + `CrossProjectFixtureTest` + `IllegalReplayFixtureTest`；
+5. 正式 fixture 源目录（SoT）：
+   `SessionReplayPlayer/shared/src/commonTest/resources/fixtures/v1/`
+6. 设备生成（Full-only）：
+   - `basic-view` / `pause-resume` / `privacy-edit-text`
+7. 合成包（Recorder 尚未输出 Diff/Screenshot 前的契约覆盖）：
+   - `full-then-diff` / `diff-recovery` / `diff-then-late-full` / `screenshot-only`
+8. 设备场景脚手架（待真机 generate + promote）：
+   - `recycler-scroll` — 长列表滚动 Full + scroll 事件
+   - `screen-navigation` — MainActivity ↔ DetailActivity，`screenId` + 页面文案串联
+9. promote 新鲜度校验（P1）：`summary.json` 含 `runId` / `generatedAtMs` / `deviceFingerprint` / `recorderVersion` / `replaySha256`；默认拒绝超过 `MaxAgeMinutes`（120）的 Downloads 残留，可用 `-ExpectedRunId` 精确匹配。
+
+契约扩展：`minimumDiffFrames` / `minimumScreenshotFrames`、checkpoint `requiredFrameKind` / `requiredScreenId`。
+
+生成新设备 fixture：
+
+```powershell
+cd AndroidSessionReplay
+.\gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=fun.abbas.replay.fixture.FixtureGenerationInstrumentedTest
+
+cd scripts
+.\promote-fixture.ps1 -Name recycler-scroll -Promote
+.\promote-fixture.ps1 -Name screen-navigation -Promote
+```
+
+然后把 `recycler-scroll` / `screen-navigation` 加入 Player `CrossProjectFixtureTest` 期望列表。

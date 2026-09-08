@@ -1,0 +1,40 @@
+{
+    "fixtureId": "v1/full-then-diff",
+    "checkpoints": [
+        {
+            "name": "initial-full",
+            "positionMs": 0,
+            "requiredNodeTexts": ["Hello"],
+            "requiredFrameKind": "Full",
+            "requiredScreenId": "home"
+        },
+        {
+            "name": "after-update-diff",
+            "positionMs": 100,
+            "requiredNodeTexts": ["Updated"],
+            "requiredFrameKind": "Diff",
+            "requiredScreenId": "home"
+        },
+        {
+            "name": "after-add-diff",
+            "positionMs": 200,
+            "requiredNodeTexts": ["Updated", "Child"],
+            "requiredFrameKind": "Diff"
+        },
+        {
+            "name": "after-remove-diff",
+            "positionMs": 300,
+            "requiredNodeTexts": ["Updated"],
+            "requiredFrameKind": "Diff"
+        },
+        {
+            "name": "second-full",
+            "positionMs": 1000,
+            "requiredNodeTexts": ["Detail"],
+            "requiredFrameKind": "Full",
+            "requiredScreenId": "detail"
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": []
+}

@@ -7,11 +7,16 @@ import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
 import `fun`.abbas.session_replay_player.replay.model.ReplayResolveResult
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.model.classifyReplayFrameKind
 
 /**
  * Timeline built from a validated [ReplayDocument].
  * Implements [ReplayStateResolver] using [SnapshotIndex] + [ReplayStateReducer].
  * Prefer [create] so callers cannot bypass decoder validation.
+ *
+ * Frame stepping visits Full, Diff, and Screenshot timestamps. The status chip
+ * ([ReplayResolveResult.frameKind]) prefers Recovery, then Screenshot-only,
+ * then Diff / Full for the active structure.
  */
 class FullSnapshotTimeline private constructor(
     private val document: ReplayDocument,
@@ -27,12 +32,24 @@ class FullSnapshotTimeline private constructor(
 
     val resources = document.resources
 
+    /**
+     * Distinct Full / Diff / Screenshot timestamps for frame stepping.
+     * Screenshot-only landings are labeled [fun.abbas.session_replay_player.replay.model.ReplayFrameKind.Screenshot].
+     */
+    val frameTimestamps: List<Long> = index.frameTimestamps
+
     /** Playback length: max of last frame and last event timestamps. */
     val durationMs: Long = run {
         val lastFrame = document.frames.maxOfOrNull { it.timestampMs } ?: 0L
         val lastEvent = document.events.maxOfOrNull { it.timestampMs } ?: 0L
         maxOf(lastFrame, lastEvent)
     }
+
+    fun previousFrameTimestamp(positionMs: Long): Long? =
+        index.previousFrameTimestamp(positionMs)
+
+    fun nextFrameTimestamp(positionMs: Long): Long? =
+        index.nextFrameTimestamp(positionMs)
 
     override fun stateAt(positionMs: Long): Result<ReplayState> =
         resolveAt(positionMs).map { it.state }
@@ -44,15 +61,19 @@ class FullSnapshotTimeline private constructor(
 
         val screenshotId = index.screenshotAt(positionMs)?.frame?.resourceId
         val visibleEvents = eventsUpTo(positionMs)
+        val screenshotOnly = index.isScreenshotOnlyAt(positionMs)
 
         var cursor: SnapshotIndex.IndexedFull = index.lastFullSnapshotAt(positionMs)
             ?: return Result.success(
-                ReplayResolveResult(
+                resultOf(
                     state = ReplayState.empty(positionMs).copy(
                         visibleEvents = visibleEvents,
                         screenshotResourceId = screenshotId,
                     ),
+                    recoveryWarning = null,
                     activeFullSnapshotTimestampMs = null,
+                    structureRevisionMs = null,
+                    screenshotOnlyAtPosition = screenshotOnly,
                 ),
             )
 
@@ -83,11 +104,12 @@ class FullSnapshotTimeline private constructor(
             if (failed == null) {
                 val structureRevision = lastGoodDiffTimestampMs ?: cursor.frame.timestampMs
                 return Result.success(
-                    ReplayResolveResult(
+                    resultOf(
                         state = working.toReplayState(positionMs, visibleEvents, screenshotId),
                         recoveryWarning = recoveryWarning,
                         activeFullSnapshotTimestampMs = cursor.frame.timestampMs,
                         structureRevisionMs = structureRevision,
+                        screenshotOnlyAtPosition = screenshotOnly,
                     ),
                 )
             }
@@ -114,15 +136,35 @@ class FullSnapshotTimeline private constructor(
             )
             val structureRevision = lastGoodDiffTimestampMs ?: cursor.frame.timestampMs
             return Result.success(
-                ReplayResolveResult(
+                resultOf(
                     state = working.toReplayState(positionMs, visibleEvents, screenshotId),
                     recoveryWarning = recoveryWarning,
                     activeFullSnapshotTimestampMs = cursor.frame.timestampMs,
                     structureRevisionMs = structureRevision,
+                    screenshotOnlyAtPosition = screenshotOnly,
                 ),
             )
         }
     }
+
+    private fun resultOf(
+        state: ReplayState,
+        recoveryWarning: DiffRecoveryWarning?,
+        activeFullSnapshotTimestampMs: Long?,
+        structureRevisionMs: Long?,
+        screenshotOnlyAtPosition: Boolean,
+    ): ReplayResolveResult = ReplayResolveResult(
+        state = state,
+        recoveryWarning = recoveryWarning,
+        activeFullSnapshotTimestampMs = activeFullSnapshotTimestampMs,
+        structureRevisionMs = structureRevisionMs,
+        frameKind = classifyReplayFrameKind(
+            recoveryWarning = recoveryWarning,
+            activeFullSnapshotTimestampMs = activeFullSnapshotTimestampMs,
+            structureRevisionMs = structureRevisionMs,
+            screenshotOnlyAtPosition = screenshotOnlyAtPosition,
+        ),
+    )
 
     /**
      * Structure revision at [positionMs] for player node-map reuse, or null before first frame.

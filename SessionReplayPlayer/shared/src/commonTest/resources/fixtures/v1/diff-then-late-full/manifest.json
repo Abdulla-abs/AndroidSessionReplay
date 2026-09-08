@@ -1,0 +1,18 @@
+{
+    "fixtureId": "v1/diff-then-late-full",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "SessionReplayPlayer",
+        "recorderVersion": "0.1.0-synthetic",
+        "scenario": "diff-then-late-full"
+    },
+    "replayFile": "diff-then-late-full.replay",
+    "requirements": {
+        "minimumFullSnapshots": 2,
+        "minimumDiffFrames": 1,
+        "minimumScreenshotFrames": 0,
+        "requiredEvents": [],
+        "timestampsNonDecreasing": true
+    }
+}

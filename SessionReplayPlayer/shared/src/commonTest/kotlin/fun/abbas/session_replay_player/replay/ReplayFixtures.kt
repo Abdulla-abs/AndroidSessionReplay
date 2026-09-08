@@ -1074,4 +1074,122 @@ object ReplayFixtures {
           "events": []
         }
     """.trimIndent()
+
+    /** Valid Diff then a failing Diff; recovery holds the last good Diff tree. */
+    val goodDiffThenInvalidDiff = """
+        {
+          "format": "android-session-replay",
+          "version": 1,
+          "header": {
+            "createdAtMs": 1710000000000,
+            "screenWidthPx": 1080,
+            "screenHeightPx": 2400,
+            "density": 3.0,
+            "orientation": "portrait",
+            "recorderVersion": "0.1.0"
+          },
+          "frames": [
+            {
+              "type": "full",
+              "timestampMs": 0,
+              "screenId": "home",
+              "nodes": [
+                {
+                  "id": 1,
+                  "parentId": null,
+                  "type": "text",
+                  "left": 0,
+                  "top": 0,
+                  "right": 10,
+                  "bottom": 10,
+                  "visibility": "visible",
+                  "alpha": 1.0,
+                  "text": "Start",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "diff",
+              "timestampMs": 100,
+              "operations": [
+                {
+                  "type": "update",
+                  "nodeId": 1,
+                  "changes": { "text": "Updated" }
+                }
+              ]
+            },
+            {
+              "type": "diff",
+              "timestampMs": 200,
+              "operations": [
+                {
+                  "type": "setChildren",
+                  "nodeId": 1,
+                  "children": [99]
+                }
+              ]
+            }
+          ],
+          "events": []
+        }
+    """.trimIndent()
+
+    /** Full at 0, Screenshot-only at 500 (no co-timed Full/Diff). */
+    val fullThenScreenshotOnly = """
+        {
+          "format": "android-session-replay",
+          "version": 1,
+          "header": {
+            "createdAtMs": 1710000000000,
+            "screenWidthPx": 1080,
+            "screenHeightPx": 2400,
+            "density": 3.0,
+            "orientation": "portrait",
+            "recorderVersion": "0.1.0"
+          },
+          "resources": [
+            {
+              "id": "shot-later",
+              "type": "image",
+              "mimeType": "image/png",
+              "width": 2,
+              "height": 2,
+              "byteSize": 78,
+              "sha256": null,
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQz0AEYBxVSF+FAP5IDvcWyyH8AAAAAElFTkSuQmCC"
+            }
+          ],
+          "frames": [
+            {
+              "type": "full",
+              "timestampMs": 0,
+              "screenId": "home",
+              "nodes": [
+                {
+                  "id": 1,
+                  "parentId": null,
+                  "type": "container",
+                  "left": 0,
+                  "top": 0,
+                  "right": 10,
+                  "bottom": 10,
+                  "visibility": "visible",
+                  "alpha": 1.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "screenshot",
+              "timestampMs": 500,
+              "resourceId": "shot-later",
+              "sourceWidthPx": 2,
+              "sourceHeightPx": 2
+            }
+          ],
+          "events": []
+        }
+    """.trimIndent()
 }

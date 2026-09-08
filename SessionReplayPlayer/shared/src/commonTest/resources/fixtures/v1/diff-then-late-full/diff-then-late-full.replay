@@ -1,0 +1,66 @@
+{
+  "format": "android-session-replay",
+  "version": 1,
+  "header": {
+    "createdAtMs": 1710000000000,
+    "screenWidthPx": 1080,
+    "screenHeightPx": 2400,
+    "density": 3.0,
+    "orientation": "portrait",
+    "recorderVersion": "0.1.0"
+  },
+  "frames": [
+    {
+      "type": "full",
+      "timestampMs": 0,
+      "screenId": "home",
+      "nodes": [
+        {
+          "id": 1,
+          "parentId": null,
+          "type": "container",
+          "left": 0,
+          "top": 0,
+          "right": 10,
+          "bottom": 10,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "text": "Before",
+          "children": []
+        }
+      ]
+    },
+    {
+      "type": "diff",
+      "timestampMs": 100,
+      "operations": [
+        {
+          "type": "setChildren",
+          "nodeId": 1,
+          "children": [99]
+        }
+      ]
+    },
+    {
+      "type": "full",
+      "timestampMs": 1000,
+      "screenId": "later",
+      "nodes": [
+        {
+          "id": 10,
+          "parentId": null,
+          "type": "container",
+          "left": 0,
+          "top": 0,
+          "right": 10,
+          "bottom": 10,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "text": "Later",
+          "children": []
+        }
+      ]
+    }
+  ],
+  "events": []
+}

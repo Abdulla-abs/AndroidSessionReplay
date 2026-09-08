@@ -1,0 +1,28 @@
+{
+    "fixtureId": "v1/diff-then-late-full",
+    "checkpoints": [
+        {
+            "name": "initial-full",
+            "positionMs": 0,
+            "requiredNodeTexts": ["Before"],
+            "requiredFrameKind": "Full",
+            "requiredScreenId": "home"
+        },
+        {
+            "name": "hold-after-bad-diff",
+            "positionMs": 500,
+            "requiredNodeTexts": ["Before"],
+            "requiredFrameKind": "Recovery",
+            "requiredScreenId": "home"
+        },
+        {
+            "name": "recover-at-late-full",
+            "positionMs": 1000,
+            "requiredNodeTexts": ["Later"],
+            "requiredFrameKind": "Full",
+            "requiredScreenId": "later"
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": []
+}

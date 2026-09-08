@@ -1,0 +1,27 @@
+{
+    "fixtureId": "v1/diff-recovery",
+    "checkpoints": [
+        {
+            "name": "initial-full",
+            "positionMs": 0,
+            "requiredNodeTexts": ["Start"],
+            "requiredFrameKind": "Full",
+            "requiredScreenId": "home"
+        },
+        {
+            "name": "good-diff",
+            "positionMs": 100,
+            "requiredNodeTexts": ["Updated"],
+            "requiredFrameKind": "Diff"
+        },
+        {
+            "name": "hold-after-bad-diff",
+            "positionMs": 200,
+            "requiredNodeTexts": ["Updated"],
+            "requiredFrameKind": "Recovery",
+            "requiredScreenId": "home"
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": []
+}

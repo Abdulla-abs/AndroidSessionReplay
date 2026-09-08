@@ -51,7 +51,18 @@ Recorder：
 每次格式变更都必须更新：
 
 - 最小 Full Snapshot fixture
-- Diff fixture
-- Screenshot/resource fixture
-- 非法文件 fixture
-- 兼容性测试
+- Diff fixture（`fixtures/v1/full-then-diff`）
+- Diff recovery fixture（`fixtures/v1/diff-recovery`、`diff-then-late-full`）
+- Screenshot/resource fixture（`fixtures/v1/screenshot-only`）
+- 非法文件测试（`IllegalReplayFixtureTest`）
+- 兼容性测试（`:shared:jvmTest`）
+
+当前正式包位置：
+
+```text
+SessionReplayPlayer/shared/src/commonTest/resources/fixtures/v1/<scenario>/
+```
+
+说明：在 Android Recorder 尚未输出 Diff/Screenshot 前，Diff / Recovery / Screenshot-only
+包允许使用 Player 合成（`producer.project = SessionReplayPlayer`）并纳入同一 runner。
+设备生成的 Full-only 包仍通过 promote 流水线提交。

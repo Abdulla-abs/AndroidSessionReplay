@@ -22,11 +22,25 @@
 
 ## Compose UI tests
 
-- Loading, ready, playing, paused, completed and error states.
-- Play/pause and speed controls.
-- Timeline seeking.
-- Bounds and event overlay toggles.
-- Inspector selection.
+Desktop（`:desktopApp:test`，`ReplayPlayerComposeUiTest`）：
+
+- 打开 replay（`FileSelected` 注入，绕过 Swing 文件选择器）
+- 播放 / 暂停
+- 上一帧 / 下一帧
+- 时间轴拖动
+- 倍速切换
+- 事件列表跳转
+- 画布节点点击 → 右侧检查器更新
+- Recovery / Screenshot-only 状态显示与 Recovery banner dismiss
+
+运行：
+
+```powershell
+cd SessionReplayPlayer
+.\gradlew.bat :desktopApp:test --tests "fun.abbas.session_replay_player.ui.ReplayPlayerComposeUiTest" --no-daemon
+```
+
+仍规划中：空文件/损坏文件 UI 表现、窗口尺寸变化、golden 截图。
 
 ## Golden tests
 
