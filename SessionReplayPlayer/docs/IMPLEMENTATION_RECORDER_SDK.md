@@ -190,19 +190,17 @@ internal interface ReplaySink {
 
 - 模块：`:session-replay-api` / `:session-replay-core` / `:session-replay-file`；`:app` 依赖 `:session-replay-core`。
 - 公共门面：`SessionReplay`（含 `start` / `startEncrypted` / `pause` / `resume` / `stop` / `setScreen` / `attachWindow` / `setAutoStopListener` / `composeCaptureScope` / `scheduleRecoverPending`）。
-- **Demo 主流程已切到 `SessionReplay`**：`MainActivity` / `ComposeControlsActivity` / `MixedViewComposeActivity` / `DetailActivity`；已删除 `DemoRecordingBridge`；跨页面依赖生命周期自动 `reattach`。
+- **Demo 主流程已切到 `SessionReplay`**：`MainActivity` / `ComposeControlsActivity` / `MixedViewComposeActivity` / `DetailActivity` / `PerformanceActivity`；跨页面依赖生命周期自动 `reattach`。
 - Maven publication：三库 `maven-publish` + `release` AAR/sources → `build/maven-local`（`fun.abbas.replay:*:0.1.0-SNAPSHOT`）。Javadoc jar 暂缓（Dokka 解析在部分网络环境失败）。
 - 外部消费者 fixture：`:session-replay-consumer-fixture` 仅依赖 `:session-replay-core`，只使用公开 `SessionReplay` API；`assembleRelease`（R8）与单元测试已通过。
 - `ReplaySink` 抽象已占位，尚未替换现有 buffer/writer 路径（M2）。
-- 回归：SDK/app/fixture 单元测试、`assembleRelease`（app + fixture）、本地 Maven publish 已通过。
+- **M1 收尾**：app instrumented 测试已迁到公开 `SessionReplay`；`DefaultReplayRecorder` / `ReplayRecorder` 已标 `internal`；白盒（`storageProbe` / 同步 start）在 `:session-replay-core` androidTest；新增 Activity 重建与跨页面 instrumented（`SessionReplayLifecycleInstrumentedTest`）；consumer R8 保留 `ReplayComposeModifiersKt`（非错误的 `replayCapture` 类名）。
 
 说明：
 
-- `PerformanceActivity` 与部分 instrumented 测试仍可直接构造 `DefaultReplayRecorder`（实现级压测/回归入口，不作为 Demo 主路径）。
 - AGP `9.2.1` 为项目锁定版本（Google Maven 有发布）。若出现 `Plugin [id: 'com.android.library'] was not found`，检查网络能否访问 `google()`，并确认 `pluginManagement` 未过度过滤仓库（本仓库已改为未过滤的 `google()`）。
 
 待续：
 
 - Dokka/Javadoc artifact 与正式远程 Maven 仓库。
-- Fixture 增加 instrumented Activity 重建/跨页面自动化（当前为 compile + unit + R8 smoke）。
-- 将 `DefaultReplayRecorder` 标为 `internal`（需先迁完依赖它的 instrumented 测试）。
+- 稳定性观察后的真实设备性能 / 内存 / 队列深度 / 丢帧专项（暂不扩展 Format v1 或加密链路）。

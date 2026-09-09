@@ -73,7 +73,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Main thread: sampling / signature / View property capture / stop acceptance.
  * Writer thread: timeline normalize, document buffer, validate, JSON encode, atomic file write.
  */
-class DefaultReplayRecorder(
+internal class DefaultReplayRecorder(
     activity: Activity,
     private val config: ReplayRecorderConfig = ReplayRecorderConfig(),
     private val listener: ReplayRecorderListener = ReplayRecorderListener { _, _ -> },

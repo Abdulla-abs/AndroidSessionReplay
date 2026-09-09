@@ -14,7 +14,10 @@ import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayPrivacy
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
-import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
+import `fun`.abbas.replay.recorder.api.ReplayStartResult
+import `fun`.abbas.replay.recorder.api.ReplayStopResult
+import `fun`.abbas.replay.recorder.api.SessionReplay
+import `fun`.abbas.replay.recorder.api.SessionReplayConfig
 import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
 import `fun`.abbas.replay.recorder.capture.ViewIdentityMap
 import `fun`.abbas.replay.recorder.capture.ViewTreeCapture
@@ -151,84 +154,78 @@ class ReplayPrivacyInstrumentedTest {
 
     @Test
     fun recording_privacyModes_produceSafeReplayFile() {
-        val recorderRef = AtomicReference<DefaultReplayRecorder>()
         val outputRef = AtomicReference<ReplayOutput>()
-        val stopResult = AtomicReference<Result<*>>()
+        val stopResult = AtomicReference<ReplayStopResult>()
         val latch = CountDownLatch(1)
 
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                val recorder = DefaultReplayRecorder(
-                    activity = activity,
-                    config = ReplayRecorderConfig(
-                        sampleIntervalMs = 100L,
-                        fullSnapshotIntervalMs = 400L,
-                        queueCapacity = 16,
-                    ),
+        SessionReplayTestSupport.install(
+            SessionReplayConfig(
+                sampleIntervalMs = 100L,
+                fullSnapshotIntervalMs = 400L,
+                queueCapacity = 16,
+                minFreeDiskBytes = 1L,
+            ),
+        )
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val dir = File(activity.cacheDir, "privacy-instrumented").also {
+                        SessionReplayTestSupport.cleanDir(it)
+                    }
+                    outputRef.set(ReplayOutput(dir, "privacy-controls.replay"))
+                }
+
+                assertTrue(
+                    startSessionReplayBlocking(outputRef.get()) is ReplayStartResult.Success,
                 )
-                val dir = File(activity.cacheDir, "privacy-instrumented").also {
-                    it.mkdirs()
-                    it.listFiles()?.forEach { f -> f.delete() }
+
+                scenario.onActivity { activity ->
+                    activity.findViewById<EditText>(R.id.plainInput)
+                        .setText("SECRET_EDIT_TEXT_9F31")
+                    activity.findViewById<EditText>(R.id.passwordInput)
+                        .setText("SECRET_PASSWORD_7A22")
+                    activity.findViewById<TextView>(R.id.privacyBlockedChild)
+                        .text = "SECRET_BLOCKED_CHILD_4C18"
                 }
-                recorderRef.set(recorder)
-                outputRef.set(ReplayOutput(dir, "privacy-controls.replay"))
-            }
 
-            val startLatch = CountDownLatch(1)
-            val startOk = AtomicReference(false)
-            scenario.onActivity {
-                recorderRef.get().start(outputRef.get()) { result ->
-                    startOk.set(result.isSuccess)
-                    startLatch.countDown()
+                Thread.sleep(700)
+
+                scenario.onActivity {
+                    assertEquals(RecorderState.Recording, SessionReplay.state())
+                    SessionReplay.stop { result ->
+                        stopResult.set(result)
+                        latch.countDown()
+                    }
                 }
+                assertTrue(latch.await(15, TimeUnit.SECONDS))
+                assertTrue(stopResult.get() is ReplayStopResult.Success)
+
+                val replayFile = outputRef.get().finalFile
+                assertTrue(replayFile.exists() && replayFile.length() > 0L)
+                val raw = replayFile.readText(Charsets.UTF_8)
+                assertFalse(raw.contains("SECRET_EDIT_TEXT_9F31"))
+                assertFalse(raw.contains("SECRET_PASSWORD_7A22"))
+                assertFalse(raw.contains("SECRET_BLOCKED_CHILD_4C18"))
+                assertFalse(raw.contains("BlockedChildSecret"))
+                assertFalse(raw.contains("MaskedAccountName"))
+
+                val document = ReplayJson.format.decodeFromString(
+                    ReplayDocument.serializer(),
+                    raw,
+                )
+                assertNull(ReplayWriterValidator.validate(document))
+                val hasBlocked = document.frames
+                    .filterIsInstance<FullSnapshotFrame>()
+                    .any { frame -> frame.nodes.any { it.type == "blocked" } }
+                assertTrue("expected blocked placeholder node", hasBlocked)
+                val hasPlaceholder = document.frames
+                    .filterIsInstance<FullSnapshotFrame>()
+                    .any { frame -> frame.nodes.any { it.text == "••••" } }
+                assertTrue(hasPlaceholder)
+                assertNotNull(document)
             }
-            assertTrue(startLatch.await(10, TimeUnit.SECONDS))
-            assertTrue(startOk.get())
-
-            scenario.onActivity { activity ->
-                activity.findViewById<EditText>(R.id.plainInput)
-                    .setText("SECRET_EDIT_TEXT_9F31")
-                activity.findViewById<EditText>(R.id.passwordInput)
-                    .setText("SECRET_PASSWORD_7A22")
-                activity.findViewById<TextView>(R.id.privacyBlockedChild)
-                    .text = "SECRET_BLOCKED_CHILD_4C18"
-            }
-
-            Thread.sleep(700)
-
-            scenario.onActivity {
-                assertEquals(RecorderState.Recording, recorderRef.get().state)
-                recorderRef.get().stop { result ->
-                    stopResult.set(result)
-                    latch.countDown()
-                }
-            }
-            assertTrue(latch.await(15, TimeUnit.SECONDS))
-            assertTrue(stopResult.get().isSuccess)
-
-            val replayFile = outputRef.get().finalFile
-            assertTrue(replayFile.exists() && replayFile.length() > 0L)
-            val raw = replayFile.readText(Charsets.UTF_8)
-            assertFalse(raw.contains("SECRET_EDIT_TEXT_9F31"))
-            assertFalse(raw.contains("SECRET_PASSWORD_7A22"))
-            assertFalse(raw.contains("SECRET_BLOCKED_CHILD_4C18"))
-            assertFalse(raw.contains("BlockedChildSecret"))
-            assertFalse(raw.contains("MaskedAccountName"))
-
-            val document = ReplayJson.format.decodeFromString(
-                ReplayDocument.serializer(),
-                raw,
-            )
-            assertNull(ReplayWriterValidator.validate(document))
-            val hasBlocked = document.frames
-                .filterIsInstance<FullSnapshotFrame>()
-                .any { frame -> frame.nodes.any { it.type == "blocked" } }
-            assertTrue("expected blocked placeholder node", hasBlocked)
-            val hasPlaceholder = document.frames
-                .filterIsInstance<FullSnapshotFrame>()
-                .any { frame -> frame.nodes.any { it.text == "••••" } }
-            assertTrue(hasPlaceholder)
-            assertNotNull(document)
+        } finally {
+            SessionReplayTestSupport.restoreDemo()
         }
     }
 }

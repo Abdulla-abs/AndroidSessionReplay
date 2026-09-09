@@ -11,25 +11,29 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import `fun`.abbas.replay.R
 import `fun`.abbas.replay.demoPortableKeySession
-import `fun`.abbas.replay.recorder.DefaultReplayRecorder
 import `fun`.abbas.replay.recorder.DemoReplayDestination
 import `fun`.abbas.replay.recorder.DemoReplayDestinations
 import `fun`.abbas.replay.recorder.api.ReplayProtection
-import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
+import `fun`.abbas.replay.recorder.api.ReplayStartResult
+import `fun`.abbas.replay.recorder.api.ReplayStopResult
+import `fun`.abbas.replay.recorder.api.SessionReplay
+import `fun`.abbas.replay.recorder.api.SessionReplayConfig
 import java.io.File
 
 /**
  * Performance-only Activity with seeded, configurable View load and churn.
  * Default recording is encrypted; instrumented perf profiles pass `*.replay` for plaintext.
+ *
+ * Uses process-scoped [SessionReplay]; intent extras re-initialize config in [onCreate]
+ * (before [onResume] so lifecycle attach still runs).
  */
 class PerformanceActivity : AppCompatActivity() {
-    private lateinit var recorder: DefaultReplayRecorder
     private lateinit var statusText: TextView
     private lateinit var configText: TextView
     private lateinit var pageController: PerformancePageController
     private lateinit var pageConfig: PerformancePageConfig
-    private lateinit var recorderConfig: ReplayRecorderConfig
+    private lateinit var recorderConfig: SessionReplayConfig
     private val keySession get() = demoPortableKeySession()
 
     private val recorderListener = ReplayRecorderListener { reason, result ->
@@ -63,12 +67,9 @@ class PerformanceActivity : AppCompatActivity() {
 
         pageConfig = resolvePageConfig()
         recorderConfig = resolveRecorderConfig()
-        recorder = DefaultReplayRecorder(
-            activity = this,
-            config = recorderConfig,
-            listener = recorderListener,
-        )
-        recorder.scheduleRecoverPending(resolveOutputDirectory())
+        SessionReplay.initialize(application, recorderConfig)
+        SessionReplay.setAutoStopListener(recorderListener)
+        SessionReplay.scheduleRecoverPending(resolveOutputDirectory()) { /* ignore */ }
 
         statusText = findViewById(R.id.perfStatus)
         configText = findViewById(R.id.perfConfig)
@@ -87,22 +88,17 @@ class PerformanceActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         pageController.stopChurn()
-        if (this::recorder.isInitialized) {
-            recorder.release()
-        }
+        SessionReplay.setAutoStopListener(null)
         super.onDestroy()
     }
 
     fun pageControllerOrNull(): PerformancePageController? =
         if (this::pageController.isInitialized) pageController else null
 
-    fun recorderOrNull(): DefaultReplayRecorder? =
-        if (this::recorder.isInitialized) recorder else null
-
     fun pageConfigOrNull(): PerformancePageConfig? =
         if (this::pageConfig.isInitialized) pageConfig else null
 
-    fun recorderConfigOrNull(): ReplayRecorderConfig? =
+    fun recorderConfigOrNull(): SessionReplayConfig? =
         if (this::recorderConfig.isInitialized) recorderConfig else null
 
     private fun startRecording() {
@@ -110,28 +106,34 @@ class PerformanceActivity : AppCompatActivity() {
         statusText.text = "Preparing…"
         when (destination) {
             is DemoReplayDestination.Encrypted -> {
-                recorder.startEncrypted(destination.output) { result ->
-                    result.onSuccess {
-                        pageController.startChurn()
-                        statusText.text =
-                            "Encrypted · Recording → ${destination.output.finalFile.name}"
-                    }.onFailure {
-                        keySession.destroy()
-                        toast(it.message ?: "start failed")
-                        statusText.text = "Start failed: ${it.message}"
+                SessionReplay.startEncrypted(destination.output) { result ->
+                    when (result) {
+                        is ReplayStartResult.Success -> {
+                            pageController.startChurn()
+                            statusText.text =
+                                "Encrypted · Recording → ${destination.output.finalFile.name}"
+                        }
+                        is ReplayStartResult.Failure -> {
+                            keySession.destroy()
+                            toast(result.error.message)
+                            statusText.text = "Start failed: ${result.error.message}"
+                        }
                     }
                 }
             }
             is DemoReplayDestination.Plaintext -> {
                 keySession.destroy()
-                recorder.start(destination.output) { result ->
-                    result.onSuccess {
-                        pageController.startChurn()
-                        statusText.text =
-                            "Unencrypted · Recording → ${destination.output.finalFile.name}"
-                    }.onFailure {
-                        toast(it.message ?: "start failed")
-                        statusText.text = "Start failed: ${it.message}"
+                SessionReplay.start(destination.output) { result ->
+                    when (result) {
+                        is ReplayStartResult.Success -> {
+                            pageController.startChurn()
+                            statusText.text =
+                                "Unencrypted · Recording → ${destination.output.finalFile.name}"
+                        }
+                        is ReplayStartResult.Failure -> {
+                            toast(result.error.message)
+                            statusText.text = "Start failed: ${result.error.message}"
+                        }
                     }
                 }
             }
@@ -141,28 +143,29 @@ class PerformanceActivity : AppCompatActivity() {
     private fun stopRecording() {
         pageController.stopChurn()
         statusText.text = "Stopping…"
-        recorder.stop { result ->
+        SessionReplay.stop { result ->
             runOnUiThread {
-                result.onSuccess { file ->
-                    val perf = file.performance
-                    val protection = when (file.protection) {
-                        ReplayProtection.EncryptedPortable -> "Encrypted"
-                        ReplayProtection.Plaintext -> "Unencrypted"
+                when (result) {
+                    is ReplayStopResult.Success -> {
+                        val file = result.file
+                        val perf = file.performance
+                        val protection = when (file.protection) {
+                            ReplayProtection.EncryptedPortable -> "Encrypted"
+                            ReplayProtection.Plaintext -> "Unencrypted"
+                        }
+                        statusText.text =
+                            "Stopped · $protection frames=${file.frameCount} events=${file.eventCount} " +
+                                "dropped=${file.droppedSampleCount}\n" +
+                                "captureP95=${perf?.capture?.p95Ms} preDrawP95=${perf?.preDraw?.p95Ms} " +
+                                "queuePeak=${perf?.queuePeak} finalizeMs=${perf?.finalizeTimeMs}"
+                        toast("Saved ${file.file.name}")
                     }
-                    statusText.text =
-                        "Stopped · $protection frames=${file.frameCount} events=${file.eventCount} " +
-                            "dropped=${file.droppedSampleCount}\n" +
-                            "captureP95=${perf?.capture?.p95Ms} preDrawP95=${perf?.preDraw?.p95Ms} " +
-                            "queuePeak=${perf?.queuePeak} finalizeMs=${perf?.finalizeTimeMs}"
-                    toast("Saved ${file.file.name}")
-                }.onFailure { error ->
-                    statusText.text = "Stop failed: ${error.message}"
-                    toast(error.message ?: "stop failed")
+                    is ReplayStopResult.Failure -> {
+                        statusText.text = "Stop failed: ${result.error.message}"
+                        toast(result.error.message)
+                    }
                 }
             }
-        }.onFailure { error ->
-            statusText.text = "Stop rejected: ${error.message}"
-            toast(error.message ?: "stop rejected")
         }
     }
 
@@ -174,13 +177,14 @@ class PerformanceActivity : AppCompatActivity() {
         return if (churnMs > 0L) base.copy(churnIntervalMs = churnMs) else base
     }
 
-    private fun resolveRecorderConfig(): ReplayRecorderConfig {
-        return ReplayRecorderConfig(
+    private fun resolveRecorderConfig(): SessionReplayConfig {
+        return SessionReplayConfig(
             sampleIntervalMs = intent.getLongExtra(EXTRA_SAMPLE_INTERVAL_MS, 100L),
             fullSnapshotIntervalMs = intent.getLongExtra(EXTRA_FULL_SNAPSHOT_INTERVAL_MS, 1_000L),
             maxDurationMs = intent.getLongExtra(EXTRA_MAX_DURATION_MS, 20 * 60_000L),
             maxFileBytes = intent.getLongExtra(EXTRA_MAX_FILE_BYTES, 32L * 1024L * 1024L),
             queueCapacity = intent.getIntExtra(EXTRA_QUEUE_CAPACITY, 32),
+            minFreeDiskBytes = 1L,
         )
     }
 

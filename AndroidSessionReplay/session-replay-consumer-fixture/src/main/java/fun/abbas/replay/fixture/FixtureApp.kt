@@ -10,6 +10,9 @@ class FixtureApp : Application() {
     override fun onCreate() {
         super.onCreate()
         SessionReplayCoreBootstrap.ensureLoaded()
+        // R8 smoke: consumer-rules must keep the Compose modifier JVM facade even when
+        // this app does not call Modifier.replayCapture at compile time.
+        Class.forName("fun.abbas.replay.recorder.api.ReplayComposeModifiersKt")
         SessionReplay.initialize(
             application = this,
             config = SessionReplayConfig(

@@ -48,7 +48,7 @@ adb shell am start -n fun.abbas.replay/.MainActivity
 | 区域 | 原因 |
 |------|------|
 | `kotlinx.serialization` + `writer.model.**` / `crypto.Envelope*` | Replay JSON 与 ASRENC01 header 编解码 |
-| `recorder.api.**`、`DefaultReplayRecorder`、`EncryptedReplayOutput`、`ReplayPortableKey*` | 对外接入面 |
+| `recorder.api.SessionReplay`、`SessionReplayConfig`、`ReplayComposeModifiersKt`、`EncryptedReplayOutput`、`ReplayPortableKey*` | 对外接入面 |
 | `EnvelopeError` / `RecorderError` / `PendingReplayResult` | 稳定错误分支（含 `NeedsPortableKey`） |
 | `DemoApp` / `DemoPortableKeySession` / `DemoReplayArtifacts` | Manifest Application + 进程级 PAK / 最后完成文件 |
 | `AtomicFileMoves` / pending recovery / Keystore wrap | 加密 finalize 与恢复 |

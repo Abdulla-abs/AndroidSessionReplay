@@ -4,10 +4,13 @@ import android.os.Looper
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import `fun`.abbas.replay.MainActivity
-import `fun`.abbas.replay.recorder.api.ReplayFile
+import `fun`.abbas.replay.recorder.api.PendingReplayRecoveryResult
+import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.ReplayOutput
-import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
-import `fun`.abbas.replay.recorder.writer.PendingReplayResult
+import `fun`.abbas.replay.recorder.api.ReplayStartResult
+import `fun`.abbas.replay.recorder.api.ReplayStopResult
+import `fun`.abbas.replay.recorder.api.SessionReplay
+import `fun`.abbas.replay.recorder.api.SessionReplayConfig
 import `fun`.abbas.replay.recorder.writer.ReplayFileIntegrityChecker
 import `fun`.abbas.replay.recorder.writer.ReplayJson
 import `fun`.abbas.replay.recorder.writer.model.FullSnapshotFrame
@@ -17,7 +20,6 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,142 +32,123 @@ import java.util.concurrent.atomic.AtomicReference
 class ReplayPendingRecoveryInstrumentedTest {
 
     @Test
-    fun scheduleRecoverPending_runsOffMainThread_andRecoversValidTemp() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                val dir = File(activity.cacheDir, "instrumented-recovery").also {
-                    it.mkdirs()
-                    it.listFiles()?.forEach { file -> file.delete() }
+    fun scheduleRecoverPending_deliversOnMain_andRecoversValidTemp() {
+        SessionReplayTestSupport.install(
+            SessionReplayConfig(maxFileBytes = 1024 * 1024L, minFreeDiskBytes = 1L),
+        )
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val dir = File(activity.cacheDir, "instrumented-recovery").also {
+                        SessionReplayTestSupport.cleanDir(it)
+                    }
+                    val output = ReplayOutput(dir, "crash-session.replay")
+                    val document = minimalDocument()
+                    output.tempFile.writeText(
+                        ReplayJson.format.encodeToString(ReplayDocument.serializer(), document),
+                    )
+                    assertTrue(output.tempFile.exists())
+                    assertFalse(output.finalFile.exists())
+
+                    val callbackThread = AtomicReference<Thread>()
+                    val resultsRef = AtomicReference<List<PendingReplayRecoveryResult>>()
+                    val latch = CountDownLatch(1)
+
+                    SessionReplay.scheduleRecoverPending(dir) { results ->
+                        callbackThread.set(Thread.currentThread())
+                        resultsRef.set(results)
+                        latch.countDown()
+                    }
+
+                    assertTrue(latch.await(15, TimeUnit.SECONDS))
+                    assertEquals(Looper.getMainLooper().thread, callbackThread.get())
+                    assertEquals(1, resultsRef.get().size)
+                    assertTrue(resultsRef.get().single() is PendingReplayRecoveryResult.Recovered)
+                    assertTrue(output.finalFile.exists())
+                    assertFalse(output.tempFile.exists())
+                    assertTrue(
+                        ReplayFileIntegrityChecker(1024 * 1024L).check(output.finalFile).isSuccess,
+                    )
                 }
-                val output = ReplayOutput(dir, "crash-session.replay")
-                val document = minimalDocument()
-                output.tempFile.writeText(
-                    ReplayJson.format.encodeToString(ReplayDocument.serializer(), document),
-                )
-                assertTrue(output.tempFile.exists())
-                assertFalse(output.finalFile.exists())
-
-                val recorder = DefaultReplayRecorder(
-                    activity = activity,
-                    config = ReplayRecorderConfig(maxFileBytes = 1024 * 1024),
-                )
-                val callerThread = Thread.currentThread()
-                val callbackThread = AtomicReference<Thread>()
-                val resultsRef = AtomicReference<List<PendingReplayResult>>()
-                val latch = CountDownLatch(1)
-
-                recorder.scheduleRecoverPending(dir) { results ->
-                    callbackThread.set(Thread.currentThread())
-                    resultsRef.set(results)
-                    latch.countDown()
-                }
-
-                assertTrue(latch.await(15, TimeUnit.SECONDS))
-                assertNotEquals(callerThread, callbackThread.get())
-                assertNotEquals(Looper.getMainLooper().thread, callbackThread.get())
-                assertEquals(1, resultsRef.get().size)
-                assertTrue(resultsRef.get().single() is PendingReplayResult.Recovered)
-                assertTrue(output.finalFile.exists())
-                assertFalse(output.tempFile.exists())
-                assertTrue(
-                    ReplayFileIntegrityChecker(1024 * 1024).check(output.finalFile).isSuccess,
-                )
             }
+        } finally {
+            SessionReplayTestSupport.restoreDemo()
         }
     }
 
     @Test
     fun rejectedTemp_doesNotBlockNewRecording() {
-        val recorderRef = AtomicReference<DefaultReplayRecorder>()
         val outputRef = AtomicReference<ReplayOutput>()
         val dirRef = AtomicReference<File>()
 
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                val dir = File(activity.cacheDir, "instrumented-recovery-reject").also {
-                    it.mkdirs()
-                    it.listFiles()?.forEach { file -> file.delete() }
+        SessionReplayTestSupport.install(
+            SessionReplayConfig(
+                sampleIntervalMs = 100L,
+                fullSnapshotIntervalMs = 500L,
+                maxFileBytes = 1024 * 1024L,
+                minFreeDiskBytes = 1L,
+            ),
+        )
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val dir = File(activity.cacheDir, "instrumented-recovery-reject").also {
+                        SessionReplayTestSupport.cleanDir(it)
+                    }
+                    dirRef.set(dir)
+                    File(dir, "broken.replay.tmp").writeText("{truncated")
+                    outputRef.set(ReplayOutput(dir, "after-reject.replay"))
                 }
-                dirRef.set(dir)
-                File(dir, "broken.replay.tmp").writeText("{truncated")
 
-                recorderRef.set(
-                    DefaultReplayRecorder(
-                        activity = activity,
-                        config = ReplayRecorderConfig(
-                            sampleIntervalMs = 100L,
-                            fullSnapshotIntervalMs = 500L,
-                            maxFileBytes = 1024 * 1024,
-                        ),
-                    ),
-                )
-                outputRef.set(ReplayOutput(dir, "after-reject.replay"))
+                val recoverLatch = CountDownLatch(1)
+                SessionReplay.scheduleRecoverPending(dirRef.get()) { recoverLatch.countDown() }
+                assertTrue(recoverLatch.await(15, TimeUnit.SECONDS))
+                assertTrue(File(dirRef.get(), "broken.replay.tmp").exists())
+
+                assertTrue(startSessionReplayBlocking(outputRef.get()) is ReplayStartResult.Success)
+
+                val stopResult = SessionReplayTestSupport.stopBlocking()
+                assertTrue(stopResult is ReplayStopResult.Success)
+                val file = (stopResult as ReplayStopResult.Success).file.file
+                assertTrue(file.exists())
+                assertTrue(ReplayFileIntegrityChecker(1024 * 1024L).check(file).isSuccess)
+                assertEquals(null, SessionReplay.state())
             }
-
-            val recoverLatch = CountDownLatch(1)
-            recorderRef.get().scheduleRecoverPending(dirRef.get()) { recoverLatch.countDown() }
-            assertTrue(recoverLatch.await(15, TimeUnit.SECONDS))
-            assertTrue(File(dirRef.get(), "broken.replay.tmp").exists())
-
-            assertTrue(startRecorderBlocking(recorderRef.get(), outputRef.get()).isSuccess)
-
-            val stopLatch = CountDownLatch(1)
-            val stopResult = AtomicReference<Result<ReplayFile>>()
-            scenario.onActivity {
-                assertTrue(
-                    recorderRef.get().stop { result ->
-                        stopResult.set(result)
-                        stopLatch.countDown()
-                    }.isSuccess,
-                )
-            }
-            assertTrue(stopLatch.await(15, TimeUnit.SECONDS))
-            assertTrue(stopResult.get()!!.isSuccess)
-            val file = stopResult.get()!!.getOrThrow().file
-            assertTrue(file.exists())
-            assertTrue(ReplayFileIntegrityChecker(1024 * 1024).check(file).isSuccess)
+        } finally {
+            SessionReplayTestSupport.restoreDemo()
         }
     }
 
     @Test
     fun normalStop_filePassesIntegrityRecheck() {
-        val recorderRef = AtomicReference<DefaultReplayRecorder>()
         val outputRef = AtomicReference<ReplayOutput>()
 
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                val dir = File(activity.cacheDir, "instrumented-integrity-stop").also {
-                    it.mkdirs()
-                    it.listFiles()?.forEach { file -> file.delete() }
+        SessionReplayTestSupport.install(
+            SessionReplayConfig(
+                sampleIntervalMs = 100L,
+                fullSnapshotIntervalMs = 500L,
+                minFreeDiskBytes = 1L,
+            ),
+        )
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val dir = File(activity.cacheDir, "instrumented-integrity-stop").also {
+                        SessionReplayTestSupport.cleanDir(it)
+                    }
+                    outputRef.set(ReplayOutput(dir, "stop-integrity.replay"))
                 }
-                recorderRef.set(
-                    DefaultReplayRecorder(
-                        activity = activity,
-                        config = ReplayRecorderConfig(
-                            sampleIntervalMs = 100L,
-                            fullSnapshotIntervalMs = 500L,
-                        ),
-                    ),
-                )
-                outputRef.set(ReplayOutput(dir, "stop-integrity.replay"))
-            }
 
-            assertTrue(startRecorderBlocking(recorderRef.get(), outputRef.get()).isSuccess)
+                assertTrue(startSessionReplayBlocking(outputRef.get()) is ReplayStartResult.Success)
+                assertEquals(RecorderState.Recording, SessionReplay.state())
 
-            val latch = CountDownLatch(1)
-            val stopResult = AtomicReference<Result<ReplayFile>>()
-            scenario.onActivity {
-                assertTrue(
-                    recorderRef.get().stop { result ->
-                        stopResult.set(result)
-                        latch.countDown()
-                    }.isSuccess,
-                )
+                val stopResult = SessionReplayTestSupport.stopBlocking()
+                assertTrue(stopResult is ReplayStopResult.Success)
+                val file = (stopResult as ReplayStopResult.Success).file.file
+                assertTrue(ReplayFileIntegrityChecker(1024 * 1024L).check(file).isSuccess)
             }
-            assertTrue(latch.await(15, TimeUnit.SECONDS))
-            assertTrue(stopResult.get()!!.isSuccess)
-            val file = stopResult.get()!!.getOrThrow().file
-            assertTrue(ReplayFileIntegrityChecker(1024 * 1024).check(file).isSuccess)
+        } finally {
+            SessionReplayTestSupport.restoreDemo()
         }
     }
 

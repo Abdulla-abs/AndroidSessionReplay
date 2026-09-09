@@ -2,7 +2,7 @@ package `fun`.abbas.replay.recorder.api
 
 import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
 
-interface ReplayRecorder {
+internal interface ReplayRecorder {
     val state: RecorderState
 
     /**

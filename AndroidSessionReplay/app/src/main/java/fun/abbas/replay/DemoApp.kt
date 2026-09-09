@@ -14,7 +14,7 @@ import java.io.File
  * (rotation, dark mode, etc.) so an already-written `.replay.enc` can still export PAK.
  *
  * Recording is owned by [SessionReplay] (process-scoped). Activities must not create
- * their own [fun.abbas.replay.recorder.DefaultReplayRecorder] for the main Demo path.
+ * their own recorder instances for the main Demo path.
  */
 class DemoApp : Application() {
     val portableKeySession = DemoPortableKeySession()
