@@ -32,11 +32,13 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
 - 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧）暂缓。
 - 已完成并真机验证：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)；TCL ak30a5 / API 28）。该任务独立于性能专项。
 - 已完成：文件大小、录制时长和磁盘空间限制（见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。JVM 与 TCL `ak30a5` / API 28 真机 `ReplayRecorderLimitsInstrumentedTest` 7/7 已通过。该任务按可靠性能力独立推进，不是性能验收。
-- 已完成并真机验证：传统 Android View 隐私控制与敏感内容防泄漏（见 [IMPLEMENTATION_VIEW_PRIVACY.md](IMPLEMENTATION_VIEW_PRIVACY.md)；TCL `ak30a5` / API 28）。采集前脱敏、公开 `mask/unmask/block` API、Block 占位、真机 `privacy-controls` fixture promote 与 Player 回归已完成。Compose、截图像素脱敏和文件加密后续分项推进。
-- 已完成并真机验证：Compose 结构化采集与隐私（见 [IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md](IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md)；TCL `ak30a5` / API 28）。显式 `Modifier.replayCapture`、共享 `TextPrivacyPolicy`、`compose-controls` / `mixed-view-compose` fixture promote 与 Player Inspector 回归已完成。截图像素脱敏和文件加密后续分项推进。
+- 已完成并真机验证：传统 Android View 隐私控制与敏感内容防泄漏（见 [IMPLEMENTATION_VIEW_PRIVACY.md](IMPLEMENTATION_VIEW_PRIVACY.md)；TCL `ak30a5` / API 28）。采集前脱敏、公开 `mask/unmask/block` API、Block 占位、真机 `privacy-controls` fixture promote 与 Player 回归已完成。
+- 已完成并真机验证：Compose 结构化采集与隐私（见 [IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md](IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md)；TCL `ak30a5` / API 28）。显式 `modifier.replayCapture`、共享 `TextPrivacyPolicy`、`compose-controls` / `mixed-view-compose` fixture promote 与 Player Inspector 回归已完成。
+- 已完成：Replay 跨设备加密与本地访问控制（见 [IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md](IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)）。Android Writer、Player 解密、`CrossProjectFixtureRunner` 加密包、Demo 默认 `startEncrypted` + 进程级 PAK、生产接入文档均已落地。**未验证：** API 24–25 `Os.link`/`Os.remove` 的 `moveIfAbsent` 路径。
 - 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block（见 [IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md](IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md)）。原因是截图关键帧会显著增加文件体积、编码和内存成本；恢复时截图采集与像素脱敏仍必须作为同一项交付。
-- 下一项（P0）：Replay 跨设备加密与本地访问控制（见 [IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md](IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)）。**核心链路已落地**（Android Writer 加密、Player 解密、Desktop 密钥 UI、JVM 单测）；真机 instrumentation、跨项目加密 fixture 与接入文档仍待补齐。
-- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复/容量限制 JVM 用例；`ReplayPendingRecoveryInstrumentedTest` 真机已通过。
+- **下一项（P0）：发布硬化 — R8/ProGuard 与 release 真机闭环**（见 [IMPLEMENTATION_R8_RELEASE.md](IMPLEMENTATION_R8_RELEASE.md)）。完成后才评估上传 / 删除 / 数据保留；上传不得早于本地加密与密钥分渠道边界。
+- 加密人工闭环已完成：release APK 录制并导出 `.replay.enc` 与 PAK，Desktop Player 已成功打开；API 24–25 `Os.link`/`Os.remove` 仍作为非阻塞兼容性补测。
+- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过。
 
 ## 3. 产品边界
 
@@ -159,14 +161,14 @@ cd SessionReplayPlayer
 
 交付内容：
 
-- 密码和输入框默认脱敏。
-- View 级 `mask/unmask/block`。
-- Compose 脱敏 Modifier。
-- 敏感图片占位。
-- 文件访问控制或加密。
-- R8/ProGuard 规则。
-- 上传、分片和失败重试。
-- 数据保留和删除策略。
+- ~~密码和输入框默认脱敏。~~（已完成）
+- ~~View 级 `mask/unmask/block`。~~（已完成）
+- ~~Compose 脱敏 Modifier。~~（已完成）
+- 敏感图片占位（随截图专项；当前暂缓）。
+- ~~文件访问控制或加密。~~（已完成：portable envelope + Demo 默认加密）
+- **R8/ProGuard 规则与 release 真机闭环（当前专项）。**
+- 上传、分片和失败重试（排在 R8 闭环之后）。
+- 数据保留和删除策略（与上传同期或紧随其后）。
 
 验收标准：
 
@@ -185,9 +187,9 @@ cd SessionReplayPlayer
 4. 完成节点检查器和事件跳转。
 5. 增加复杂场景 fixture 和损坏文件测试。
 6. 暂缓 Recorder 性能、内存、丢帧和长时间录制专项；异常退出恢复与文件完整性已单独完成。
-7. 完成隐私、加密和上传能力。
+7. ~~完成隐私与本地加密。~~ 当前进入发布硬化（R8）；上传 / 保留策略不得早于本地加密与密钥分渠道边界。
 
-PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。第 7 项下一专项调整为 Replay 跨设备加密与本地访问控制；上传能力不得早于本地数据安全边界。
+PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。API 24–25 `Os.link`/`Os.remove` 标为未验证兼容项。
 
 每个阶段都应保持 Android → `.replay` → Windows Player 的回归测试通过。
 

@@ -1,8 +1,8 @@
 # Replay 跨设备加密与本地访问控制实施方案
 
-状态：**Demo 默认加密录制 + 生产接入文档已落地；API 24–25 Os.link 仍建议补测**
+状态：**Demo 默认加密、接入文档与 release APK 人工跨设备闭环已完成；进入 R8 / release 发布硬化（见 IMPLEMENTATION_R8_RELEASE.md）。API 24–25 Os.link 仍为未验证兼容项**
 
-优先级：**P0 / 路线图下一项**
+优先级：**已完成（加密专项）；发布硬化为下一 P0**
 
 前置能力：Replay Format v1、原子写入、文件完整性校验、`.replay.tmp` 恢复、文件大小限制、View/Compose 结构化隐私均已完成。
 
@@ -17,8 +17,10 @@
 - JVM 单元测试：Android crypto + Player crypto
 - `ReplayPortableEncryptionInstrumentedTest`：API 28 真机 **10/10 PASSED**（NIO no-replace、final 不覆盖、recovery 竞态、PAK 长期持有、正常/中断/缺 PAK 恢复）
 - CrossProjectFixtureRunner 解密路径：`ReplayContainerDetector.open` + `FixtureReplayInput` + `CrossProjectFixtureRunnerEncryptionTest`
-- Demo 默认 `startEncrypted` + Export PAK；fixture/instrumented 明文入口通过 `EXTRA_PLAINTEXT_RECORDING` / `*.replay` 保留
+- Demo 默认 `startEncrypted` + Export PAK / Export replay file；fixture/instrumented 明文入口通过 `EXTRA_PLAINTEXT_RECORDING` / `*.replay` 保留
 - 生产接入章节（本文 §17）
+- Demo release：`FileProvider` + Save as… / Share… 导出私有目录中的 `.replay.enc`（无需 `run-as`）
+- 人工端到端闭环：release APK 录制 → 导出 `.replay.enc` 与 PAK → Desktop Player 成功打开
 
 审查修复（真机前 / 真机中）：
 
@@ -31,8 +33,8 @@
 
 待补齐：
 
-- API 24–25 真机 / 模拟器补测 `Os.link` + `Os.remove` 的 `moveIfAbsent` 路径（当前仅连到 API 28）
-- Demo / Player 端到端真机联调（导出 PAK → Desktop 打开）人工验收
+- API 24–25 真机 / 模拟器补测 `Os.link` + `Os.remove` 的 `moveIfAbsent` 路径（当前仅连到 API 28）——**未验证兼容项，不阻塞 R8 专项**
+- API 24–25 真机 / 模拟器补测仍保留为兼容性补充，不阻塞当前发布硬化
 
 本步此前已完成（CrossProjectFixtureRunner）：
 
@@ -641,6 +643,8 @@ try {
 - 默认 Start → `startEncrypted`，状态显示 `Encrypted`，产出 `*.replay.enc`。
 - `DemoPortableKeySession` 挂在 `DemoApp`（进程级）；配置变更重建 Activity 后仍可 Export PAK。
 - Stop 后 **Export PAK to clipboard**（敏感标记 + 约 60s 后若仍为该 clip 则清除；Toast 提醒立即转移）。剪贴板仅 Demo，不是生产密钥通道。
+- Stop 后 **Export replay file**：`Save as…`（SAF）或 `Share…`（`FileProvider`）。PAK **不得**随文件一并附带。release APK 非 debuggable，不能依赖 `adb run-as` 拉私有 cache。
+- `DemoReplayArtifacts` 进程级记住最后一次完成的文件路径；新 Start 会清除。
 - Fixture / instrumentation：`EXTRA_PLAINTEXT_RECORDING=true` 或显式 `*.replay` 文件名 → 保留 `start(ReplayOutput)`。
 - Pending 加密恢复缺 PAK 时状态显示 `NeedsPortableKey`，不回退明文。
 - 进程被系统杀死后 PAK 丢失可接受；恢复继续报告 `NeedsPortableKey`。
