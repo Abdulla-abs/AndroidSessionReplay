@@ -93,7 +93,12 @@ object ReplayWriterValidator {
             }
             total += resource.byteSize
             val data = resource.data
-            if (data != null) {
+            if (data == null) {
+                if (resource.byteSize > 0) {
+                    return "resource ${resource.id} data is missing but byteSize > 0"
+                }
+                validateResourceSha256(resource.id, resource.sha256, ByteArray(0))?.let { return it }
+            } else {
                 val decoded = try {
                     Base64.decode(data)
                 } catch (_: Exception) {
@@ -102,7 +107,24 @@ object ReplayWriterValidator {
                 if (decoded.size.toLong() != resource.byteSize) {
                     return "resource ${resource.id} byteSize does not match Base64 length"
                 }
+                validateResourceSha256(resource.id, resource.sha256, decoded)?.let { return it }
             }
+        }
+        return null
+    }
+
+    private fun validateResourceSha256(
+        resourceId: String,
+        expectedSha: String?,
+        bytes: ByteArray,
+    ): String? {
+        if (expectedSha == null) return null
+        if (!ReplaySha256.isValidHex(expectedSha)) {
+            return "resource $resourceId sha256 must be 64 hex characters"
+        }
+        val actual = ReplaySha256.hex(bytes)
+        if (!ReplaySha256.matches(expectedSha, actual)) {
+            return "resource $resourceId sha256 mismatch"
         }
         return null
     }

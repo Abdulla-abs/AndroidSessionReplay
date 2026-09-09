@@ -18,6 +18,9 @@ sealed class RecorderError(
 
     class ValidationFailed(message: String) : RecorderError(message)
 
+    class IntegrityFailed(message: String, cause: Throwable? = null) :
+        RecorderError(message, cause)
+
     class LimitExceeded(message: String) : RecorderError(message)
 
     class NoActivity : RecorderError("Activity is no longer available")

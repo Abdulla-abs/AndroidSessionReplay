@@ -14,7 +14,9 @@
 - 文件格式、版本、时间戳、Full Snapshot、事件和隐私字段已有自动化校验。
 - 大文件性能测试框架已建立；真实设备性能测试暂缓。
 
-当前阶段：**阶段 C：回放覆盖与格式稳定**。
+当前阶段：**阶段 C 已完成；阶段 D 性能专项暂缓，继续推进非性能生产能力**。
+
+> 决策（2026-09-09）：暂不执行真实设备性能、长时间 soak、容量基线和丢帧压力测试。该专项保留在路线图中，但不阻塞当前播放器和功能开发，也不代表已经完成性能验收。
 
 进度：
 
@@ -27,8 +29,9 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
   - 非法文件负向测试（IllegalReplayFixtureTest）。
   - Replay Format v1 兼容性规则见 FORMAT_COMPATIBILITY.md。
   - Desktop Compose UI 自动化：:desktopApp:test（ReplayPlayerComposeUiTest）覆盖打开/播放暂停/帧步进/时间轴/倍速/事件跳转/画布选节点/检查器/Recovery·Screenshot 状态。
-  - 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧/异常恢复）。
-- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）。
+- 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧）暂缓。
+- 已完成：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)）。该任务独立于性能专项。
+- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复 JVM 用例。
 
 ## 3. 产品边界
 
@@ -121,7 +124,9 @@ cd SessionReplayPlayer
 .\gradlew.bat :shared:jvmTest --no-daemon
 ```
 
-### 阶段 D：Recorder 生产可靠性
+### 阶段 D：Recorder 生产可靠性（暂缓）
+
+> 当前决策：本阶段整体暂缓，尤其是性能基线、长时间录制、内存/队列压力和低端设备验证。恢复时应从真实设备基线测试开始，并重新确认验收指标。
 
 目标：保证真实 Android 设备上的录制稳定、可控、低侵入。
 
@@ -131,7 +136,7 @@ cd SessionReplayPlayer
 - 有界队列和背压。
 - 处理不过来时允许丢帧。
 - 文件大小、录制时长和磁盘空间限制。
-- 异常退出后的文件恢复。
+- ~~异常退出后的文件恢复。~~（已在可靠性专项完成，见 IMPLEMENTATION_RECOVERY_INTEGRITY.md）
 - Activity、Window、Dialog 和 Popup 跟踪。
 - 录制耗时、丢帧、队列深度和文件大小指标。
 - Android 7.0 及以上兼容性回归。
@@ -141,7 +146,7 @@ cd SessionReplayPlayer
 - 主线程不执行 JSON 序列化、压缩和文件 IO。
 - 录制期间无无限队列和明显 Activity 泄漏。
 - 低端设备会降低实际采样压力，而不是持续积压任务。
-- 异常退出后尽可能保留可播放文件。
+- ~~异常退出后尽可能保留可播放文件。~~（完整性校验 + `.replay.tmp` 恢复已落地；性能相关验收仍暂缓）
 
 ### 阶段 E：隐私与发布准备
 
@@ -174,7 +179,7 @@ cd SessionReplayPlayer
 3. 完成节点渲染、点击点和滚动轨迹。
 4. 完成节点检查器和事件跳转。
 5. 增加复杂场景 fixture 和损坏文件测试。
-6. 做 Recorder 性能、内存和异常恢复。
+6. 暂缓 Recorder 性能、内存、丢帧和长时间录制专项；异常退出恢复与文件完整性已单独完成。
 7. 完成隐私、加密和上传能力。
 
 每个阶段都应保持 Android → `.replay` → Windows Player 的回归测试通过。
@@ -230,4 +235,4 @@ cd SessionReplayPlayer
 - 显示 UI 节点、点击点和滚动事件。
 - 自动化测试和至少一个真实 Android 文件回归通过。
 
-完成该里程碑后，项目即可用于内部 Bug Replay 分析，再进入隐私、性能和生产化阶段。
+完成该里程碑后，项目即可用于内部 Bug Replay 分析。性能专项暂缓；后续优先推进隐私、文件访问控制和上传前的数据安全能力。异常退出恢复与文件完整性校验已完成。

@@ -249,10 +249,102 @@ object FixtureScenarios {
         },
     )
 
+    val recyclerScroll = FixtureScenario(
+        name = "recycler-scroll",
+        minimumFullSnapshots = 3,
+        requiredEvents = listOf(
+            "recordingStarted",
+            "scroll",
+            "recordingStopped",
+        ),
+        buildExpected = { document ->
+            val initialAt = firstTimestampWithText(document, "Item 1")
+                ?: error("ContractFailed: recycler-scroll missing Item 1")
+            val afterScrollText = sequenceOf("Item 20", "Item 18", "Item 15", "Item 12")
+                .firstOrNull { firstTimestampWithText(document, it) != null }
+                ?: error("ContractFailed: recycler-scroll missing post-scroll item text")
+            val afterScrollAt = firstTimestampWithText(document, afterScrollText)!!
+            FixtureExpected(
+                fixtureId = "v1/recycler-scroll",
+                checkpoints = listOf(
+                    FixtureCheckpoint(
+                        name = "initial-list",
+                        positionMs = initialAt,
+                        requiredNodeTexts = listOf("Item 1"),
+                        requiredScreenId = "MainActivity",
+                    ),
+                    FixtureCheckpoint(
+                        name = "after-scroll",
+                        positionMs = afterScrollAt,
+                        requiredNodeTexts = listOf(afterScrollText),
+                        requiredScreenId = "MainActivity",
+                    ),
+                ),
+                requiredEventTypes = listOf("scroll"),
+                forbiddenPlainTexts = emptyList(),
+            )
+        },
+    )
+
+    val screenNavigation = FixtureScenario(
+        name = "screen-navigation",
+        minimumFullSnapshots = 4,
+        requiredEvents = listOf(
+            "recordingStarted",
+            "activityChanged",
+            "recordingStopped",
+        ),
+        buildExpected = { document ->
+            val homeAt = firstTimestampWithScreenId(document, "MainActivity")
+                ?: error("ContractFailed: screen-navigation missing MainActivity Full")
+            val detailAt = firstTimestampWithScreenId(document, "DetailActivity")
+                ?: error("ContractFailed: screen-navigation missing DetailActivity Full")
+            val homeReturnAt = document.frames
+                .filterIsInstance<FullSnapshotFrame>()
+                .filter { it.screenId == "MainActivity" && it.timestampMs > detailAt }
+                .minByOrNull { it.timestampMs }
+                ?.timestampMs
+                ?: error("ContractFailed: screen-navigation missing return-to-Main Full")
+            FixtureExpected(
+                fixtureId = "v1/screen-navigation",
+                checkpoints = listOf(
+                    FixtureCheckpoint(
+                        name = "home",
+                        positionMs = homeAt,
+                        requiredNodeTexts = listOf("Screen: Home"),
+                        requiredScreenId = "MainActivity",
+                    ),
+                    FixtureCheckpoint(
+                        name = "detail",
+                        positionMs = detailAt,
+                        requiredNodeTexts = listOf("Screen: Detail"),
+                        requiredScreenId = "DetailActivity",
+                    ),
+                    FixtureCheckpoint(
+                        name = "home-return",
+                        positionMs = homeReturnAt,
+                        requiredNodeTexts = listOf("Screen: Home"),
+                        requiredScreenId = "MainActivity",
+                    ),
+                ),
+                requiredEventTypes = listOf("activityChanged"),
+                forbiddenPlainTexts = emptyList(),
+            )
+        },
+    )
+
     private fun firstTimestampWithText(document: ReplayDocument, text: String): Long? {
         for (frame in document.frames) {
             if (frame !is FullSnapshotFrame) continue
             if (frame.nodes.any { it.text == text }) return frame.timestampMs
+        }
+        return null
+    }
+
+    private fun firstTimestampWithScreenId(document: ReplayDocument, screenId: String): Long? {
+        for (frame in document.frames) {
+            if (frame !is FullSnapshotFrame) continue
+            if (frame.screenId == screenId) return frame.timestampMs
         }
         return null
     }

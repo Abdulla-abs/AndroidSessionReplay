@@ -10,12 +10,15 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 /**
- * Validates then writes a complete document to a temp file and atomically replaces the final `.replay`.
+ * Validates then writes a complete document to a temp file, revalidates on disk,
+ * atomically replaces the final `.replay`, and revalidates the final file.
  *
  * On rename/move failure the temp file is retained and the previous final file (if any) is left untouched.
+ * On integrity failure after writing the temp file, the temp is retained and any existing final is unchanged.
  */
 class AtomicReplayFileWriter(
     private val maxFileBytes: Long,
+    private val integrityChecker: ReplayFileIntegrityChecker = ReplayFileIntegrityChecker(maxFileBytes),
 ) {
     fun write(document: ReplayDocument, output: ReplayOutput): Result<File> {
         val validationError = ReplayWriterValidator.validate(document, maxFileBytes)
@@ -59,6 +62,17 @@ class AtomicReplayFileWriter(
                 stream.fd.sync()
             }
 
+            val tempCheck = integrityChecker.check(temp)
+            if (tempCheck.isFailure) {
+                val reason = tempCheck.exceptionOrNull()?.message ?: "temp integrity check failed"
+                return Result.failure(
+                    RecorderError.IntegrityFailed(
+                        "Temp file integrity check failed; temp retained at ${temp.name}: $reason",
+                        tempCheck.exceptionOrNull(),
+                    ),
+                )
+            }
+
             try {
                 Files.move(
                     temp.toPath(),
@@ -78,6 +92,17 @@ class AtomicReplayFileWriter(
                     RecorderError.WriteFailed(
                         "Atomic replace failed; temp retained at ${temp.absolutePath}",
                         error,
+                    ),
+                )
+            }
+
+            val finalCheck = integrityChecker.check(finalFile)
+            if (finalCheck.isFailure) {
+                val reason = finalCheck.exceptionOrNull()?.message ?: "final integrity check failed"
+                return Result.failure(
+                    RecorderError.IntegrityFailed(
+                        "Final file revalidation failed: $reason",
+                        finalCheck.exceptionOrNull(),
                     ),
                 )
             }

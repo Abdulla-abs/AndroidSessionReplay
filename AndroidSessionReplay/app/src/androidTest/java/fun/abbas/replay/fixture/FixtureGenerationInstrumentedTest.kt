@@ -83,6 +83,42 @@ class FixtureGenerationInstrumentedTest {
         )
     }
 
+    @Test
+    fun generateRecyclerScrollFixture() {
+        val scenario = FixtureScenarios.recyclerScroll
+        val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)
+
+        ActivityScenario.launch<MainActivity>(FixtureUiDriver.fixtureLaunchIntent(scenario.name)).use {
+            FixtureUiDriver.clickStart()
+            FixtureUiDriver.awaitMs(500)
+            FixtureUiDriver.scrollDemoListDeep()
+            FixtureUiDriver.awaitMs(800)
+            FixtureUiDriver.clickStopAndAwait()
+        }
+
+        FixtureUiDriver.finalizeArtifacts(scenario, outputDir)
+        assertArtifacts(outputDir, scenario.name)
+    }
+
+    @Test
+    fun generateScreenNavigationFixture() {
+        val scenario = FixtureScenarios.screenNavigation
+        val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)
+
+        ActivityScenario.launch<MainActivity>(FixtureUiDriver.fixtureLaunchIntent(scenario.name)).use {
+            FixtureUiDriver.clickStart()
+            FixtureUiDriver.awaitMs(500)
+            FixtureUiDriver.openDetailScreen()
+            FixtureUiDriver.awaitMs(700)
+            FixtureUiDriver.backFromDetail()
+            FixtureUiDriver.awaitMs(700)
+            FixtureUiDriver.clickStopAndAwait()
+        }
+
+        FixtureUiDriver.finalizeArtifacts(scenario, outputDir)
+        assertArtifacts(outputDir, scenario.name)
+    }
+
     private fun assertArtifacts(outputDir: File, name: String) {
         assertTrue(File(outputDir, "$name.replay").exists())
         assertTrue(File(outputDir, "manifest.json").exists())

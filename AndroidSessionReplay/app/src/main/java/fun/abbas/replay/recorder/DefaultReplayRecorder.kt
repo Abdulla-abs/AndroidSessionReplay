@@ -3,6 +3,7 @@ package `fun`.abbas.replay.recorder
 import android.app.Activity
 import android.content.res.Configuration
 import android.os.SystemClock
+import android.util.Log
 import `fun`.abbas.replay.recorder.api.RecorderError
 import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.ReplayFile
@@ -18,18 +19,26 @@ import `fun`.abbas.replay.recorder.internal.RecorderTask
 import `fun`.abbas.replay.recorder.internal.RecordingPerformanceMetrics
 import `fun`.abbas.replay.recorder.internal.RecordingTaskQueue
 import `fun`.abbas.replay.recorder.writer.AtomicReplayFileWriter
+import `fun`.abbas.replay.recorder.writer.PendingReplayRecovery
+import `fun`.abbas.replay.recorder.writer.PendingReplayResult
 import `fun`.abbas.replay.recorder.writer.RecordingSessionBuffer
+import `fun`.abbas.replay.recorder.writer.ReplayFileIntegrityChecker
 import `fun`.abbas.replay.recorder.writer.TimelineNormalizer
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
+import `fun`.abbas.replay.recorder.writer.safeRecoverPending
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.File
 import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * MVP recorder for a single Activity Window.
+ * MVP recorder for Activity Windows.
+ * Supports [reattach] when navigation moves to another in-process Activity so Full Snapshots
+ * continue with the new window and `screenId`.
+ *
  * Main thread: sampling / signature / View property capture / stop acceptance.
  * Writer thread: timeline normalize, document buffer, validate, JSON encode, atomic file write.
  */
@@ -37,7 +46,7 @@ class DefaultReplayRecorder(
     activity: Activity,
     private val config: ReplayRecorderConfig = ReplayRecorderConfig(),
 ) : ReplayRecorder {
-    private val activityRef = WeakReference(activity)
+    private var activityRef = WeakReference(activity)
     private val lock = Any()
 
     @Volatile
@@ -52,10 +61,48 @@ class DefaultReplayRecorder(
     private var buffer: RecordingSessionBuffer? = null
     private var session: WindowCaptureSession? = null
     private var identityMap: ViewIdentityMap? = null
+    private var privacyMask: PrivacyMask? = null
+    private var capture: ViewTreeCapture? = null
     private var writerThread: Thread? = null
     private var pendingFinalize: PendingFinalize? = null
     private var metrics: RecordingPerformanceMetrics? = null
     private val writerFailure = AtomicReference<Throwable?>(null)
+
+    /**
+     * Synchronously scans [directory] for leftover `*.replay.tmp` and recovers valid files.
+     * Prefer [scheduleRecoverPending] from app init so recording start is not blocked.
+     */
+    fun recoverPending(directory: File): List<PendingReplayResult> {
+        return PendingReplayRecovery(ReplayFileIntegrityChecker(config.maxFileBytes))
+            .recover(directory)
+    }
+
+    /**
+     * Starts pending `.replay.tmp` recovery on a background thread.
+     * Safe to call from the main thread; [onComplete] / [onError] also run off the main thread.
+     *
+     * Scan/IO failures are reported as [PendingReplayResult.Failed] via [onComplete]
+     * (never disguised as an empty success list) and also forwarded to [onError] when present.
+     */
+    fun scheduleRecoverPending(
+        directory: File,
+        onComplete: ((List<PendingReplayResult>) -> Unit)? = null,
+        onError: ((Throwable) -> Unit)? = null,
+    ) {
+        Thread(
+            {
+                val results = safeRecoverPending(directory) { recoverPending(directory) }
+                for (failed in results.filterIsInstance<PendingReplayResult.Failed>()) {
+                    Log.e(TAG, "Pending replay recovery failed: ${failed.reason}", failed.cause)
+                    val error = failed.cause
+                        ?: RecorderError.IntegrityFailed(failed.reason)
+                    onError?.invoke(error)
+                }
+                onComplete?.invoke(results)
+            },
+            "replay-pending-recovery",
+        ).start()
+    }
 
     override fun start(output: ReplayOutput): Result<Unit> = synchronized(lock) {
         when (stateValue) {
@@ -91,6 +138,8 @@ class DefaultReplayRecorder(
         this.queue = queue
         this.buffer = buffer
         this.identityMap = identityMap
+        this.privacyMask = privacyMask
+        this.capture = capture
         this.metrics = metrics
         this.header = buildHeader(activity)
 
@@ -102,6 +151,50 @@ class DefaultReplayRecorder(
         ).also { it.start() }
 
         stateValue = RecorderState.Recording
+
+        if (!enqueueEvent("recordingStarted", critical = true)) {
+            abortForQueueOverflow()
+            return Result.failure(RecorderError.QueueOverflow())
+        }
+
+        val bindResult = bindSession(activity, window, announce = true)
+        if (bindResult.isFailure) {
+            return bindResult
+        }
+        Result.success(Unit)
+    }
+
+    /**
+     * Rebinds capture to [activity]'s window after in-process navigation.
+     * Emits activity/window change events and a critical Full Snapshot.
+     */
+    fun reattach(activity: Activity): Result<Unit> = synchronized(lock) {
+        when (stateValue) {
+            RecorderState.Recording, RecorderState.Paused -> Unit
+            else -> return Result.failure(RecorderError.InvalidState(stateValue, "reattach"))
+        }
+        val window = activity.window
+            ?: return Result.failure(RecorderError.NoActivity())
+        activityRef = WeakReference(activity)
+        session?.stop()
+        session = null
+        return bindSession(activity, window, announce = true)
+    }
+
+    private fun bindSession(
+        activity: Activity,
+        window: android.view.Window,
+        announce: Boolean,
+    ): Result<Unit> {
+        val identityMap = this.identityMap
+            ?: return Result.failure(RecorderError.WriteFailed("Missing identity map"))
+        val privacyMask = this.privacyMask
+            ?: return Result.failure(RecorderError.WriteFailed("Missing privacy mask"))
+        val capture = this.capture
+            ?: return Result.failure(RecorderError.WriteFailed("Missing capture"))
+        val queue = this.queue
+            ?: return Result.failure(RecorderError.WriteFailed("Missing queue"))
+        val metrics = this.metrics
 
         val screenId = activity.javaClass.simpleName
         val session = WindowCaptureSession(
@@ -121,27 +214,30 @@ class DefaultReplayRecorder(
         )
         this.session = session
 
-        if (!enqueueEvent("recordingStarted", critical = true) ||
-            !enqueueEvent(
-                type = "activityChanged",
-                payload = JsonObject(
-                    mapOf("activity" to JsonPrimitive(activity.javaClass.name)),
-                ),
-                critical = true,
-            ) ||
-            !enqueueEvent(
-                type = "windowChanged",
-                payload = JsonObject(
-                    mapOf("screenId" to JsonPrimitive(screenId)),
-                ),
-                critical = true,
-            )
-        ) {
-            abortForQueueOverflow()
-            return Result.failure(RecorderError.QueueOverflow())
+        if (announce) {
+            if (!enqueueEvent(
+                    type = "activityChanged",
+                    payload = JsonObject(
+                        mapOf("activity" to JsonPrimitive(activity.javaClass.name)),
+                    ),
+                    critical = true,
+                ) ||
+                !enqueueEvent(
+                    type = "windowChanged",
+                    payload = JsonObject(
+                        mapOf("screenId" to JsonPrimitive(screenId)),
+                    ),
+                    critical = true,
+                )
+            ) {
+                abortForQueueOverflow()
+                return Result.failure(RecorderError.QueueOverflow())
+            }
         }
+        // First start also announces recordingStarted before bindSession historically —
+        // keep recordingStarted only on initial start.
         session.start()
-        Result.success(Unit)
+        return Result.success(Unit)
     }
 
     override fun pause(): Result<Unit> = synchronized(lock) {
@@ -390,6 +486,8 @@ class DefaultReplayRecorder(
         buffer = null
         identityMap?.clear()
         identityMap = null
+        privacyMask = null
+        capture = null
         writerThread = null
         pendingFinalize = null
         metrics = null
@@ -406,4 +504,8 @@ class DefaultReplayRecorder(
         val finalizeStartedAtNs: Long,
         val onComplete: (Result<ReplayFile>) -> Unit,
     )
+
+    companion object {
+        private const val TAG = "ReplayRecorder"
+    }
 }

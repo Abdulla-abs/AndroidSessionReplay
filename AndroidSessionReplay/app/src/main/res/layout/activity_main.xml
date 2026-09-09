@@ -68,6 +68,21 @@
         android:layout_marginTop="8dp"
         android:text="Bump text" />
 
+    <Button
+        android:id="@+id/btnOpenDetail"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Open Detail" />
+
+    <TextView
+        android:id="@+id/homeTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Screen: Home"
+        android:textAppearance="?attr/textAppearanceTitleMedium" />
+
     <EditText
         android:id="@+id/plainInput"
         android:layout_width="match_parent"

@@ -146,6 +146,95 @@ def build_for_scenario(name: str, doc: dict) -> tuple[dict, dict]:
             "requiredEventTypes": [],
             "forbiddenPlainTexts": ["secret-password", "plain-secret-value"],
         }
+    elif name == "recycler-scroll":
+        required = ["recordingStarted", "scroll", "recordingStopped"]
+        minimum = 3
+        missing = [e for e in required if e not in event_types]
+        if missing:
+            fail("ContractFailed", fixture_id, f"missing events={missing}")
+        if full_count < minimum:
+            fail("ContractFailed", fixture_id, f"fullSnapshots={full_count} minimum={minimum}")
+        initial = first_ts_with_text(doc, "Item 1")
+        after_text = None
+        after = None
+        for candidate in ("Item 20", "Item 18", "Item 15", "Item 12"):
+            ts = first_ts_with_text(doc, candidate)
+            if ts is not None:
+                after_text = candidate
+                after = ts
+                break
+        if initial is None or after is None or after_text is None:
+            fail("ContractFailed", fixture_id, "missing Item 1 / post-scroll item checkpoints")
+        expected = {
+            "fixtureId": fixture_id,
+            "checkpoints": [
+                {
+                    "name": "initial-list",
+                    "positionMs": initial,
+                    "requiredNodeTexts": ["Item 1"],
+                    "requiredScreenId": "MainActivity",
+                },
+                {
+                    "name": "after-scroll",
+                    "positionMs": after,
+                    "requiredNodeTexts": [after_text],
+                    "requiredScreenId": "MainActivity",
+                },
+            ],
+            "requiredEventTypes": ["scroll"],
+            "forbiddenPlainTexts": [],
+        }
+    elif name == "screen-navigation":
+        required = ["recordingStarted", "activityChanged", "recordingStopped"]
+        minimum = 4
+        missing = [e for e in required if e not in event_types]
+        if missing:
+            fail("ContractFailed", fixture_id, f"missing events={missing}")
+        if full_count < minimum:
+            fail("ContractFailed", fixture_id, f"fullSnapshots={full_count} minimum={minimum}")
+
+        def first_ts_with_screen(screen_id: str) -> int | None:
+            for frame in full_frames(doc):
+                if frame.get("screenId") == screen_id:
+                    return int(frame["timestampMs"])
+            return None
+
+        home = first_ts_with_screen("MainActivity")
+        detail = first_ts_with_screen("DetailActivity")
+        if home is None or detail is None:
+            fail("ContractFailed", fixture_id, "missing MainActivity / DetailActivity Full")
+        home_return = None
+        for frame in full_frames(doc):
+            if frame.get("screenId") == "MainActivity" and int(frame["timestampMs"]) > detail:
+                home_return = int(frame["timestampMs"])
+                break
+        if home_return is None:
+            fail("ContractFailed", fixture_id, "missing return-to-Main Full")
+        expected = {
+            "fixtureId": fixture_id,
+            "checkpoints": [
+                {
+                    "name": "home",
+                    "positionMs": home,
+                    "requiredNodeTexts": ["Screen: Home"],
+                    "requiredScreenId": "MainActivity",
+                },
+                {
+                    "name": "detail",
+                    "positionMs": detail,
+                    "requiredNodeTexts": ["Screen: Detail"],
+                    "requiredScreenId": "DetailActivity",
+                },
+                {
+                    "name": "home-return",
+                    "positionMs": home_return,
+                    "requiredNodeTexts": ["Screen: Home"],
+                    "requiredScreenId": "MainActivity",
+                },
+            ],
+            "requiredEventTypes": ["activityChanged"],
+            "forbiddenPlainTexts": [],
+        }
     else:
         fail("ContractFailed", fixture_id, f"unknown scenario {name}")
 

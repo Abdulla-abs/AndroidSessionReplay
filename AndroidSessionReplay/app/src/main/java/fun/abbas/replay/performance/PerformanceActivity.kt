@@ -39,6 +39,7 @@ class PerformanceActivity : AppCompatActivity() {
         pageConfig = resolvePageConfig()
         recorderConfig = resolveRecorderConfig()
         recorder = DefaultReplayRecorder(activity = this, config = recorderConfig)
+        recorder.scheduleRecoverPending(resolveReplayOutput().directory)
 
         statusText = findViewById(R.id.perfStatus)
         configText = findViewById(R.id.perfConfig)

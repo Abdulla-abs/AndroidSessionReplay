@@ -16,6 +16,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import `fun`.abbas.replay.recorder.DefaultReplayRecorder
+import `fun`.abbas.replay.recorder.DemoRecordingBridge
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import java.io.File
@@ -58,6 +59,7 @@ class MainActivity : AppCompatActivity() {
                 fullSnapshotIntervalMs = 1_000L,
             ),
         )
+        recorder.scheduleRecoverPending(resolveReplayOutput().directory)
 
         statusText = findViewById(R.id.statusText)
         dynamicText = findViewById(R.id.dynamicText)
@@ -66,6 +68,7 @@ class MainActivity : AppCompatActivity() {
         val btnResume = findViewById<Button>(R.id.btnResume)
         val btnStop = findViewById<Button>(R.id.btnStop)
         val btnBumpText = findViewById<Button>(R.id.btnBumpText)
+        val btnOpenDetail = findViewById<Button>(R.id.btnOpenDetail)
         val demoList = findViewById<RecyclerView>(R.id.demoList)
 
         demoList.layoutManager = LinearLayoutManager(this)
@@ -76,10 +79,15 @@ class MainActivity : AppCompatActivity() {
             dynamicText.text = "Dynamic text: $tick"
         }
 
+        btnOpenDetail.setOnClickListener {
+            startActivity(android.content.Intent(this, DetailActivity::class.java))
+        }
+
         btnStart.setOnClickListener {
             val output = resolveReplayOutput()
             val result = recorder.start(output)
             result.onSuccess {
+                DemoRecordingBridge.active = recorder
                 if (autoTickOnStart) {
                     autoTickEnabled = true
                     mainHandler.removeCallbacks(autoTickRunnable)
@@ -117,6 +125,7 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "Stopping…"
             recorder.stop { result ->
                 runOnUiThread {
+                    DemoRecordingBridge.active = null
                     result.onSuccess { file ->
                         statusText.text =
                             "Stopped → ${file.file.absolutePath}\n" +
@@ -134,9 +143,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::recorder.isInitialized && DemoRecordingBridge.active === recorder) {
+            recorder.reattach(this)
+        }
+    }
+
     override fun onDestroy() {
         autoTickEnabled = false
         mainHandler.removeCallbacks(autoTickRunnable)
+        if (DemoRecordingBridge.active === recorder) {
+            DemoRecordingBridge.active = null
+        }
         super.onDestroy()
     }
 

@@ -113,7 +113,7 @@ Idle → Recording → Stopped
 5. 原子重命名为最终 `.replay` 文件；
 6. 注销监听器并清理引用。
 
-如果进程在写入期间异常退出，临时文件不得伪装成完整 `.replay`。第一版可以只保留临时文件并在下次启动时清理；恢复文件属于后续阶段。
+如果进程在写入期间异常退出，临时文件不得伪装成完整 `.replay`。下次初始化时由 `PendingReplayRecovery` 在后台扫描 `*.replay.tmp`：仅当统一完整性检查通过且不存在有效正式文件时，才原子恢复为 `.replay`；校验失败则保留临时文件供诊断。详见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)。
 
 ## 6. View 树采集
 
@@ -248,4 +248,17 @@ Android Recorder 生成文件后，将文件复制到 `SessionReplayPlayer` 的�
 7. 在示例 App 中生成真实 `.replay`；
 8. 用现有 Desktop Player 手工打开并记录验收结果。
 
-完成以上步骤后，才进入跨项目 fixture、端到端自动回放、大文件/性能测试和诊断面板。上传与远程播放继续保持在最后阶段。
+完成以上步骤后，进入跨项目 fixture 和端到端自动回放。大文件/性能测试专项目前按项目决策暂缓，不作为当前阶段门槛；上传与远程播放继续保持在最后阶段。
+
+## 9. 异常退出恢复与文件完整性
+
+状态：**已实现（可靠性专项）**。
+
+实现要点：
+
+- `ReplayFileIntegrityChecker`：读盘 → UTF-8/JSON → `ReplayWriterValidator`（含资源 `byteSize`/`sha256`）→ 文件级报告；
+- `PendingReplayRecovery`：扫描 `*.replay.tmp`，结果分类为 `Recovered` / `Rejected` / `Ignored`；
+- `AtomicReplayFileWriter`：写临时文件后复验，原子移动后再复验正式文件；
+- `DefaultReplayRecorder.scheduleRecoverPending`：后台线程恢复，不阻塞录制启动主路径。
+
+该专项属于 Recorder 文件可靠性，不等同于真实设备性能验收，也不恢复阶段 D 的性能专项门槛。

@@ -26,7 +26,7 @@ class WindowCaptureSession(
     private val sampleIntervalMs: Long,
     private val fullSnapshotIntervalMs: Long,
     private val recordTouchCoordinates: Boolean,
-    private val screenId: String,
+    @Volatile private var screenId: String,
     private val isRecording: () -> Boolean,
     private val elapsedMs: () -> Long,
     private val onCriticalRejected: () -> Unit,
@@ -77,6 +77,11 @@ class WindowCaptureSession(
             recycler.removeOnScrollListener(listener)
         }
         scrollListeners.clear()
+    }
+
+    /** Updates logical screen id for subsequent captures (page / Activity switches). */
+    fun updateScreenId(nextScreenId: String) {
+        screenId = nextScreenId
     }
 
     /**

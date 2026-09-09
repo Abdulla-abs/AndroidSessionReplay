@@ -83,6 +83,41 @@ object FixtureUiDriver {
         waitForIdle()
     }
 
+    /** Deeper scroll for recycler-scroll fixtures so later items enter the tree. */
+    fun scrollDemoListDeep() {
+        repeat(6) {
+            onView(withId(R.id.demoList)).perform(swipeUp())
+            waitForIdle()
+            awaitMs(120)
+        }
+    }
+
+    fun openDetailScreen() {
+        onView(withId(R.id.btnOpenDetail)).perform(click())
+        waitForIdle()
+        waitUntil(5_000) {
+            try {
+                onView(withId(R.id.detailTitle)).check(matches(withText(containsString("Detail"))))
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    fun backFromDetail() {
+        onView(withId(R.id.btnBackHome)).perform(click())
+        waitForIdle()
+        waitUntil(5_000) {
+            try {
+                onView(withId(R.id.homeTitle)).check(matches(withText(containsString("Home"))))
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
     fun typePlainAndPassword(plain: String, password: String) {
         onView(withId(R.id.plainInput)).perform(replaceText(plain), closeSoftKeyboard())
         onView(withId(R.id.passwordInput)).perform(replaceText(password), closeSoftKeyboard())
@@ -117,77 +152,59 @@ object FixtureUiDriver {
     }
 
     /**
-     * Copies fixture artifacts to Download/asr-fixtures/<name>/ via MediaStore.
-     * Survives package uninstall and is readable by `adb pull`.
+     * Copies fixture artifacts to Download/asr-fixtures/<name>/.
+     * Survives post-test uninstall and is readable by host `adb pull`.
+     * API 29+ uses MediaStore.Downloads; older devices use legacy filesystem paths.
      */
     fun mirrorToPublicPullDir(outputDir: File, scenarioName: String) {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val resolver = context.contentResolver
-        val relativePath = "Download/asr-fixtures/$scenarioName"
-
-        // Hard wipe: MediaStore delete alone can leave stale names and cause "(1)" duplicates.
-        shell("rm -rf /sdcard/Download/asr-fixtures/$scenarioName")
-        shell("rm -rf /storage/emulated/0/Download/asr-fixtures/$scenarioName")
-        deleteMediaStoreDownloads(resolver, scenarioName)
-
         val files = outputDir.listFiles()?.filter { it.isFile }.orEmpty()
         require(files.isNotEmpty()) { "GenerationFailed: nothing to mirror from ${outputDir.absolutePath}" }
+
+        shell("rm -rf /sdcard/Download/asr-fixtures/$scenarioName")
+        shell("rm -rf /storage/emulated/0/Download/asr-fixtures/$scenarioName")
+
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+            MediaStoreFixtureMirror.mirror(context, files, scenarioName)
+        } else {
+            mirrorViaLegacyFilesystem(files, scenarioName)
+        }
+    }
+
+    private fun mirrorViaLegacyFilesystem(files: List<File>, scenarioName: String) {
+        ensureLegacyStoragePermission()
+        val destDir = File("/sdcard/Download/asr-fixtures/$scenarioName")
+        if (!destDir.exists() && !destDir.mkdirs()) {
+            shell("mkdir -p ${destDir.absolutePath}")
+        }
+        require(destDir.exists() || destDir.mkdirs()) {
+            "GenerationFailed: cannot create ${destDir.absolutePath} on API ${android.os.Build.VERSION.SDK_INT}"
+        }
         for (file in files) {
-            val mime = when {
-                file.name.endsWith(".json") -> "application/json"
-                // Keep .replay extension; application/json makes MediaStore append .json.
-                file.name.endsWith(".replay") -> "application/octet-stream"
-                else -> "application/octet-stream"
+            val target = File(destDir, file.name)
+            file.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
             }
-            val values = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: error("GenerationFailed: MediaStore insert failed for ${file.name}")
-            resolver.openOutputStream(uri)?.use { output ->
-                file.inputStream().use { input -> input.copyTo(output) }
-            } ?: error("GenerationFailed: cannot open MediaStore stream for ${file.name}")
-            values.clear()
-            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-        }
-    }
-
-    private fun deleteMediaStoreDownloads(
-        resolver: android.content.ContentResolver,
-        scenarioName: String,
-    ) {
-        val projection = arrayOf(android.provider.MediaStore.Downloads._ID)
-        resolver.query(
-            android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            projection,
-            "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-            arrayOf("%asr-fixtures/$scenarioName%"),
-            null,
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Downloads._ID)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                resolver.delete(
-                    android.content.ContentUris.withAppendedId(
-                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        id,
-                    ),
-                    null,
-                    null,
-                )
+            require(target.exists() && target.length() > 0L) {
+                "GenerationFailed: legacy File copy failed for ${file.name} " +
+                    "(${file.length()} bytes) -> ${target.absolutePath}"
             }
         }
     }
 
-    private fun shell(command: String) {
+    private fun ensureLegacyStoragePermission() {
+        if (android.os.Build.VERSION.SDK_INT !in 23..28) return
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+        ui.grantRuntimePermission(context.packageName, android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        ui.grantRuntimePermission(context.packageName, android.Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    private fun shell(command: String): String {
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        pfd.use { descriptor ->
+        return pfd.use { descriptor ->
             java.io.FileInputStream(descriptor.fileDescriptor).use { input ->
-                input.readBytes()
+                input.readBytes().toString(Charsets.UTF_8)
             }
         }
     }
