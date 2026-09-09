@@ -57,7 +57,7 @@ Every format change must add or update a fixture and a compatibility test.
 
 ## 异常退出恢复与文件完整性专项
 
-专项实施方案见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)（状态：已实现）。
+专项实施方案见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)（状态：**已验证**）。
 
 Android Recorder JVM 覆盖（`:app:testDebugUnitTest`）：
 
@@ -70,5 +70,6 @@ Android Recorder JVM 覆盖（`:app:testDebugUnitTest`）：
 Android 集成（`ReplayPendingRecoveryInstrumentedTest`）：
 
 - 真实 `Context` 私有目录扫描；后台线程恢复；拒绝损坏临时文件后仍可新录制；正常 stop 文件可完整性复验。
+- **真机验证（2026-09-09）**：TCL `ak30a5`，Android 9 / API 28，3/3 通过。
 
 上述测试属于可靠性验证，不作为真实设备性能验收的替代品。

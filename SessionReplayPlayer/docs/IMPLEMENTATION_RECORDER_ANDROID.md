@@ -252,13 +252,15 @@ Android Recorder 生成文件后，将文件复制到 `SessionReplayPlayer` 的�
 
 ## 9. 异常退出恢复与文件完整性
 
-状态：**已实现（可靠性专项）**。
+状态：**已验证（可靠性专项）**。
 
 实现要点：
 
-- `ReplayFileIntegrityChecker`：读盘 → UTF-8/JSON → `ReplayWriterValidator`（含资源 `byteSize`/`sha256`）→ 文件级报告；
-- `PendingReplayRecovery`：扫描 `*.replay.tmp`，结果分类为 `Recovered` / `Rejected` / `Ignored`；
+- `ReplayFileIntegrityChecker`：读盘 → 严格 UTF-8/JSON → `ReplayWriterValidator`（含资源 `byteSize`/`sha256`）→ 文件级报告；
+- `PendingReplayRecovery`：扫描 `*.replay.tmp`，结果分类为 `Recovered` / `Rejected` / `Ignored` / `Failed`；
 - `AtomicReplayFileWriter`：写临时文件后复验，原子移动后再复验正式文件；
 - `DefaultReplayRecorder.scheduleRecoverPending`：后台线程恢复，不阻塞录制启动主路径。
+
+真机验证（2026-09-09）：TCL `ak30a5`，Android 9 / API 28，`ReplayPendingRecoveryInstrumentedTest` 3/3 通过。详见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)。
 
 该专项属于 Recorder 文件可靠性，不等同于真实设备性能验收，也不恢复阶段 D 的性能专项门槛。

@@ -86,8 +86,8 @@ class DefaultReplayRecorder(
      */
     fun scheduleRecoverPending(
         directory: File,
-        onComplete: ((List<PendingReplayResult>) -> Unit)? = null,
         onError: ((Throwable) -> Unit)? = null,
+        onComplete: ((List<PendingReplayResult>) -> Unit)? = null,
     ) {
         Thread(
             {

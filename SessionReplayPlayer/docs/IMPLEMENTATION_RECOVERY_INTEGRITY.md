@@ -1,7 +1,18 @@
 # 异常退出恢复与 Replay 文件完整性校验实施方案
 
-状态：**已实现**  
+状态：**已验证**  
 范围：Android Recorder 文件可靠性，不包含真实性能验收、加密和上传能力。
+
+### 验证记录（2026-09-09）
+
+| 项 | 结果 |
+|---|---|
+| JVM | `:app:testDebugUnitTest --tests 'fun.abbas.replay.recorder.writer.*'` 通过（含严格 UTF-8、`Failed` 映射、sha256、幂等恢复） |
+| Android instrumentation | `ReplayPendingRecoveryInstrumentedTest` **3/3 通过** |
+| 设备 | TCL Multimedia `ak30a5`（`192.168.5.135:5555`），Android **9** / API **28** |
+| 命令 | `.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=fun.abbas.replay.recorder.ReplayPendingRecoveryInstrumentedTest"` |
+
+说明：`connectedDebugAndroidTest` 不支持 `--tests`；需用 `android.testInstrumentationRunnerArguments.class` 过滤。本验证属于可靠性/故障恢复，不是真实设备性能验收。
 
 ## 1. 目标
 

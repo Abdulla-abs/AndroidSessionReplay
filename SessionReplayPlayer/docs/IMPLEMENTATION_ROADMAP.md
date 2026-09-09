@@ -30,8 +30,8 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
   - Replay Format v1 兼容性规则见 FORMAT_COMPATIBILITY.md。
   - Desktop Compose UI 自动化：:desktopApp:test（ReplayPlayerComposeUiTest）覆盖打开/播放暂停/帧步进/时间轴/倍速/事件跳转/画布选节点/检查器/Recovery·Screenshot 状态。
 - 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧）暂缓。
-- 已完成：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)）。该任务独立于性能专项。
-- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复 JVM 用例。
+- 已完成并真机验证：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)；TCL ak30a5 / API 28）。该任务独立于性能专项。
+- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复 JVM 用例；`ReplayPendingRecoveryInstrumentedTest` 真机已通过。
 
 ## 3. 产品边界
 
