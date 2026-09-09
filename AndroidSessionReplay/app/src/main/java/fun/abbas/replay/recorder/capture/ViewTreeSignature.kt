@@ -3,13 +3,18 @@ package `fun`.abbas.replay.recorder.capture
 import android.view.View
 import android.view.ViewGroup
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
+import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeRegistry
 
 /**
  * Lightweight hierarchy fingerprint for change detection on the main thread.
  * Hashes only sanitized fields so raw sensitive text never enters the signature.
  */
 object ViewTreeSignature {
-    fun compute(root: View, privacy: PrivacySanitizer): Long {
+    fun compute(
+        root: View,
+        privacy: PrivacySanitizer,
+        composeRegistry: ReplayComposeRegistry? = null,
+    ): Long {
         var hash = 1L
         fun mix(value: Long) {
             hash = 31L * hash + value
@@ -46,9 +51,16 @@ object ViewTreeSignature {
                     walk(view.getChildAt(i), childInherited)
                 }
             }
+
+            composeRegistry?.let { registry ->
+                if (registry.hasNodesForHost(view)) {
+                    mix(registry.signatureForHost(view))
+                }
+            }
         }
 
         walk(root, ReplayPrivacyMode.Default)
+        composeRegistry?.let { mix(it.dirtyRevision()) }
         return hash
     }
 }

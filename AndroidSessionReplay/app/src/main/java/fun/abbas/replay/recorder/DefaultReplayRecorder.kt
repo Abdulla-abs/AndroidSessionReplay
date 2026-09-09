@@ -9,15 +9,18 @@ import android.util.Log
 import `fun`.abbas.replay.recorder.api.RecorderError
 import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.RecordingStopReason
+import `fun`.abbas.replay.recorder.api.ReplayComposeCaptureScope
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayRecorder
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
+import `fun`.abbas.replay.recorder.capture.TextPrivacyPolicy
 import `fun`.abbas.replay.recorder.capture.ViewIdentityMap
 import `fun`.abbas.replay.recorder.capture.ViewTreeCapture
 import `fun`.abbas.replay.recorder.capture.WindowCaptureSession
+import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeRegistry
 import `fun`.abbas.replay.recorder.internal.AndroidReplayStorageProbe
 import `fun`.abbas.replay.recorder.internal.ExecutorLimitTaskScheduler
 import `fun`.abbas.replay.recorder.internal.OfferResult
@@ -93,11 +96,18 @@ class DefaultReplayRecorder(
     private var identityMap: ViewIdentityMap? = null
     private var privacyMask: PrivacySanitizer? = null
     private var capture: ViewTreeCapture? = null
+    private var composeRegistry: ReplayComposeRegistry? = null
     private var writerThread: Thread? = null
     private var pendingFinalize: PendingFinalize? = null
     private var metrics: RecordingPerformanceMetrics? = null
     private var limitMonitor: RecordingLimitMonitor? = null
     private val writerFailure = AtomicReference<Throwable?>(null)
+
+    /**
+     * Compose capture scope for the active recording session, or null when idle.
+     * Pass explicitly into [fun.abbas.replay.recorder.api.replayCapture] markers.
+     */
+    fun composeCaptureScope(): ReplayComposeCaptureScope? = composeRegistry
 
     /**
      * Synchronously scans [directory] for leftover `*.replay.tmp` and recovers valid files.
@@ -410,11 +420,24 @@ class DefaultReplayRecorder(
 
         val recordingId = UUID.randomUUID().toString()
         val identityMap = ViewIdentityMap()
-        val privacyMask = PrivacySanitizer(
+        val textPolicy = TextPrivacyPolicy(
             maskEditTextContent = config.maskEditTextContent,
             passwordPlaceholder = config.passwordPlaceholder,
         )
-        val capture = ViewTreeCapture(identityMap, privacyMask)
+        val privacyMask = PrivacySanitizer(
+            maskEditTextContent = config.maskEditTextContent,
+            passwordPlaceholder = config.passwordPlaceholder,
+            textPolicy = textPolicy,
+        )
+        val composeRegistry = ReplayComposeRegistry(
+            identityMap = identityMap,
+            textPolicy = textPolicy,
+            onDirty = {
+                // Wake OnPreDraw so Compose-only state changes are sampled.
+                activityRef.get()?.window?.decorView?.postInvalidateOnAnimation()
+            },
+        )
+        val capture = ViewTreeCapture(identityMap, privacyMask, composeRegistry)
         val metrics = RecordingPerformanceMetrics(queueCapacity = config.queueCapacity)
         val queue = RecordingTaskQueue(
             capacity = config.queueCapacity,
@@ -440,6 +463,7 @@ class DefaultReplayRecorder(
         this.identityMap = identityMap
         this.privacyMask = privacyMask
         this.capture = capture
+        this.composeRegistry = composeRegistry
         this.metrics = metrics
         this.header = header
 
@@ -518,6 +542,7 @@ class DefaultReplayRecorder(
         val queue = this.queue
             ?: return Result.failure(RecorderError.WriteFailed("Missing queue"))
         val metrics = this.metrics
+        val composeRegistry = this.composeRegistry
 
         val screenId = activity.javaClass.simpleName
         val session = WindowCaptureSession(
@@ -534,6 +559,7 @@ class DefaultReplayRecorder(
             elapsedMs = ::elapsedMs,
             onCriticalRejected = { abortForQueueOverflow() },
             metrics = metrics,
+            composeRegistry = composeRegistry,
         )
         this.session = session
 
@@ -968,6 +994,8 @@ class DefaultReplayRecorder(
         identityMap?.clear()
         identityMap = null
         privacyMask = null
+        composeRegistry?.clear()
+        composeRegistry = null
         capture = null
         writerThread = null
         pendingFinalize = null

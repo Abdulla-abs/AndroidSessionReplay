@@ -21,9 +21,13 @@ data class SanitizedNodeContent(
  * [ViewTreeCapture] and [ViewTreeSignature] must both use this output.
  */
 class PrivacySanitizer(
-    private val maskEditTextContent: Boolean = true,
-    private val passwordPlaceholder: String = "••••",
+    maskEditTextContent: Boolean = true,
+    passwordPlaceholder: String = "••••",
     private val resolver: PrivacyPolicyResolver = PrivacyPolicyResolver(),
+    private val textPolicy: TextPrivacyPolicy = TextPrivacyPolicy(
+        maskEditTextContent = maskEditTextContent,
+        passwordPlaceholder = passwordPlaceholder,
+    ),
 ) {
     fun resolve(view: View, inherited: ReplayPrivacyMode): ResolvedPrivacy =
         resolver.resolve(view, inherited)
@@ -62,33 +66,18 @@ class PrivacySanitizer(
         resolved: ResolvedPrivacy,
     ): String? {
         if (!isTextView) return null
-        if (resolved.mode == ReplayPrivacyMode.Block) return null
-
-        if (resolved.isPassword) {
-            return passwordPlaceholder
+        val role = when {
+            resolved.isPassword -> TextCaptureRole.Password
+            isEditText -> TextCaptureRole.PlainInput
+            else -> TextCaptureRole.Label
         }
-
-        if (rawText.isNullOrEmpty()) return rawText
-
-        if (isEditText) {
-            return when (resolved.mode) {
-                ReplayPrivacyMode.Unmask -> rawText
-                ReplayPrivacyMode.Mask -> passwordPlaceholder
-                ReplayPrivacyMode.Default -> if (maskEditTextContent) null else rawText
-                ReplayPrivacyMode.Block -> null
-            }
-        }
-
-        return when (resolved.mode) {
-            ReplayPrivacyMode.Mask -> passwordPlaceholder
-            else -> rawText
-        }
+        return textPolicy.textFor(role, resolved.mode, rawText)
     }
 
     private fun textFor(view: View, resolved: ResolvedPrivacy): String? {
         if (view !is TextView) return null
         if (resolved.mode == ReplayPrivacyMode.Block) return null
-        if (resolved.isPassword) return passwordPlaceholder
+        if (resolved.isPassword) return textPolicy.passwordPlaceholder
 
         val isEditText = view is EditText
         val content = view.text
@@ -98,20 +87,11 @@ class PrivacySanitizer(
             return if (content == null) null else ""
         }
 
-        // Non-empty protected paths must not call CharSequence.toString().
-        if (isEditText) {
-            return when (resolved.mode) {
-                ReplayPrivacyMode.Unmask -> content.toString()
-                ReplayPrivacyMode.Mask -> passwordPlaceholder
-                ReplayPrivacyMode.Default -> if (maskEditTextContent) null else content.toString()
-                ReplayPrivacyMode.Block -> null
-            }
+        val role = if (isEditText) TextCaptureRole.PlainInput else TextCaptureRole.Label
+        if (!textPolicy.shouldReadRawText(role, resolved.mode)) {
+            return textPolicy.textFor(role, resolved.mode, rawText = "x")
         }
-
-        return when (resolved.mode) {
-            ReplayPrivacyMode.Mask -> passwordPlaceholder
-            else -> content.toString()
-        }
+        return textPolicy.textFor(role, resolved.mode, content.toString())
     }
 
     private fun isResourceProtected(resolved: ResolvedPrivacy): Boolean =

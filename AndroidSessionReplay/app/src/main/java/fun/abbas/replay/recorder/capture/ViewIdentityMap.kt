@@ -14,6 +14,9 @@ class ViewIdentityMap {
         return ids.getOrPut(view) { nextId++ }
     }
 
+    /** Allocates a stable id for non-View nodes (e.g. Compose keys) in the same session space. */
+    fun allocateId(): Long = nextId++
+
     fun pruneDetached(root: View) {
         if (ids.isEmpty()) return
         val live = IdentityHashMap<View, Boolean>()

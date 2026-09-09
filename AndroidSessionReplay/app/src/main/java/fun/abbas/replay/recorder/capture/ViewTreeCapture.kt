@@ -3,6 +3,7 @@ package `fun`.abbas.replay.recorder.capture
 import android.view.View
 import android.view.ViewGroup
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
+import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeRegistry
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 
 /**
@@ -11,19 +12,25 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayNode
  *
  * Privacy is applied before any node enters the output list: Block emits a
  * placeholder with empty children; Mask/password never write raw text.
+ * Explicitly marked Compose nodes are merged under their host ComposeView.
  */
 class ViewTreeCapture(
     private val identityMap: ViewIdentityMap,
     private val privacy: PrivacySanitizer,
+    private val composeRegistry: ReplayComposeRegistry? = null,
 ) {
     fun capture(root: View, screenId: String? = null): CapturedTree {
         identityMap.pruneDetached(root)
         val nodes = ArrayList<ReplayNode>()
+        val decorLocation = IntArray(2)
+        root.getLocationOnScreen(decorLocation)
         walk(
             view = root,
             parentId = null,
             inherited = ReplayPrivacyMode.Default,
             nodes = nodes,
+            decorOriginX = decorLocation[0].toDouble(),
+            decorOriginY = decorLocation[1].toDouble(),
         )
         return CapturedTree(screenId = screenId, nodes = nodes)
     }
@@ -33,6 +40,8 @@ class ViewTreeCapture(
         parentId: Long?,
         inherited: ReplayPrivacyMode,
         nodes: MutableList<ReplayNode>,
+        decorOriginX: Double,
+        decorOriginY: Double,
     ) {
         val resolved = privacy.resolve(view, inherited)
         val content = privacy.sanitize(view, resolved)
@@ -70,6 +79,22 @@ class ViewTreeCapture(
             }
         }
 
+        val composeNodes = composeRegistry
+            ?.takeIf { it.hasNodesForHost(view) }
+            ?.captureUnderHost(
+                host = view,
+                hostNodeId = id,
+                decorOriginX = decorOriginX,
+                decorOriginY = decorOriginY,
+            )
+            .orEmpty()
+
+        for (composeNode in composeNodes) {
+            if (composeNode.parentId == id) {
+                childIds += composeNode.id
+            }
+        }
+
         nodes += ReplayNode(
             id = id,
             parentId = parentId,
@@ -93,9 +118,13 @@ class ViewTreeCapture(
                     parentId = id,
                     inherited = childInherited,
                     nodes = nodes,
+                    decorOriginX = decorOriginX,
+                    decorOriginY = decorOriginY,
                 )
             }
         }
+
+        nodes += composeNodes
     }
 
     private fun visibilityName(visibility: Int): String = when (visibility) {

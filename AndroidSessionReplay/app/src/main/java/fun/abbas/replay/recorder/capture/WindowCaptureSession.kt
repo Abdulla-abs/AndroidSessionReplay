@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.recyclerview.widget.RecyclerView
+import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeRegistry
 import `fun`.abbas.replay.recorder.internal.OfferResult
 import `fun`.abbas.replay.recorder.internal.RecorderTask
 import `fun`.abbas.replay.recorder.internal.RecordingPerformanceMetrics
@@ -31,6 +32,7 @@ class WindowCaptureSession(
     private val elapsedMs: () -> Long,
     private val onCriticalRejected: () -> Unit,
     private val metrics: RecordingPerformanceMetrics? = null,
+    private val composeRegistry: ReplayComposeRegistry? = null,
 ) {
     private val decorView: View = window.decorView
     private var lastSignature: Long? = null
@@ -135,7 +137,7 @@ class WindowCaptureSession(
 
     private fun timedSignature(): Long {
         val startNs = SystemClock.elapsedRealtimeNanos()
-        val signature = ViewTreeSignature.compute(decorView, privacyMask)
+        val signature = ViewTreeSignature.compute(decorView, privacyMask, composeRegistry)
         metrics?.signature?.record(SystemClock.elapsedRealtimeNanos() - startNs)
         return signature
     }
