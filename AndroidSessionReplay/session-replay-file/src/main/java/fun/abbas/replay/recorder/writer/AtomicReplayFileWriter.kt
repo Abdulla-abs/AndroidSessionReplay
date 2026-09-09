@@ -31,13 +31,6 @@ class AtomicReplayFileWriter(
         }
 
         val temp = output.tempFile
-        val finalFile = output.finalFile
-        if (temp.parentFile?.canonicalFile != finalFile.parentFile?.canonicalFile) {
-            return Result.failure(
-                RecorderError.WriteFailed("Temp and final replay files must share the same directory"),
-            )
-        }
-
         return try {
             if (temp.exists() && !temp.delete()) {
                 return Result.failure(RecorderError.WriteFailed("Cannot clear temp file: ${temp.absolutePath}"))
@@ -59,42 +52,92 @@ class AtomicReplayFileWriter(
                 stream.fd.sync()
             }
 
-            val tempCheck = integrityChecker.check(temp)
-            if (tempCheck.isFailure) {
-                val reason = tempCheck.exceptionOrNull()?.message ?: "temp integrity check failed"
-                return Result.failure(
-                    RecorderError.IntegrityFailed(
-                        "Temp file integrity check failed; temp retained at ${temp.name}: $reason",
-                        tempCheck.exceptionOrNull(),
-                    ),
-                )
-            }
-
-            try {
-                AtomicFileMoves.replace(temp, finalFile)
-            } catch (error: Exception) {
-                return Result.failure(
-                    RecorderError.WriteFailed(
-                        "Atomic replace failed; temp retained at ${temp.absolutePath}",
-                        error,
-                    ),
-                )
-            }
-
-            val finalCheck = integrityChecker.check(finalFile)
-            if (finalCheck.isFailure) {
-                val reason = finalCheck.exceptionOrNull()?.message ?: "final integrity check failed"
-                return Result.failure(
-                    RecorderError.IntegrityFailed(
-                        "Final file revalidation failed: $reason",
-                        finalCheck.exceptionOrNull(),
-                    ),
-                )
-            }
-
-            Result.success(finalFile)
+            promoteValidatedTemp(temp, output.finalFile)
         } catch (error: Exception) {
             Result.failure(RecorderError.WriteFailed("Failed to write replay file", error))
         }
+    }
+
+    /**
+     * Promotes an already-written staged JSON file (e.g. from [fun.abbas.replay.recorder.sink.StreamingV1JsonWriter])
+     * through the same integrity + atomic replace path as [write].
+     */
+    fun promoteStagedJson(staged: File, output: ReplayOutput): Result<File> {
+        val directory = output.directory
+        if (!directory.exists() && !directory.mkdirs()) {
+            return Result.failure(
+                RecorderError.WriteFailed("Cannot create output directory: ${directory.absolutePath}"),
+            )
+        }
+        if (!staged.isFile || staged.length() <= 0L) {
+            return Result.failure(RecorderError.WriteFailed("Staged json missing or empty"))
+        }
+        if (staged.length() > maxFileBytes) {
+            return Result.failure(
+                RecorderError.LimitExceeded(
+                    "Staged replay size ${staged.length()} exceeds maxFileBytes=$maxFileBytes",
+                ),
+            )
+        }
+
+        val temp = output.tempFile
+        return try {
+            if (temp.exists() && !temp.delete()) {
+                return Result.failure(RecorderError.WriteFailed("Cannot clear temp file: ${temp.absolutePath}"))
+            }
+            java.io.FileInputStream(staged).use { input ->
+                FileOutputStream(temp).use { outputStream ->
+                    input.copyTo(outputStream)
+                    outputStream.flush()
+                    outputStream.fd.sync()
+                }
+            }
+            promoteValidatedTemp(temp, output.finalFile)
+        } catch (error: Exception) {
+            Result.failure(RecorderError.WriteFailed("Failed to promote staged replay file", error))
+        }
+    }
+
+    private fun promoteValidatedTemp(temp: File, finalFile: File): Result<File> {
+        if (temp.parentFile?.canonicalFile != finalFile.parentFile?.canonicalFile) {
+            return Result.failure(
+                RecorderError.WriteFailed("Temp and final replay files must share the same directory"),
+            )
+        }
+
+        val tempCheck = integrityChecker.check(temp)
+        if (tempCheck.isFailure) {
+            val reason = tempCheck.exceptionOrNull()?.message ?: "temp integrity check failed"
+            return Result.failure(
+                RecorderError.IntegrityFailed(
+                    "Temp file integrity check failed; temp retained at ${temp.name}: $reason",
+                    tempCheck.exceptionOrNull(),
+                ),
+            )
+        }
+
+        try {
+            AtomicFileMoves.replace(temp, finalFile)
+        } catch (error: Exception) {
+            return Result.failure(
+                RecorderError.WriteFailed(
+                    "Atomic replace failed; temp retained at ${temp.absolutePath}",
+                    error,
+                ),
+            )
+        }
+
+        val finalCheck = integrityChecker.check(finalFile)
+        if (finalCheck.isFailure) {
+            val reason = finalCheck.exceptionOrNull()?.message ?: "final integrity check failed"
+            return Result.failure(
+                RecorderError.IntegrityFailed(
+                    "Final file revalidation failed: $reason",
+                    finalCheck.exceptionOrNull(),
+                ),
+            )
+        }
+
+        return Result.success(finalFile)
     }
 }

@@ -41,15 +41,14 @@ import `fun`.abbas.replay.recorder.internal.RecordingTaskQueue
 import `fun`.abbas.replay.recorder.internal.ReplayStorageProbe
 import `fun`.abbas.replay.recorder.internal.requireUsableSpace
 import `fun`.abbas.replay.recorder.internal.safeRequiredBytes
+import `fun`.abbas.replay.recorder.sink.FileReplaySink
+import `fun`.abbas.replay.recorder.sink.SinkResult
 import `fun`.abbas.replay.recorder.writer.AtomicReplayFileWriter
 import `fun`.abbas.replay.recorder.writer.BudgetAppendResult
 import `fun`.abbas.replay.recorder.writer.PendingReplayRecovery
 import `fun`.abbas.replay.recorder.writer.PendingReplayResult
-import `fun`.abbas.replay.recorder.writer.RecordingSessionBuffer
-import `fun`.abbas.replay.recorder.writer.ReplayEncodedSizeBudget
 import `fun`.abbas.replay.recorder.writer.ReplayFileIntegrityChecker
 import `fun`.abbas.replay.recorder.writer.ReplayJson
-import `fun`.abbas.replay.recorder.writer.TimelineNormalizer
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.safeRecoverPending
@@ -71,7 +70,7 @@ import java.util.concurrent.atomic.AtomicReference
  * continue with the new window and `screenId`.
  *
  * Main thread: sampling / signature / View property capture / stop acceptance.
- * Writer thread: timeline normalize, document buffer, validate, JSON encode, atomic file write.
+ * Writer thread: timeline normalize, segmented FileReplaySink flush, validate, JSON encode, atomic file write.
  */
 internal class DefaultReplayRecorder(
     activity: Activity,
@@ -100,8 +99,7 @@ internal class DefaultReplayRecorder(
     private var startElapsedNanos: Long = 0L
     private var header: ReplayHeader? = null
     private var queue: RecordingTaskQueue? = null
-    private var buffer: RecordingSessionBuffer? = null
-    private var budget: ReplayEncodedSizeBudget? = null
+    private var sink: FileReplaySink? = null
     private var session: WindowCaptureSession? = null
     private var identityMap: ViewIdentityMap? = null
     private var privacyMask: PrivacySanitizer? = null
@@ -597,12 +595,14 @@ internal class DefaultReplayRecorder(
             onSizeChanged = { metrics.noteQueueSize(it) },
         )
         val header = buildHeader(activity)
-        val budget = ReplayEncodedSizeBudget(
-            header = header,
+        val scratchOutput = segmentScratchOutput(destination)
+        val sink = FileReplaySink(
+            output = scratchOutput,
             maxFileBytes = jsonBudget,
             finalizationHeadroomBytes = config.finalizationHeadroomBytes,
+            maxDurationMs = config.maxDurationMs,
         )
-        val buffer = RecordingSessionBuffer(TimelineNormalizer(config.maxDurationMs), budget)
+        sink.open(header)
         writerFailure.set(null)
         pendingFinalize = null
         autoStopPosted.set(false)
@@ -611,8 +611,7 @@ internal class DefaultReplayRecorder(
         this.destination = destination
         this.startElapsedNanos = SystemClock.elapsedRealtimeNanos()
         this.queue = queue
-        this.buffer = buffer
-        this.budget = budget
+        this.sink = sink
         this.identityMap = identityMap
         this.privacyMask = privacyMask
         this.capture = capture
@@ -622,7 +621,7 @@ internal class DefaultReplayRecorder(
 
         writerThread = Thread(
             {
-                runWriterLoop(queue, buffer, metrics)
+                runWriterLoop(queue, sink, metrics)
             },
             "replay-recorder-writer",
         ).also { it.start() }
@@ -638,7 +637,7 @@ internal class DefaultReplayRecorder(
             minFreeDiskBytes = config.minFreeDiskBytes,
             storageProbe = storageProbe,
             directory = { this.destination?.directory },
-            estimatedDocumentBytes = { this.budget?.estimatedDocumentBytes ?: 0L },
+            estimatedDocumentBytes = { this.sink?.estimatedDocumentBytes ?: 0L },
             onLimit = { reason -> postAutoStop(reason) },
             scheduler = scheduler,
         )
@@ -845,7 +844,7 @@ internal class DefaultReplayRecorder(
 
     private fun runWriterLoop(
         queue: RecordingTaskQueue,
-        buffer: RecordingSessionBuffer,
+        sink: FileReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
         try {
@@ -855,35 +854,35 @@ internal class DefaultReplayRecorder(
                     if (queue.isShutdownRequested()) {
                         val remaining = ArrayList<RecorderTask>()
                         queue.drainTo(remaining)
-                        applyTasks(buffer, remaining, metrics)
+                        applyTasks(sink, remaining, metrics)
                         break
                     }
                     continue
                 }
-                applyTask(buffer, task, metrics)
+                applyTask(sink, task, metrics)
             }
         } catch (error: Exception) {
             writerFailure.compareAndSet(null, error)
-            buffer.markFailed(error.message ?: "Writer loop failed", error)
+            sink.markFailed(error.message ?: "Writer loop failed", error)
         } finally {
             val pending = synchronized(lock) { pendingFinalize }
             if (pending != null) {
-                ensureStopEvent(buffer, pending)
+                ensureStopEvent(sink, pending)
             }
-            completeFinalize(queue, buffer, metrics)
+            completeFinalize(queue, sink, metrics)
         }
     }
 
     private fun ensureStopEvent(
-        buffer: RecordingSessionBuffer,
+        sink: FileReplaySink,
         pending: PendingFinalize,
     ) {
-        val result = buffer.ensureRecordingStopped(
+        val result = sink.ensureRecordingStopped(
             reason = pending.stopReason,
             timestampMs = pending.durationMs,
         )
         if (result is BudgetAppendResult.WouldExceed) {
-            buffer.markFailed(
+            sink.markFailed(
                 RecorderError.FileSizeLimitReached(
                     maxFileBytes = config.maxFileBytes,
                     estimatedBytes = result.currentBytes,
@@ -893,24 +892,24 @@ internal class DefaultReplayRecorder(
     }
 
     private fun applyTasks(
-        buffer: RecordingSessionBuffer,
+        sink: FileReplaySink,
         tasks: List<RecorderTask>,
         metrics: RecordingPerformanceMetrics,
     ) {
         for (task in tasks) {
-            applyTask(buffer, task, metrics)
+            applyTask(sink, task, metrics)
         }
     }
 
     private fun applyTask(
-        buffer: RecordingSessionBuffer,
+        sink: FileReplaySink,
         task: RecorderTask,
         metrics: RecordingPerformanceMetrics,
     ) {
         when (task) {
             is RecorderTask.FullSnapshot -> {
-                val hadFullSnapshot = buffer.hasFullSnapshot
-                val result = buffer.tryAddFullSnapshot(
+                val hadFullSnapshot = sink.hasFullSnapshot
+                val result = sink.tryAddFullSnapshot(
                     timestampMs = task.timestampMs,
                     screenId = task.tree.screenId,
                     nodes = task.tree.nodes,
@@ -922,7 +921,7 @@ internal class DefaultReplayRecorder(
                     if (!hadFullSnapshot) {
                         // Required first Full Snapshot cannot fit: fail hard, do not publish
                         // an empty-frames document that would only contain events.
-                        buffer.markFailed(
+                        sink.markFailed(
                             RecorderError.FileSizeLimitReached(
                                 maxFileBytes = config.maxFileBytes,
                                 estimatedBytes = result.candidateBytes.coerceAtLeast(result.currentBytes),
@@ -935,7 +934,7 @@ internal class DefaultReplayRecorder(
 
             is RecorderTask.Event -> {
                 val reserveHeadroom = task.type != "recordingStopped"
-                val result = buffer.tryAddEvent(
+                val result = sink.tryAddEvent(
                     type = task.type,
                     timestampMs = task.timestampMs,
                     payload = task.payload,
@@ -943,7 +942,7 @@ internal class DefaultReplayRecorder(
                 )
                 if (result is BudgetAppendResult.WouldExceed) {
                     if (task.type == "recordingStopped") {
-                        buffer.markFailed(
+                        sink.markFailed(
                             RecorderError.FileSizeLimitReached(
                                 maxFileBytes = config.maxFileBytes,
                                 estimatedBytes = result.currentBytes,
@@ -959,12 +958,13 @@ internal class DefaultReplayRecorder(
 
     private fun completeFinalize(
         queue: RecordingTaskQueue,
-        buffer: RecordingSessionBuffer,
+        sink: FileReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
         val pending = synchronized(lock) { pendingFinalize }
         if (pending == null) {
             synchronized(lock) {
+                sink.discardWorkDir()
                 cleanupSession()
                 if (stateValue == RecorderState.Finalizing) {
                     stateValue = RecorderState.Stopped
@@ -981,14 +981,14 @@ internal class DefaultReplayRecorder(
                         RecorderError.WriteFailed(writerError.message ?: "Writer failed", writerError),
                     )
 
-                buffer.failure != null -> {
-                    val failure = buffer.failure!!
+                sink.failure != null -> {
+                    val failure = sink.failure!!
                     val message = failure.message
                     Result.failure(
                         if (message.contains("file size limit", ignoreCase = true)) {
                             RecorderError.FileSizeLimitReached(
                                 maxFileBytes = config.maxFileBytes,
-                                estimatedBytes = buffer.estimatedDocumentBytes,
+                                estimatedBytes = sink.estimatedDocumentBytes,
                             )
                         } else {
                             RecorderError.WriteFailed(message, failure.cause)
@@ -997,50 +997,67 @@ internal class DefaultReplayRecorder(
                 }
 
                 else -> {
-                    if (!buffer.hasFullSnapshot) {
-                        Result.failure(
-                            RecorderError.FileSizeLimitReached(
-                                maxFileBytes = config.maxFileBytes,
-                                estimatedBytes = buffer.estimatedDocumentBytes,
-                            ),
-                        )
-                    } else {
-                        val document = buffer.buildDocument(pending.header)
-                        writeWithDiskCheck(
-                            document = document,
-                            destination = pending.destination,
-                            stopReason = pending.stopReason,
-                        ).map { file ->
-                            metrics.mergeQueuePeak(queue.peak)
-                            metrics.mergeRejectedCriticalCount(queue.rejectedCriticalCount)
-                            metrics.setFinalizeTimeMs(
-                                ((SystemClock.elapsedRealtimeNanos() - pending.finalizeStartedAtNs) / 1_000_000L)
-                                    .coerceAtLeast(0L),
+                    metrics.noteBeforeFinalize()
+                    when (val sinkResult = sink.close(pending.stopReason)) {
+                        is SinkResult.Failure -> {
+                            val message = sinkResult.failure.message
+                            Result.failure(
+                                if (!sinkResult.hasFullSnapshot ||
+                                    message.contains("file size limit", ignoreCase = true) ||
+                                    message.contains("no Full Snapshot", ignoreCase = true)
+                                ) {
+                                    RecorderError.FileSizeLimitReached(
+                                        maxFileBytes = config.maxFileBytes,
+                                        estimatedBytes = sinkResult.estimatedDocumentBytes,
+                                    )
+                                } else {
+                                    RecorderError.WriteFailed(message, sinkResult.failure.cause)
+                                },
                             )
-                            val protection = when (pending.destination) {
-                                is RecordingDestination.Encrypted -> ReplayProtection.EncryptedPortable
-                                is RecordingDestination.Plaintext -> ReplayProtection.Plaintext
-                            }
-                            val isPrivate = (pending.destination as? RecordingDestination.Encrypted)
-                                ?.isAppPrivateStorage
-                            ReplayFile(
-                                recordingId = pending.recordingId,
-                                file = file,
-                                durationMs = pending.durationMs,
-                                frameCount = buffer.frameCount,
-                                eventCount = buffer.eventCount,
-                                droppedSampleCount = queue.droppedSampleCount,
-                                performance = metrics.buildSummary(),
+                        }
+                        is SinkResult.Success -> {
+                            writeStagedWithDiskCheck(
+                                stagedJson = sinkResult.stagedJsonFile,
+                                bytesWritten = sinkResult.bytesWritten,
+                                destination = pending.destination,
                                 stopReason = pending.stopReason,
-                                protection = protection,
-                                isAppPrivateStorage = isPrivate,
-                            )
+                            ).map { file ->
+                                sink.discardWorkDir()
+                                metrics.mergeQueuePeak(queue.peak)
+                                metrics.mergeRejectedCriticalCount(queue.rejectedCriticalCount)
+                                metrics.setFinalizeTimeMs(
+                                    ((SystemClock.elapsedRealtimeNanos() - pending.finalizeStartedAtNs) / 1_000_000L)
+                                        .coerceAtLeast(0L),
+                                )
+                                val protection = when (pending.destination) {
+                                    is RecordingDestination.Encrypted -> ReplayProtection.EncryptedPortable
+                                    is RecordingDestination.Plaintext -> ReplayProtection.Plaintext
+                                }
+                                val isPrivate = (pending.destination as? RecordingDestination.Encrypted)
+                                    ?.isAppPrivateStorage
+                                ReplayFile(
+                                    recordingId = pending.recordingId,
+                                    file = file,
+                                    durationMs = pending.durationMs,
+                                    frameCount = sinkResult.frameCount,
+                                    eventCount = sinkResult.eventCount,
+                                    droppedSampleCount = queue.droppedSampleCount,
+                                    performance = metrics.buildSummary(),
+                                    stopReason = pending.stopReason,
+                                    protection = protection,
+                                    isAppPrivateStorage = isPrivate,
+                                )
+                            }
                         }
                     }
                 }
             }
         } catch (error: Exception) {
             Result.failure(RecorderError.WriteFailed("Finalize failed", error))
+        }
+
+        if (result.isFailure) {
+            // Keep segment dir for recovery diagnostics on failure; still try to clean soft state.
         }
 
         synchronized(lock) {
@@ -1050,17 +1067,16 @@ internal class DefaultReplayRecorder(
         pending.onComplete(result)
     }
 
-    private fun writeWithDiskCheck(
-        document: ReplayDocument,
+    private fun writeStagedWithDiskCheck(
+        stagedJson: java.io.File,
+        bytesWritten: Long,
         destination: RecordingDestination,
         stopReason: RecordingStopReason,
     ): Result<java.io.File> {
-        val encoded = ReplayJson.format.encodeToString(ReplayDocument.serializer(), document)
-        val encodedBytes = encoded.toByteArray(Charsets.UTF_8).size.toLong()
         val projectedBytes = when (destination) {
-            is RecordingDestination.Plaintext -> encodedBytes
+            is RecordingDestination.Plaintext -> bytesWritten
             is RecordingDestination.Encrypted ->
-                destination.session.envelopeOverheadBytes + encodedBytes
+                destination.session.envelopeOverheadBytes + bytesWritten
         }
         // Low-disk emergency stop: still try to write if the file itself fits.
         // Other paths keep minFreeDiskBytes as a post-write reserve.
@@ -1080,14 +1096,27 @@ internal class DefaultReplayRecorder(
         }
         return when (destination) {
             is RecordingDestination.Plaintext ->
-                AtomicReplayFileWriter(config.maxFileBytes).write(document, destination.output)
-            is RecordingDestination.Encrypted ->
+                AtomicReplayFileWriter(config.maxFileBytes)
+                    .promoteStagedJson(stagedJson, destination.output)
+            is RecordingDestination.Encrypted -> {
+                // Envelope writer still needs a document model; decode staged JSON once.
+                val document = try {
+                    ReplayJson.format.decodeFromString(
+                        ReplayDocument.serializer(),
+                        stagedJson.readText(Charsets.UTF_8),
+                    )
+                } catch (error: Exception) {
+                    return Result.failure(
+                        RecorderError.WriteFailed("Failed to decode staged replay for encryption", error),
+                    )
+                }
                 ReplayEnvelopeWriter(config.maxFileBytes)
                     .write(document, destination.output, destination.session)
                     .fold(
                         onSuccess = { Result.success(it) },
                         onFailure = { Result.failure(mapEnvelopeError(it)) },
                     )
+            }
         }
     }
 
@@ -1122,7 +1151,7 @@ internal class DefaultReplayRecorder(
         shutdownLimitSchedulerLocked()
         autoStopPosted.set(true)
         writerFailure.compareAndSet(null, RecorderError.QueueOverflow())
-        buffer?.markFailed("Critical recorder task rejected: queue full")
+        sink?.markFailed("Critical recorder task rejected: queue full")
         metrics?.noteRejectedCritical()
         if (stateValue == RecorderState.Recording ||
             stateValue == RecorderState.Paused ||
@@ -1164,9 +1193,7 @@ internal class DefaultReplayRecorder(
         session = null
         queue?.clear()
         queue = null
-        buffer?.clear()
-        buffer = null
-        budget = null
+        sink = null
         identityMap?.clear()
         identityMap = null
         privacyMask = null
@@ -1180,6 +1207,20 @@ internal class DefaultReplayRecorder(
         destination = null
         header = null
         recordingId = null
+    }
+
+    private fun segmentScratchOutput(destination: RecordingDestination): ReplayOutput {
+        return when (destination) {
+            is RecordingDestination.Plaintext -> destination.output
+            is RecordingDestination.Encrypted -> {
+                val encName = destination.output.fileName
+                val plainName = when {
+                    encName.endsWith(".replay.enc") -> encName.removeSuffix(".enc")
+                    else -> "session.replay"
+                }
+                ReplayOutput(destination.directory, plainName)
+            }
+        }
     }
 
     private data class PendingFinalize(

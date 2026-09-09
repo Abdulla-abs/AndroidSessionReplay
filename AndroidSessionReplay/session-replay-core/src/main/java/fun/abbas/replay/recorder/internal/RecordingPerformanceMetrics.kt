@@ -20,6 +20,7 @@ class RecordingPerformanceMetrics(
     private val queuePeak = AtomicInteger(0)
     private val rejectedCriticalCount = AtomicLong(0)
     private val finalizeTimeMs = AtomicLong(0)
+    private val javaHeapBeforeFinalizeBytes = AtomicLong(-1L)
 
     val javaHeapStartBytes: Long = usedJavaHeapBytes()
     val nativeHeapStartBytes: Long = Debug.getNativeHeapAllocatedSize()
@@ -48,9 +49,17 @@ class RecordingPerformanceMetrics(
         finalizeTimeMs.set(value.coerceAtLeast(0L))
     }
 
+    /** Call after writer drain / stop event, before segment assemble and JSON encode. */
+    fun noteBeforeFinalize() {
+        javaHeapBeforeFinalizeBytes.compareAndSet(-1L, usedJavaHeapBytes())
+    }
+
     fun buildSummary(): RecordingPerformanceSummary {
         val javaEnd = usedJavaHeapBytes()
         val nativeEnd = Debug.getNativeHeapAllocatedSize()
+        val beforeFinalize = javaHeapBeforeFinalizeBytes.get().let { sample ->
+            if (sample >= 0L) sample else javaEnd
+        }
         return RecordingPerformanceSummary(
             fullSnapshotCount = fullSnapshotCount.get(),
             queueCapacity = queueCapacity,
@@ -63,6 +72,8 @@ class RecordingPerformanceMetrics(
             javaHeapStartBytes = javaHeapStartBytes,
             javaHeapEndBytes = javaEnd,
             javaHeapDeltaBytes = javaEnd - javaHeapStartBytes,
+            javaHeapBeforeFinalizeBytes = beforeFinalize,
+            javaHeapRecordingDeltaBytes = beforeFinalize - javaHeapStartBytes,
             nativeHeapStartBytes = nativeHeapStartBytes,
             nativeHeapEndBytes = nativeEnd,
             nativeHeapDeltaBytes = nativeEnd - nativeHeapStartBytes,

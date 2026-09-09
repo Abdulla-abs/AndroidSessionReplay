@@ -1,48 +1,75 @@
 # 大文件与性能测试实施文档
 
-> 状态（2026-09-10）：**基础真机性能测试已恢复并完成首轮**。TCL ak30a5 / API 28 的正常录制和高负载有界队列测试通过；长时间录制、soak、10–50 MiB 容量基线和多设备覆盖仍暂缓，不作为生产承诺。
+> 状态（2026-09-10）：**M2 + StreamingV1JsonWriter 已接入**。录制期 heap 平坦；finalize 改为分段流式写出 v1 JSON。完整性校验仍会短暂解码整文件。15 分钟 soak / 10–50 MiB / 多设备仍暂缓。
 
-## 当前状态（2026-09-08）
+## 当前状态（2026-09-10）
 
 ### 已完成
 
 - Recorder 聚合计时、蓄水池采样和原子性能计数；
-- short 性能回归和 high-churn 背压测试代码；
+- short / 1 分钟 normal / 5 分钟 long 性能回归和 high-churn 背压测试代码；
 - Player JVM 性能基准；
 - synthetic 合法大文件、超限文件和损坏文件测试；
-- Player 文件读取阶段的大小限制和快速失败。
-- TCL ak30a5 / API 28：medium normal 与 high-churn 真机测试；high-churn 队列达到容量但 writer 保持跟进，未发生丢帧。
+- Player 文件读取阶段的大小限制和快速失败；
+- **M2**：FileReplaySink 分段落盘 + StreamingV1JsonWriter 流式组装 Format v1；
+- javaHeapRecordingDeltaBytes + 1m/5m 自动化门禁（< 20 MiB）；
+- TCL ak30a5 / API 28：M1 / M2 / streaming finalize 对比测量。
 
 ### 暂缓 / 跳过
 
 以下任务当前明确跳过，不作为本阶段已完成项：
 
-- [ ] 真机 1 分钟 Recorder 测试；
-- [ ] 真机 5 分钟 long 测试；
+- [x] 真机 1 分钟 Recorder 测试；
+- [x] 真机 5 分钟 long 测试；
 - [ ] 真机 15 分钟 soak 测试；
 - [ ] 真实 Recorder 生成 10–50 MiB 文件；
-- [x] 一台低端设备上的主线程、内存和队列基线（首轮）。
+- [x] 一台低端设备上的主线程、内存和队列基线（首轮）；
+- [ ] 流式完整性校验（去掉 finalize 整文件 decode 峰值）。
 
-仍暂缓原因：尚未完成长时间录制、soak、10–50 MiB 容量基线和多设备覆盖；首轮设备测试已可稳定安装并运行 instrumentation APK。
+仍暂缓原因：soak、流式 integrity、10–50 MiB 容量和多设备覆盖未完成。
 
-当前决策：首轮结果不阻塞后续开发，但不代表完整真机性能验收。补齐长时、soak、容量和多设备测试前，不得将性能基线作为生产承诺。
+当前决策：M2 录制期内存与流式 finalize 已在 ak30a5 验证，但不代表完整生产性能承诺。
 
-### 首轮真机结果（2026-09-10）
+### 真机结果（TCL ak30a5 / API 28）
 
-设备：TCL ak30a5 / API 28。
+#### M1 内存路径（历史基线）
 
-| 场景 | queuePeak | droppedSampleCount | finalizeTimeMs | Java heap Δ | Native heap Δ |
-|---|---:|---:|---:|---:|---:|
-| medium-normal-short | 2 / 32 | 0 | 1224 | +3.8 MiB | +0.3 MiB |
-| churn-high-backpressure | 4 / 4 | 0 | 1093 | +4.6 MiB | +0.5 MiB |
+| 场景 | finalizeMs | End heap Δ |
+|---|---:|---:|
+| medium-normal-1m | 3388 | +14.4 MiB |
+| medium-normal-5m | 12624 | +58.6 MiB |
 
-高负载场景队列达到容量上限，但 writer 仍能跟上，因此没有发生丢帧或 critical rejection；测试只要求队列有界和 finalize 成功，丢帧不是必然结果。
+#### M2 分段录制 + 内存组装 finalize
+
+| 场景 | finalizeMs | Recording heap Δ | End heap Δ |
+|---|---:|---:|---:|
+| medium-normal-1m | 4572 | +1.1 MiB | +20.2 MiB |
+| medium-normal-5m | 18286 | +3.5 MiB | +47.1 MiB |
+
+#### M2 + StreamingV1JsonWriter
+
+| 场景 | finalizeMs | Recording heap Δ | End heap Δ |
+|---|---:|---:|---:|
+| medium-normal-1m | **3840** | **+1.2 MiB** | +21.2 MiB |
+
+观察：
+
+- 录制期 heap 门禁：javaHeapRecordingDeltaBytes < 20 MiB（1m/5m instrumented 已断言）。
+- Streaming finalize 去掉全量 ReplayDocument + 二次 encode；1m finalize 从 4.6s 降到 **3.8s**。
+- End heap 仍偏高，主因是 ReplayFileIntegrityChecker 仍整文件 decode；下一步可做流式校验。
+- 队列峰值仍为 2，无丢帧；产出仍为合法 Format v1。
+
+运行时长用例：
+
+`powershell
+# 1 分钟
+adb shell am instrument -w -e class   fun.abbas.replay.performance.RecorderPerformanceInstrumentedTest#normal_medium_oneMinute_recordsSummaryAndValidReplay   fun.abbas.replay.test/androidx.test.runner.AndroidJUnitRunner
+`
 
 记录位置：
 
-- 已完成的 JVM/合成数据测试：本项目测试代码和 `build/performance-summaries/`；
-- 暂缓项：本节和项目任务状态记录；
-- 恢复条件：可安装并运行 instrumentation APK 的 API 24+ 设备。
+- 真机 summary：cache/perf-normal|perf-long/summaries/performance-summary.json
+
 
 ## 1. 目标
 

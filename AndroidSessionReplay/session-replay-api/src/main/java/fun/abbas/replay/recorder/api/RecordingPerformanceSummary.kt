@@ -16,6 +16,10 @@ data class RecordingPerformanceSummary(
     val javaHeapStartBytes: Long,
     val javaHeapEndBytes: Long,
     val javaHeapDeltaBytes: Long,
+    /** Heap sample taken after writer drain and before segment assemble / JSON encode. */
+    val javaHeapBeforeFinalizeBytes: Long = javaHeapEndBytes,
+    /** Recording-period growth only: beforeFinalize - start. Excludes finalize assemble peak. */
+    val javaHeapRecordingDeltaBytes: Long = javaHeapDeltaBytes,
     val nativeHeapStartBytes: Long,
     val nativeHeapEndBytes: Long,
     val nativeHeapDeltaBytes: Long,

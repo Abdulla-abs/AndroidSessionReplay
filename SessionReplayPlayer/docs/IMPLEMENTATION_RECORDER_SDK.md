@@ -194,7 +194,7 @@ internal interface ReplaySink {
 - Maven publication：共享脚本 `gradle/session-replay-publishing.gradle.kts`；三库坐标 `io.github.abdulla-abs:session-replay-{api,core,file}:0.1.2`，已发布到 Maven Central（**AAR + sources + javadoc + POM + GPG signatures**）。
 - Dokka 2.2.0：显式 `org.jetbrains.dokka` + `org.jetbrains.dokka-javadoc`（**不用** AGP `withJavadocJar()` / Dokka 1.4.32）；`dokkaJavadocJar` 挂到 `release` publication；`--offline` 生成已验证。
 - 外部消费者 fixture：`:session-replay-consumer-fixture` **仅依赖 Maven 坐标** `io.github.abdulla-abs:session-replay-core:0.1.2`（经 `build/maven-local`）；POM 传递 `api` + `file`；`testDebugUnitTest` 与 `assembleRelease`（R8）已通过。
-- `ReplaySink` 抽象已占位，尚未替换现有 buffer/writer 路径（M2）。
+- `ReplaySink` / `FileReplaySink`：录制期分段落盘（内部 segment + CRC），stop 时组装现有 Format v1；目标消除“录制越长 heap 越大”。
 - **M1 收尾**：app instrumented 测试已迁到公开 `SessionReplay`；`DefaultReplayRecorder` / `ReplayRecorder` 已标 `internal`；白盒（`storageProbe` / 同步 start）在 `:session-replay-core` androidTest；新增 Activity 重建与跨页面 instrumented（`SessionReplayLifecycleInstrumentedTest`）；consumer R8 保留 `ReplayComposeModifiersKt`（非错误的 `replayCapture` 类名）。
 
 说明：
@@ -205,4 +205,6 @@ internal interface ReplaySink {
 
 待续：
 
-- 稳定性观察后的真实设备性能 / 内存 / 队列深度 / 丢帧专项（暂不扩展 Format v1 或加密链路）。
+- **M2 + StreamingV1JsonWriter（已落地）**：录制期 heap 门禁 `<20MiB`；1m streaming finalize ≈3.8s。End heap 仍受 integrity 整文件 decode 影响。
+- 流式完整性校验 / 分段崩溃恢复。
+- 15 分钟 soak / 10–50 MiB 容量 / 多设备对比。

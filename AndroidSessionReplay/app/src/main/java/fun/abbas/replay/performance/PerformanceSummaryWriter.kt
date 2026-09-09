@@ -67,6 +67,8 @@ object PerformanceSummaryWriter {
                 rejectedCriticalCount = performance?.rejectedCriticalCount ?: 0L,
                 finalizeTimeMs = performance?.finalizeTimeMs ?: 0L,
                 javaHeapDeltaBytes = performance?.javaHeapDeltaBytes ?: 0L,
+                javaHeapRecordingDeltaBytes = performance?.javaHeapRecordingDeltaBytes
+                    ?: performance?.javaHeapDeltaBytes ?: 0L,
                 nativeHeapDeltaBytes = performance?.nativeHeapDeltaBytes ?: 0L,
             ),
             status = status,
@@ -100,6 +102,8 @@ object PerformanceSummaryWriter {
             rejectedCriticalCount = performance?.rejectedCriticalCount ?: 0L,
             finalizeTimeMs = performance?.finalizeTimeMs ?: 0L,
             javaHeapDeltaBytes = performance?.javaHeapDeltaBytes ?: 0L,
+            javaHeapRecordingDeltaBytes = performance?.javaHeapRecordingDeltaBytes
+                ?: performance?.javaHeapDeltaBytes ?: 0L,
             nativeHeapDeltaBytes = performance?.nativeHeapDeltaBytes ?: 0L,
         )
     }
@@ -162,5 +166,6 @@ data class ResultMetrics(
     val rejectedCriticalCount: Long,
     val finalizeTimeMs: Long,
     val javaHeapDeltaBytes: Long,
+    val javaHeapRecordingDeltaBytes: Long = javaHeapDeltaBytes,
     val nativeHeapDeltaBytes: Long,
 )
