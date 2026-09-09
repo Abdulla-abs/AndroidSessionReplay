@@ -11,7 +11,7 @@ import java.nio.charset.CodingErrorAction
  * File SHA-256 is reported for logs/upload metadata and is not written into Replay JSON.
  */
 class ReplayFileIntegrityChecker(
-    private val maxFileBytes: Long,
+    val maxFileBytes: Long,
 ) {
     fun check(file: File): Result<IntegrityReport> {
         if (!file.exists() || !file.isFile) {

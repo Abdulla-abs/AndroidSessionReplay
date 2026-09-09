@@ -5,9 +5,6 @@ import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * Validates then writes a complete document to a temp file, revalidates on disk,
@@ -74,19 +71,7 @@ class AtomicReplayFileWriter(
             }
 
             try {
-                Files.move(
-                    temp.toPath(),
-                    finalFile.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (error: AtomicMoveNotSupportedException) {
-                return Result.failure(
-                    RecorderError.WriteFailed(
-                        "Atomic move unsupported; temp retained at ${temp.absolutePath}",
-                        error,
-                    ),
-                )
+                AtomicFileMoves.replace(temp, finalFile)
             } catch (error: Exception) {
                 return Result.failure(
                     RecorderError.WriteFailed(

@@ -13,6 +13,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,15 +30,27 @@ import `fun`.abbas.session_replay_player.player.model.PlayerAction
 import `fun`.abbas.session_replay_player.player.model.PlayerEvent
 import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
 import `fun`.abbas.session_replay_player.player.model.PlayerUiState
+import `fun`.abbas.session_replay_player.player.model.ReplayFileProtection
 import `fun`.abbas.session_replay_player.player.viewmodel.ReplayPlayerViewModel
 import `fun`.abbas.session_replay_player.replay.ReplayCore
+import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeErrorMapper
+import `fun`.abbas.session_replay_player.replay.crypto.ReplayPortableKey
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
 import `fun`.abbas.session_replay_player.replay.decoder.ReplayDecodeError
 import `fun`.abbas.session_replay_player.replay.resource.createJvmReplayResourceLoader
+import `fun`.abbas.session_replay_player.replay.source.EncryptedReplaySource
+import `fun`.abbas.session_replay_player.replay.source.ReplayContainerDetector
+import `fun`.abbas.session_replay_player.replay.source.ReplayContainerKind
 import `fun`.abbas.session_replay_player.replay.source.ReplaySource
 import `fun`.abbas.session_replay_player.replay.source.fromFile
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private data class PendingEncryptedOpen(
+    val name: String,
+    val file: File,
+)
 
 @Composable
 fun ReplayPlayerScreen(
@@ -45,46 +60,118 @@ fun ReplayPlayerScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
+    var pendingEncrypted by remember { mutableStateOf<PendingEncryptedOpen?>(null) }
+    var unlockRequest by remember { mutableStateOf<Pair<PendingEncryptedOpen, ReplayPortableKey>?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 PlayerEvent.RequestOpenFile -> {
                     val picked = DesktopReplayFilePicker.pickReplayFile() ?: return@collect
-                    val contentResult = runCatching {
-                        withContext(Dispatchers.IO) {
-                            ReplaySource.fromFile(
-                                file = picked.file,
-                                maxFileBytes = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
-                            ).readText()
+                    when (val kind = ReplayContainerDetector.detect(picked.file)) {
+                        ReplayContainerKind.EncryptedEnvelopeV1 -> {
+                            pendingEncrypted = PendingEncryptedOpen(picked.name, picked.file)
                         }
-                    }
-                    contentResult.fold(
-                        onSuccess = { content ->
+                        ReplayContainerKind.PlaintextJson -> {
+                            val contentResult = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    ReplaySource.fromFile(
+                                        file = picked.file,
+                                        maxFileBytes = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
+                                    ).readText()
+                                }
+                            }
+                            contentResult.fold(
+                                onSuccess = { content ->
+                                    viewModel.onAction(
+                                        PlayerAction.FileSelected(
+                                            sourceName = picked.name,
+                                            content = content,
+                                            protection = ReplayFileProtection.Unencrypted,
+                                        ),
+                                    )
+                                },
+                                onFailure = { error ->
+                                    val message = when (error) {
+                                        is ReplayDecodeError -> ReplayCore.mapErrorMessage(error)
+                                        else -> "Failed to read file: ${error.message ?: "unknown error"}"
+                                    }
+                                    viewModel.onAction(PlayerAction.LoadFailed(message = message))
+                                },
+                            )
+                        }
+                        is ReplayContainerKind.Unknown -> {
                             viewModel.onAction(
-                                PlayerAction.FileSelected(
-                                    sourceName = picked.name,
-                                    content = content,
+                                PlayerAction.LoadFailed(
+                                    message = "Unrecognized replay file: ${kind.reason}",
                                 ),
                             )
-                        },
-                        onFailure = { error ->
-                            val message = when (error) {
-                                is ReplayDecodeError -> ReplayCore.mapErrorMessage(error)
-                                else -> "Failed to read file: ${error.message ?: "unknown error"}"
-                            }
-                            viewModel.onAction(PlayerAction.LoadFailed(message = message))
-                        },
-                    )
+                        }
+                    }
                 }
                 is PlayerEvent.FrameJsonReady -> {
                     clipboard.setText(AnnotatedString(event.json))
                 }
-                is PlayerEvent.FrameJsonUnavailable -> {
-                    // No toast host yet; status remains unchanged.
+                is PlayerEvent.FrameJsonUnavailable -> Unit
+            }
+        }
+    }
+
+    pendingEncrypted?.let { pending ->
+        PortableKeyDialog(
+            fileName = pending.name,
+            onDismiss = { pendingEncrypted = null },
+            onConfirm = { keyText ->
+                val keyResult = ReplayPortableKey.decodeBase64Url(keyText.toCharArray())
+                keyResult.fold(
+                    onSuccess = { key ->
+                        val open = pending
+                        pendingEncrypted = null
+                        unlockRequest = open to key
+                    },
+                    onFailure = {
+                        pendingEncrypted = null
+                        viewModel.onAction(
+                            PlayerAction.LoadFailed(message = "Invalid key or corrupt envelope"),
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    LaunchedEffect(unlockRequest) {
+        val request = unlockRequest ?: return@LaunchedEffect
+        val (open, key) = request
+        unlockRequest = null
+        val contentResult = runCatching {
+            withContext(Dispatchers.IO) {
+                try {
+                    EncryptedReplaySource(
+                        file = open.file,
+                        portableKey = key,
+                    ).readText()
+                } finally {
+                    key.destroy()
                 }
             }
         }
+        contentResult.fold(
+            onSuccess = { content ->
+                viewModel.onAction(
+                    PlayerAction.FileSelected(
+                        sourceName = open.name,
+                        content = content,
+                        protection = ReplayFileProtection.EncryptedAuthenticated,
+                    ),
+                )
+            },
+            onFailure = { error ->
+                viewModel.onAction(
+                    PlayerAction.LoadFailed(message = ReplayEnvelopeErrorMapper.map(error)),
+                )
+            },
+        )
     }
 
     ReplayPlayerContent(

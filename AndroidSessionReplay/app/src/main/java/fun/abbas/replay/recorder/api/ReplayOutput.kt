@@ -1,9 +1,11 @@
 package `fun`.abbas.replay.recorder.api
 
+import `fun`.abbas.replay.recorder.crypto.ReplayFileNames
 import java.io.File
 
 /**
- * Where the final `.replay` file should be written.
+ * Where the final plaintext `.replay` file should be written.
+ * Prefer [fun.abbas.replay.recorder.crypto.EncryptedReplayOutput] for production.
  * A temporary sibling file is used until validation succeeds.
  */
 data class ReplayOutput(
@@ -11,8 +13,7 @@ data class ReplayOutput(
     val fileName: String = "session.replay",
 ) {
     init {
-        require(fileName.isNotBlank()) { "fileName must not be blank" }
-        require(fileName.endsWith(".replay")) { "fileName must end with .replay" }
+        ReplayFileNames.requirePlaintextFileName(fileName)
     }
 
     val finalFile: File get() = File(directory, fileName)

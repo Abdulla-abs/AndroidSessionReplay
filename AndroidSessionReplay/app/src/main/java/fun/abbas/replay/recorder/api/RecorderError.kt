@@ -61,4 +61,16 @@ sealed class RecorderError(
     ) : RecorderError(
         "Cannot $operation on the main thread; use the async API instead",
     )
+
+    class EncryptionFailed(message: String = "Encryption failed", cause: Throwable? = null) :
+        RecorderError(message, cause)
+
+    class EncryptedIntegrityFailed(message: String = "Encrypted integrity check failed", cause: Throwable? = null) :
+        RecorderError(message, cause)
+
+    class PortableKeyRequired(message: String = "Portable access key required") :
+        RecorderError(message)
+
+    class InvalidKeyOrCorruptEnvelope :
+        RecorderError("Invalid key or corrupt envelope")
 }

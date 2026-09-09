@@ -1,10 +1,13 @@
 package `fun`.abbas.replay.recorder.api
 
+import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
+
 interface ReplayRecorder {
     val state: RecorderState
 
     /**
-     * Synchronously starts recording after preparing the output directory and disk space.
+     * Synchronously starts **plaintext** recording after preparing the output directory and disk space.
+     * Prefer [startEncrypted] for production.
      *
      * **Thread constraint:** must not be called on the main thread (returns
      * [RecorderError.MainThreadForbidden]). Intended for background/test callers.
@@ -13,11 +16,21 @@ interface ReplayRecorder {
     fun start(output: ReplayOutput): Result<Unit>
 
     /**
-     * Prepares the output directory and checks free space off the calling thread, then binds
+     * Prepares plaintext output and checks free space off the calling thread, then binds
      * capture on the main thread. [onComplete] runs on the main thread.
-     * This is the only supported start entry point from UI / main-thread code.
      */
     fun start(output: ReplayOutput, onComplete: (Result<Unit>) -> Unit)
+
+    /**
+     * Synchronously starts **encrypted** recording (`.replay.enc`).
+     * Must not be called on the main thread.
+     */
+    fun startEncrypted(output: EncryptedReplayOutput): Result<Unit>
+
+    /**
+     * Async encrypted start for UI / main-thread callers. [onComplete] runs on the main thread.
+     */
+    fun startEncrypted(output: EncryptedReplayOutput, onComplete: (Result<Unit>) -> Unit)
 
     fun pause(): Result<Unit>
 

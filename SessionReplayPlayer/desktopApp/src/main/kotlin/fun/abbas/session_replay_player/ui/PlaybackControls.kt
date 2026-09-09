@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
 import `fun`.abbas.session_replay_player.player.model.PlayerSettings
 import `fun`.abbas.session_replay_player.player.model.PlayerUiState
+import `fun`.abbas.session_replay_player.player.model.ReplayFileProtection
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 
 @Composable
@@ -138,7 +139,8 @@ fun PlaybackControls(
             enabled = ready,
         )
 
-        val sourceName = (state.loadState as? PlayerLoadState.Ready)?.sourceName
+        val readyState = state.loadState as? PlayerLoadState.Ready
+        val sourceName = readyState?.sourceName
         if (sourceName != null) {
             Text(
                 text = sourceName,
@@ -146,6 +148,29 @@ fun PlaybackControls(
                     .padding(start = 8.dp)
                     .testTag(PlayerUiTags.SOURCE_NAME),
             )
+        }
+        when (readyState?.protection) {
+            ReplayFileProtection.EncryptedAuthenticated -> {
+                Text(
+                    text = "Encrypted / authenticated",
+                    color = Color(0xFF81C784),
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .testTag(PlayerUiTags.PROTECTION_STATUS),
+                )
+            }
+            ReplayFileProtection.Unencrypted -> {
+                if (sourceName != null) {
+                    Text(
+                        text = "Unencrypted replay",
+                        color = Color(0xFFFFB74D),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .testTag(PlayerUiTags.PROTECTION_STATUS),
+                    )
+                }
+            }
+            null -> Unit
         }
     }
 }

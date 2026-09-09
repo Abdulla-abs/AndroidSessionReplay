@@ -11,4 +11,7 @@ data class ReplayFile(
     val droppedSampleCount: Long,
     val performance: RecordingPerformanceSummary? = null,
     val stopReason: RecordingStopReason = RecordingStopReason.UserRequested,
+    val protection: ReplayProtection = ReplayProtection.Plaintext,
+    /** True when [file] lives under app-private storage; null when unknown / no Context. */
+    val isAppPrivateStorage: Boolean? = null,
 )

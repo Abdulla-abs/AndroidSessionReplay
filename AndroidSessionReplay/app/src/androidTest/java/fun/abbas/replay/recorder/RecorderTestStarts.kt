@@ -2,6 +2,7 @@ package `fun`.abbas.replay.recorder
 
 import android.os.Looper
 import `fun`.abbas.replay.recorder.api.ReplayOutput
+import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
 
 /**
  * Runs synchronous [DefaultReplayRecorder.start] on the instrumentation/test thread.
@@ -24,4 +25,15 @@ internal fun startRecorderBlocking(
         "startRecorderBlocking must run on the test thread, outside scenario.onActivity"
     }
     return recorder.start(output)
+}
+
+/** Same threading rules as [startRecorderBlocking] for the encrypted start path. */
+internal fun startEncryptedRecorderBlocking(
+    recorder: DefaultReplayRecorder,
+    output: EncryptedReplayOutput,
+): Result<Unit> {
+    check(Looper.myLooper() != Looper.getMainLooper()) {
+        "startEncryptedRecorderBlocking must run on the test thread, outside scenario.onActivity"
+    }
+    return recorder.startEncrypted(output)
 }

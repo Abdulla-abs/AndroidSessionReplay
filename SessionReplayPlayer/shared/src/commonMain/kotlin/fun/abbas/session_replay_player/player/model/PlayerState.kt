@@ -15,9 +15,15 @@ sealed interface PlayerLoadState {
         val sourceName: String,
         val screenWidthPx: Int,
         val screenHeightPx: Int,
+        val protection: ReplayFileProtection = ReplayFileProtection.Unencrypted,
     ) : PlayerLoadState
 
     data class Failed(val message: String) : PlayerLoadState
+}
+
+enum class ReplayFileProtection {
+    Unencrypted,
+    EncryptedAuthenticated,
 }
 
 data class PlayerUiState(
@@ -81,7 +87,11 @@ data class PlayerUiState(
 
 sealed interface PlayerAction {
     data object OpenFile : PlayerAction
-    data class FileSelected(val sourceName: String, val content: String) : PlayerAction
+    data class FileSelected(
+        val sourceName: String,
+        val content: String,
+        val protection: ReplayFileProtection = ReplayFileProtection.Unencrypted,
+    ) : PlayerAction
     data class LoadFailed(val message: String) : PlayerAction
     data object Play : PlayerAction
     data object Pause : PlayerAction

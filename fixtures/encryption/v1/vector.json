@@ -1,0 +1,8 @@
+{
+  "notice": "TEST ONLY — do not reuse these keys for production recordings",
+  "pakBase64Url": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+  "dekBase64Url": "AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICE",
+  "fileIdBase64Url": "AwQFBgcICQoLDA0ODxAREg",
+  "contentNonceBase64Url": "BAUGBwgJCgsMDQ4P",
+  "portableNonceBase64Url": "BQYHCAkKCwwNDg8Q"
+}

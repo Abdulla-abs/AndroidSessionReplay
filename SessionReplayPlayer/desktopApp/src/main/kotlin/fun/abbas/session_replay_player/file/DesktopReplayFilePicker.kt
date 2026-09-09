@@ -13,7 +13,12 @@ object DesktopReplayFilePicker {
     fun pickReplayFile(): PickedPath? {
         val chooser = JFileChooser().apply {
             dialogTitle = "Open Session Replay"
-            fileFilter = FileNameExtensionFilter("Replay files (*.replay, *.json)", "replay", "json")
+            fileFilter = FileNameExtensionFilter(
+                "Replay files (*.replay, *.replay.enc, *.json)",
+                "replay",
+                "enc",
+                "json",
+            )
             isAcceptAllFileFilterUsed = true
         }
         val result = chooser.showOpenDialog(null)

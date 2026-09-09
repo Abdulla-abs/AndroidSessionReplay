@@ -61,6 +61,7 @@ This project performs Visual Replay. It reconstructs recorded UI states accordin
 - [Player UI implementation](docs/IMPLEMENTATION_PLAYER_UI.md)
 - [Diff, resources and screenshot implementation](docs/IMPLEMENTATION_DIFF_RESOURCES_SCREENSHOT.md)
 - [PixelCopy screenshot and pixel privacy implementation (deferred)](docs/IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md)
+- [Portable replay encryption and local access-control implementation](docs/IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)
 - [Architecture decisions](docs/ADR/)
 
 ## Initial implementation order

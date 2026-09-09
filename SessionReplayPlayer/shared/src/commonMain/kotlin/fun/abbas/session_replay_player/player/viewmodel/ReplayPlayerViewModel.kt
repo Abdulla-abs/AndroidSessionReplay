@@ -9,6 +9,7 @@ import `fun`.abbas.session_replay_player.player.model.PlayerEvent
 import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
 import `fun`.abbas.session_replay_player.player.model.PlayerSettings
 import `fun`.abbas.session_replay_player.player.model.PlayerUiState
+import `fun`.abbas.session_replay_player.player.model.ReplayFileProtection
 import `fun`.abbas.session_replay_player.player.model.buildTimelineAnalysis
 import `fun`.abbas.session_replay_player.player.timeline.PlaybackClock
 import `fun`.abbas.session_replay_player.player.unreachableNodeIds
@@ -62,7 +63,7 @@ class ReplayPlayerViewModel(
             PlayerAction.OpenFile -> viewModelScope.launch {
                 eventsChannel.send(PlayerEvent.RequestOpenFile)
             }
-            is PlayerAction.FileSelected -> loadFile(action.sourceName, action.content)
+            is PlayerAction.FileSelected -> loadFile(action.sourceName, action.content, action.protection)
             is PlayerAction.LoadFailed -> failLoad(action.message)
             PlayerAction.Play -> play()
             PlayerAction.Pause -> pause()
@@ -152,7 +153,11 @@ class ReplayPlayerViewModel(
         }
     }
 
-    private fun loadFile(sourceName: String, content: String) {
+    private fun loadFile(
+        sourceName: String,
+        content: String,
+        protection: ReplayFileProtection = ReplayFileProtection.Unencrypted,
+    ) {
         loadJob?.cancel()
         playbackJob?.cancel()
         cancelAllResourceJobs()
@@ -198,6 +203,7 @@ class ReplayPlayerViewModel(
                                 sourceName = sourceName,
                                 screenWidthPx = loaded.header.screenWidthPx,
                                 screenHeightPx = loaded.header.screenHeightPx,
+                                protection = protection,
                             ),
                             positionMs = 0,
                             isPlaying = false,

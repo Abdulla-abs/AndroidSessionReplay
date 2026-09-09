@@ -12,9 +12,19 @@ import `fun`.abbas.replay.recorder.api.RecordingStopReason
 import `fun`.abbas.replay.recorder.api.ReplayComposeCaptureScope
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayOutput
+import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplayRecorder
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
+import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
+import `fun`.abbas.replay.recorder.crypto.EnvelopeError
+import `fun`.abbas.replay.recorder.crypto.PreparedEncryptionSession
+import `fun`.abbas.replay.recorder.crypto.RecordingDestination
+import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeWriter
+import `fun`.abbas.replay.recorder.crypto.ReplayFileNames
+import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
+import `fun`.abbas.replay.recorder.crypto.mapEnvelopeError
+import `fun`.abbas.replay.recorder.crypto.withAcquiredPortableKey
 import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
 import `fun`.abbas.replay.recorder.capture.TextPrivacyPolicy
 import `fun`.abbas.replay.recorder.capture.ViewIdentityMap
@@ -86,7 +96,7 @@ class DefaultReplayRecorder(
     override val state: RecorderState get() = stateValue
 
     private var recordingId: String? = null
-    private var output: ReplayOutput? = null
+    private var destination: RecordingDestination? = null
     private var startElapsedNanos: Long = 0L
     private var header: ReplayHeader? = null
     private var queue: RecordingTaskQueue? = null
@@ -114,8 +124,19 @@ class DefaultReplayRecorder(
      * Prefer [scheduleRecoverPending] from app init so recording start is not blocked.
      */
     fun recoverPending(directory: File): List<PendingReplayResult> {
-        return PendingReplayRecovery(ReplayFileIntegrityChecker(config.maxFileBytes))
+        return PendingReplayRecovery(ReplayFileIntegrityChecker(config.maxFileBytes), config.maxFileBytes)
             .recover(directory)
+    }
+
+    /**
+     * Recovers leftover `*.replay.enc.tmp` using an explicit portable access key.
+     */
+    fun recoverPendingWithPortableKey(
+        directory: File,
+        portableKey: ReplayPortableKey,
+    ): List<PendingReplayResult> {
+        return PendingReplayRecovery(ReplayFileIntegrityChecker(config.maxFileBytes), config.maxFileBytes)
+            .recoverEncryptedWithPortableKey(directory, portableKey)
     }
 
     /**
@@ -154,7 +175,7 @@ class DefaultReplayRecorder(
         }
         val token = claimStartPrepare()
             ?: return Result.failure(RecorderError.AlreadyStarted())
-        val prepared = prepareOutputStorage(output)
+        val prepared = prepareOutputStorage(output.directory)
         if (prepared.isFailure) {
             abandonStartPrepare(token)
             return prepared
@@ -163,11 +184,41 @@ class DefaultReplayRecorder(
             abandonStartPrepare(token)
             return Result.failure(RecorderError.InvalidState(stateValue, "start"))
         }
-        // Storage work stays off-main; View/Window bind must run on the main thread.
-        return awaitBeginRecordingOnMain(output, token)
+        return awaitBeginRecordingOnMain(RecordingDestination.Plaintext(output), token)
     }
 
     override fun start(output: ReplayOutput, onComplete: (Result<Unit>) -> Unit) {
+        startAsync(RecordingDestination.Plaintext(output), onComplete)
+    }
+
+    override fun startEncrypted(output: EncryptedReplayOutput): Result<Unit> {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return Result.failure(RecorderError.MainThreadForbidden("startEncrypted"))
+        }
+        if (released.get()) {
+            return Result.failure(RecorderError.InvalidState(stateValue, "start"))
+        }
+        val token = claimStartPrepare()
+            ?: return Result.failure(RecorderError.AlreadyStarted())
+        val destination = prepareEncryptedDestination(output).getOrElse { error ->
+            abandonStartPrepare(token)
+            return Result.failure(mapEnvelopeError(error))
+        }
+        val prepared = prepareOutputStorage(output.directory)
+        if (prepared.isFailure) {
+            destination.destroySecrets()
+            abandonStartPrepare(token)
+            return prepared
+        }
+        if (released.get()) {
+            destination.destroySecrets()
+            abandonStartPrepare(token)
+            return Result.failure(RecorderError.InvalidState(stateValue, "start"))
+        }
+        return awaitBeginRecordingOnMain(destination, token)
+    }
+
+    override fun startEncrypted(output: EncryptedReplayOutput, onComplete: (Result<Unit>) -> Unit) {
         if (released.get()) {
             mainHandler.post {
                 onComplete(Result.failure(RecorderError.InvalidState(stateValue, "start")))
@@ -190,8 +241,16 @@ class DefaultReplayRecorder(
                     }
                     return@Thread
                 }
-                val prepared = prepareOutputStorage(output)
+                val destination = prepareEncryptedDestination(output).getOrElse { error ->
+                    abandonStartPrepare(token)
+                    mainHandler.post {
+                        onComplete(Result.failure(mapEnvelopeError(error)))
+                    }
+                    return@Thread
+                }
+                val prepared = prepareOutputStorage(output.directory)
                 if (prepared.isFailure || released.get()) {
+                    destination.destroySecrets()
                     abandonStartPrepare(token)
                     mainHandler.post {
                         onComplete(
@@ -205,12 +264,89 @@ class DefaultReplayRecorder(
                     return@Thread
                 }
                 mainHandler.post {
-                    val result = synchronized(lock) { beginRecordingSafelyLocked(output, token) }
+                    val result = synchronized(lock) { beginRecordingSafelyLocked(destination, token) }
                     onComplete(result)
                 }
             },
             "replay-start-prepare",
         ).start()
+    }
+
+    private fun startAsync(
+        destination: RecordingDestination,
+        onComplete: (Result<Unit>) -> Unit,
+    ) {
+        if (released.get()) {
+            mainHandler.post {
+                onComplete(Result.failure(RecorderError.InvalidState(stateValue, "start")))
+            }
+            return
+        }
+        val token = claimStartPrepare()
+        if (token == null) {
+            mainHandler.post {
+                onComplete(Result.failure(RecorderError.AlreadyStarted()))
+            }
+            return
+        }
+        Thread(
+            {
+                if (released.get()) {
+                    abandonStartPrepare(token)
+                    mainHandler.post {
+                        onComplete(Result.failure(RecorderError.InvalidState(stateValue, "start")))
+                    }
+                    return@Thread
+                }
+                val prepared = prepareOutputStorage(destination.directory)
+                if (prepared.isFailure || released.get()) {
+                    destination.destroySecrets()
+                    abandonStartPrepare(token)
+                    mainHandler.post {
+                        onComplete(
+                            if (released.get()) {
+                                Result.failure(RecorderError.InvalidState(stateValue, "start"))
+                            } else {
+                                prepared
+                            },
+                        )
+                    }
+                    return@Thread
+                }
+                mainHandler.post {
+                    val result = synchronized(lock) { beginRecordingSafelyLocked(destination, token) }
+                    onComplete(result)
+                }
+            },
+            "replay-start-prepare",
+        ).start()
+    }
+
+    private fun prepareEncryptedDestination(output: EncryptedReplayOutput): Result<RecordingDestination.Encrypted> {
+        return try {
+            withAcquiredPortableKey(output.portableKeyProvider) { acquired ->
+                val session = PreparedEncryptionSession.prepare(
+                    portableKey = acquired,
+                    enableLocalRecoverySlot = output.enableLocalRecoverySlot,
+                ).getOrElse { return@withAcquiredPortableKey Result.failure(it) }
+                val isPrivate = activityRef.get()
+                    ?.let { ReplayFileNames.isAppPrivateStorage(it, output.directory) }
+                Result.success(
+                    RecordingDestination.Encrypted(
+                        output = output,
+                        session = session,
+                        isAppPrivateStorage = isPrivate,
+                    ),
+                )
+            }
+        } catch (error: Exception) {
+            Result.failure(
+                when (error) {
+                    is EnvelopeError -> error
+                    else -> EnvelopeError.EncryptionFailed(cause = error)
+                },
+            )
+        }
     }
 
     /**
@@ -292,17 +428,18 @@ class DefaultReplayRecorder(
         }
     }
 
-    private fun awaitBeginRecordingOnMain(output: ReplayOutput, token: Long): Result<Unit> {
+    private fun awaitBeginRecordingOnMain(destination: RecordingDestination, token: Long): Result<Unit> {
         val box = AtomicReference<Result<Unit>>()
         val latch = CountDownLatch(1)
         val posted = mainHandler.post {
             try {
-                box.set(synchronized(lock) { beginRecordingSafelyLocked(output, token) })
+                box.set(synchronized(lock) { beginRecordingSafelyLocked(destination, token) })
             } finally {
                 latch.countDown()
             }
         }
         if (!posted) {
+            destination.destroySecrets()
             abandonStartPrepare(token)
             return Result.failure(RecorderError.WriteFailed("Cannot post start bind to main looper"))
         }
@@ -310,6 +447,7 @@ class DefaultReplayRecorder(
         if (!finished) {
             val cancelledBeforeCommit = synchronized(lock) {
                 if (activeStartGeneration == token && stateValue == RecorderState.Preparing) {
+                    destination.destroySecrets()
                     abandonStartPrepare(token)
                     true
                 } else {
@@ -324,9 +462,6 @@ class DefaultReplayRecorder(
             if (released.get()) {
                 return Result.failure(RecorderError.InvalidState(stateValue, "start"))
             }
-            // The main-thread runnable already acquired the start transaction and may have
-            // committed Recording while the timed wait expired. Wait for its definitive Result
-            // instead of reporting a timeout for a recorder that is actually running.
             latch.await()
         }
         return box.get()
@@ -334,14 +469,20 @@ class DefaultReplayRecorder(
     }
 
     /** Must be called with [lock] held. */
-    private fun beginRecordingSafelyLocked(output: ReplayOutput, token: Long): Result<Unit> {
+    private fun beginRecordingSafelyLocked(destination: RecordingDestination, token: Long): Result<Unit> {
         return try {
-            val result = beginRecordingAfterPrepared(output, token)
-            if (result.isFailure && activeStartGeneration == token) {
-                emergencyTeardownLocked()
+            val result = beginRecordingAfterPrepared(destination, token)
+            if (result.isFailure) {
+                // Always wipe secrets that were not successfully retained by a live session.
+                // destroy() is idempotent if cleanupSession also runs.
+                destination.destroySecrets()
+                if (activeStartGeneration == token) {
+                    emergencyTeardownLocked()
+                }
             }
             result
         } catch (error: Exception) {
+            destination.destroySecrets()
             if (activeStartGeneration == token) {
                 emergencyTeardownLocked()
             }
@@ -381,8 +522,7 @@ class DefaultReplayRecorder(
         }
     }
 
-    private fun prepareOutputStorage(output: ReplayOutput): Result<Unit> {
-        val directory = output.directory
+    private fun prepareOutputStorage(directory: File): Result<Unit> {
         if (!directory.exists() && !directory.mkdirs()) {
             return Result.failure(
                 RecorderError.WriteFailed("Cannot create output directory: ${directory.absolutePath}"),
@@ -398,7 +538,7 @@ class DefaultReplayRecorder(
         return requireUsableSpace(storageProbe, directory, requiredAtStart).map { }
     }
 
-    private fun beginRecordingAfterPrepared(output: ReplayOutput, token: Long): Result<Unit> {
+    private fun beginRecordingAfterPrepared(destination: RecordingDestination, token: Long): Result<Unit> {
         if (released.get()) {
             abandonStartPrepare(token)
             return Result.failure(RecorderError.InvalidState(stateValue, "start"))
@@ -417,6 +557,19 @@ class DefaultReplayRecorder(
                 abandonStartPrepare(token)
                 return Result.failure(RecorderError.NoActivity())
             }
+
+        val jsonBudget = try {
+            destination.jsonBudgetMaxFileBytes(config.maxFileBytes)
+        } catch (error: Exception) {
+            abandonStartPrepare(token)
+            return Result.failure(RecorderError.EncryptionFailed(cause = error))
+        }
+        if (jsonBudget <= config.finalizationHeadroomBytes) {
+            abandonStartPrepare(token)
+            return Result.failure(
+                RecorderError.EncryptionFailed("Envelope overhead leaves no room for replay content"),
+            )
+        }
 
         val recordingId = UUID.randomUUID().toString()
         val identityMap = ViewIdentityMap()
@@ -446,7 +599,7 @@ class DefaultReplayRecorder(
         val header = buildHeader(activity)
         val budget = ReplayEncodedSizeBudget(
             header = header,
-            maxFileBytes = config.maxFileBytes,
+            maxFileBytes = jsonBudget,
             finalizationHeadroomBytes = config.finalizationHeadroomBytes,
         )
         val buffer = RecordingSessionBuffer(TimelineNormalizer(config.maxDurationMs), budget)
@@ -455,7 +608,7 @@ class DefaultReplayRecorder(
         autoStopPosted.set(false)
 
         this.recordingId = recordingId
-        this.output = output
+        this.destination = destination
         this.startElapsedNanos = SystemClock.elapsedRealtimeNanos()
         this.queue = queue
         this.buffer = buffer
@@ -484,7 +637,7 @@ class DefaultReplayRecorder(
             diskCheckIntervalMs = config.diskCheckIntervalMs,
             minFreeDiskBytes = config.minFreeDiskBytes,
             storageProbe = storageProbe,
-            directory = { this.output?.directory },
+            directory = { this.destination?.directory },
             estimatedDocumentBytes = { this.budget?.estimatedDocumentBytes ?: 0L },
             onLimit = { reason -> postAutoStop(reason) },
             scheduler = scheduler,
@@ -630,7 +783,7 @@ class DefaultReplayRecorder(
             return Result.failure(RecorderError.InvalidState(stateValue, "stop"))
         }
 
-        val output = this.output
+        val destination = this.destination
             ?: return Result.failure(RecorderError.WriteFailed("Missing output"))
         val header = this.header
             ?: return Result.failure(RecorderError.WriteFailed("Missing header"))
@@ -664,7 +817,7 @@ class DefaultReplayRecorder(
             }
             stateValue = RecorderState.Finalizing
             pendingFinalize = PendingFinalize(
-                output = output,
+                destination = destination,
                 header = header,
                 recordingId = recordingId,
                 durationMs = durationMs,
@@ -855,7 +1008,7 @@ class DefaultReplayRecorder(
                         val document = buffer.buildDocument(pending.header)
                         writeWithDiskCheck(
                             document = document,
-                            output = pending.output,
+                            destination = pending.destination,
                             stopReason = pending.stopReason,
                         ).map { file ->
                             metrics.mergeQueuePeak(queue.peak)
@@ -864,6 +1017,12 @@ class DefaultReplayRecorder(
                                 ((SystemClock.elapsedRealtimeNanos() - pending.finalizeStartedAtNs) / 1_000_000L)
                                     .coerceAtLeast(0L),
                             )
+                            val protection = when (pending.destination) {
+                                is RecordingDestination.Encrypted -> ReplayProtection.EncryptedPortable
+                                is RecordingDestination.Plaintext -> ReplayProtection.Plaintext
+                            }
+                            val isPrivate = (pending.destination as? RecordingDestination.Encrypted)
+                                ?.isAppPrivateStorage
                             ReplayFile(
                                 recordingId = pending.recordingId,
                                 file = file,
@@ -873,6 +1032,8 @@ class DefaultReplayRecorder(
                                 droppedSampleCount = queue.droppedSampleCount,
                                 performance = metrics.buildSummary(),
                                 stopReason = pending.stopReason,
+                                protection = protection,
+                                isAppPrivateStorage = isPrivate,
                             )
                         }
                     }
@@ -891,17 +1052,22 @@ class DefaultReplayRecorder(
 
     private fun writeWithDiskCheck(
         document: ReplayDocument,
-        output: ReplayOutput,
+        destination: RecordingDestination,
         stopReason: RecordingStopReason,
     ): Result<java.io.File> {
         val encoded = ReplayJson.format.encodeToString(ReplayDocument.serializer(), document)
         val encodedBytes = encoded.toByteArray(Charsets.UTF_8).size.toLong()
+        val projectedBytes = when (destination) {
+            is RecordingDestination.Plaintext -> encodedBytes
+            is RecordingDestination.Encrypted ->
+                destination.session.envelopeOverheadBytes + encodedBytes
+        }
         // Low-disk emergency stop: still try to write if the file itself fits.
         // Other paths keep minFreeDiskBytes as a post-write reserve.
         val required = if (stopReason == RecordingStopReason.LowDiskSpace) {
-            encodedBytes
+            projectedBytes
         } else {
-            safeRequiredBytes(encodedBytes, config.minFreeDiskBytes)
+            safeRequiredBytes(projectedBytes, config.minFreeDiskBytes)
                 ?: return Result.failure(
                     RecorderError.InsufficientStorage(
                         requiredBytes = Long.MAX_VALUE,
@@ -909,10 +1075,20 @@ class DefaultReplayRecorder(
                     ),
                 )
         }
-        requireUsableSpace(storageProbe, output.directory, required).getOrElse {
+        requireUsableSpace(storageProbe, destination.directory, required).getOrElse {
             return Result.failure(it)
         }
-        return AtomicReplayFileWriter(config.maxFileBytes).write(document, output)
+        return when (destination) {
+            is RecordingDestination.Plaintext ->
+                AtomicReplayFileWriter(config.maxFileBytes).write(document, destination.output)
+            is RecordingDestination.Encrypted ->
+                ReplayEnvelopeWriter(config.maxFileBytes)
+                    .write(document, destination.output, destination.session)
+                    .fold(
+                        onSuccess = { Result.success(it) },
+                        onFailure = { Result.failure(mapEnvelopeError(it)) },
+                    )
+        }
     }
 
     private fun enqueueEvent(
@@ -1000,13 +1176,14 @@ class DefaultReplayRecorder(
         writerThread = null
         pendingFinalize = null
         metrics = null
-        output = null
+        destination?.destroySecrets()
+        destination = null
         header = null
         recordingId = null
     }
 
     private data class PendingFinalize(
-        val output: ReplayOutput,
+        val destination: RecordingDestination,
         val header: ReplayHeader,
         val recordingId: String,
         val durationMs: Long,

@@ -1,17 +1,27 @@
 package `fun`.abbas.replay.recorder.writer
 
+import `fun`.abbas.replay.recorder.crypto.AndroidLocalKeyStore
+import `fun`.abbas.replay.recorder.crypto.EnvelopeError
+import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeIntegrityChecker
+import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeV1
+import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
 import java.io.File
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
- * Scans a directory for leftover `*.replay.tmp` files and recovers only those that pass
- * [ReplayFileIntegrityChecker]. Never overwrites a valid final `.replay` file.
+ * Scans a directory for leftover `*.replay.tmp` and `*.replay.enc.tmp` files.
+ * Never overwrites a valid final file. Encrypted temps prefer local Keystore recovery.
  */
 class PendingReplayRecovery(
     private val checker: ReplayFileIntegrityChecker,
+    private val maxFileBytes: Long,
+    private val envelopeChecker: ReplayEnvelopeIntegrityChecker =
+        ReplayEnvelopeIntegrityChecker(maxFileBytes),
+    private val localKeyStore: AndroidLocalKeyStore = AndroidLocalKeyStore(),
 ) {
+    constructor(checker: ReplayFileIntegrityChecker) : this(
+        checker = checker,
+        maxFileBytes = checker.maxFileBytes,
+    )
     fun recover(directory: File): List<PendingReplayResult> {
         if (!directory.exists() || !directory.isDirectory) {
             return emptyList()
@@ -24,14 +34,39 @@ class PendingReplayRecovery(
                 ),
             )
         val temps = listed
-            .filter { it.isFile && it.name.endsWith(".replay.tmp") }
+            .filter { it.isFile && (it.name.endsWith(".replay.tmp") || it.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)) }
             .sortedBy { it.name }
         if (temps.isEmpty()) return emptyList()
 
-        return temps.map { temp -> recoverOne(directory, temp) }
+        return temps.map { temp ->
+            if (temp.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)) {
+                recoverEncrypted(directory, temp)
+            } else {
+                recoverPlaintext(directory, temp)
+            }
+        }
     }
 
-    private fun recoverOne(directory: File, temp: File): PendingReplayResult {
+    /**
+     * Explicit recovery for encrypted temps when local Keystore is unavailable.
+     */
+    fun recoverEncryptedWithPortableKey(
+        directory: File,
+        portableKey: ReplayPortableKey,
+    ): List<PendingReplayResult> {
+        if (!directory.exists() || !directory.isDirectory) {
+            return emptyList()
+        }
+        val listed = directory.listFiles() ?: return listOf(
+            PendingReplayResult.Failed(directory, "cannot list directory"),
+        )
+        val temps = listed
+            .filter { it.isFile && it.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX) }
+            .sortedBy { it.name }
+        return temps.map { temp -> recoverEncrypted(directory, temp, portableKey) }
+    }
+
+    private fun recoverPlaintext(directory: File, temp: File): PendingReplayResult {
         val finalName = temp.name.removeSuffix(".tmp")
         if (!finalName.endsWith(".replay") || finalName == temp.name) {
             return PendingReplayResult.Ignored(
@@ -61,34 +96,126 @@ class PendingReplayRecovery(
             )
         }
 
-        return try {
-            val options = if (finalFile.exists()) {
-                arrayOf(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } else {
-                arrayOf(StandardCopyOption.ATOMIC_MOVE)
-            }
-            Files.move(temp.toPath(), finalFile.toPath(), *options)
-
-            val recheck = checker.check(finalFile)
+        return atomicPromote(temp, finalFile, replaceExisting = true) { promoted ->
+            val recheck = checker.check(promoted)
             if (recheck.isFailure) {
-                val reason = recheck.exceptionOrNull()?.message ?: "final revalidation failed"
-                return PendingReplayResult.Rejected(
+                PendingReplayResult.Rejected(
                     tempFile = temp,
-                    reason = "recovered file failed revalidation: $reason",
+                    reason = "recovered file failed revalidation",
+                    finalFile = promoted,
+                )
+            } else {
+                PendingReplayResult.Recovered(
+                    finalFile = promoted,
+                    report = recheck.getOrThrow(),
+                )
+            }
+        }
+    }
+
+    private fun recoverEncrypted(
+        directory: File,
+        temp: File,
+        portableKey: ReplayPortableKey? = null,
+    ): PendingReplayResult {
+        val finalName = temp.name.removeSuffix(".tmp")
+        if (!finalName.endsWith(ReplayEnvelopeV1.ENC_EXTENSION) || finalName == temp.name) {
+            return PendingReplayResult.Ignored(
+                tempFile = temp,
+                reason = "name does not match *.replay.enc.tmp",
+            )
+        }
+        val finalFile = File(directory, finalName)
+
+        if (finalFile.exists()) {
+            // Never replace an existing final unless we can authenticate it as valid and then
+            // ignore the temp. Inability to verify (wrong/missing key, Keystore down) must not
+            // destroy a potentially good file that was sealed with a different PAK.
+            val existingCheck = when {
+                portableKey != null ->
+                    envelopeChecker.checkWithPortableKey(finalFile, portableKey)
+                else ->
+                    envelopeChecker.checkWithLocalKeyStore(finalFile, localKeyStore)
+            }
+            if (existingCheck.isSuccess) {
+                return PendingReplayResult.Ignored(
+                    tempFile = temp,
+                    reason = "valid final file already exists",
                     finalFile = finalFile,
                 )
             }
-
-            PendingReplayResult.Recovered(
-                finalFile = finalFile,
-                report = recheck.getOrThrow(),
-            )
-        } catch (error: AtomicMoveNotSupportedException) {
-            PendingReplayResult.Rejected(
+            val existingError = existingCheck.exceptionOrNull()
+            if (portableKey == null &&
+                (existingError is EnvelopeError.PortableKeyRequired ||
+                    existingError is EnvelopeError.KeyStoreUnavailable ||
+                    existingError is EnvelopeError.NoSupportedKeySlot ||
+                    existingError is EnvelopeError.InvalidKeyOrCorruptEnvelope)
+            ) {
+                return PendingReplayResult.NeedsPortableKey(
+                    tempFile = temp,
+                    reason = "final file exists and could not be verified with local recovery",
+                )
+            }
+            return PendingReplayResult.Ignored(
                 tempFile = temp,
-                reason = "atomic move unsupported; temp retained",
+                reason = "final file exists and could not be verified; temp retained to avoid data loss",
+                finalFile = finalFile,
             )
-        } catch (error: Exception) {
+        }
+
+        val tempCheck = when {
+            portableKey != null -> envelopeChecker.checkWithPortableKey(temp, portableKey)
+            else -> envelopeChecker.checkWithLocalKeyStore(temp, localKeyStore)
+        }
+        if (tempCheck.isFailure) {
+            val error = tempCheck.exceptionOrNull()
+            if (portableKey == null &&
+                (error is EnvelopeError.PortableKeyRequired ||
+                    error is EnvelopeError.KeyStoreUnavailable ||
+                    error is EnvelopeError.NoSupportedKeySlot)
+            ) {
+                return PendingReplayResult.NeedsPortableKey(tempFile = temp)
+            }
+            return PendingReplayResult.Rejected(
+                tempFile = temp,
+                reason = "encrypted integrity check failed",
+            )
+        }
+
+        return atomicPromote(temp, finalFile, replaceExisting = false) { promoted ->
+            val recheck = when {
+                portableKey != null -> envelopeChecker.checkWithPortableKey(promoted, portableKey)
+                else -> envelopeChecker.checkWithLocalKeyStore(promoted, localKeyStore)
+            }
+            if (recheck.isFailure) {
+                PendingReplayResult.Rejected(
+                    tempFile = temp,
+                    reason = "recovered encrypted file failed revalidation",
+                    finalFile = promoted,
+                )
+            } else {
+                PendingReplayResult.Recovered(
+                    finalFile = promoted,
+                    report = recheck.getOrThrow(),
+                )
+            }
+        }
+    }
+
+    private fun atomicPromote(
+        temp: File,
+        finalFile: File,
+        replaceExisting: Boolean = true,
+        after: (File) -> PendingReplayResult,
+    ): PendingReplayResult {
+        return try {
+            if (replaceExisting) {
+                AtomicFileMoves.replace(temp, finalFile)
+            } else {
+                AtomicFileMoves.moveIfAbsent(temp, finalFile)
+            }
+            after(finalFile)
+        } catch (_: Exception) {
             PendingReplayResult.Rejected(
                 tempFile = temp,
                 reason = "atomic move failed; temp retained",
@@ -134,6 +261,12 @@ sealed class PendingReplayResult {
         val tempFile: File,
         val reason: String,
         val finalFile: File? = null,
+    ) : PendingReplayResult()
+
+    /** Encrypted temp needs a portable key (local Keystore slot missing/unavailable). */
+    data class NeedsPortableKey(
+        val tempFile: File,
+        val reason: String = "portable access key required",
     ) : PendingReplayResult()
 
     /** Directory scan or recovery pipeline failed before/while processing temps. */
