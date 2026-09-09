@@ -19,6 +19,8 @@ Player：
 - 忽略未知可选字段。
 - 对未知 Diff 操作延迟到 apply 阶段处理，以便当前 segment 可恢复。
 - 不允许把未知字段推断为已有字段。
+- 认识保留类型 `blocked`：渲染为中性占位矩形，Inspector 仅显示 “Blocked content”、节点 ID 与几何信息，不展示隐藏文本或子树细节。
+- 不认识 `blocked` 的旧 Player 仍可把该节点当普通未知 `type` 绘制（开放式 type），因此格式保持可降级读取。
 
 ## Writer policy
 
@@ -28,6 +30,7 @@ Recorder：
 - 不得输出超过默认资源限制的文件。
 - 输出前必须保证 frames/events 时间戳有序。
 - 输出前必须保证节点树通过双向关系、环和可达性校验。
+- `type = blocked` 必须满足普通 Node 结构校验，且不得携带文本、资源引用或子节点。
 
 ## Versioning
 

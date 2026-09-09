@@ -1,0 +1,21 @@
+{
+    "fixtureId": "v1/privacy-controls",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "AndroidSessionReplay",
+        "recorderVersion": "0.1.0",
+        "scenario": "privacy-controls"
+    },
+    "replayFile": "privacy-controls.replay",
+    "requirements": {
+        "minimumFullSnapshots": 2,
+        "requiredEvents": [
+            "recordingStarted",
+            "recordingStopped"
+        ],
+        "timestampsNonDecreasing": true,
+        "minimumDiffFrames": 0,
+        "minimumScreenshotFrames": 0
+    }
+}

@@ -1,0 +1,25 @@
+{
+    "fixtureId": "v1/privacy-controls",
+    "checkpoints": [
+        {
+            "name": "final",
+            "positionMs": 1581,
+            "requiredNodeTexts": [
+                "PublicAlias",
+                "••••"
+            ],
+            "requiredNodeTypes": [
+                "editText",
+                "blocked"
+            ]
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": [
+        "SECRET_EDIT_TEXT_9F31",
+        "SECRET_PASSWORD_7A22",
+        "SECRET_BLOCKED_CHILD_4C18",
+        "BlockedChildSecret",
+        "MaskedAccountName"
+    ]
+}

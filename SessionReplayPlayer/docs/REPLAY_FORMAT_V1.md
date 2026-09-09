@@ -123,6 +123,14 @@
 - `type` 和 `visibility` 不能为空。
 - `resourceId` 存在时必须引用 `resources` 中的图片资源。
 
+保留的开放式 `type` 语义（不新增字段，不提升主版本）：
+
+| `type` | 语义 |
+|---|---|
+| `blocked` | 隐私占位节点。保留 `id` / `parentId` / bounds / `visibility` / `alpha` 以及父节点 `children` 中的顺序；强制 `text = null`、`resourceId = null`、`children = []`。表示被 Block 的子树内容未采集。Player 应渲染为中性占位，不展示真实控件类型或隐藏内容；旧 Player 可按未知类型降级绘制。 |
+
+常见结构类型（Writer 当前输出，非穷尽枚举）：`container`、`text`、`editText`、`button`、`image`、`recyclerView`、`view`、`blocked`。
+
 `screenId` 可选，用于页面或 Window 诊断，不参与状态恢复逻辑。
 
 ## 5. Diff Frame

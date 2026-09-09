@@ -129,6 +129,33 @@ fun NodeInspectorPanel(
         }
 
         InspectorRow(label = "id", value = info.id.toString(), valueTag = PlayerUiTags.INSPECTOR_ID)
+        if (info.type.equals("blocked", ignoreCase = true)) {
+            InspectorRow(
+                label = "type",
+                value = "Blocked content",
+                valueTag = PlayerUiTags.INSPECTOR_TYPE,
+            )
+            InspectorRow(
+                label = "text",
+                value = "—",
+                valueTag = PlayerUiTags.INSPECTOR_TEXT,
+            )
+            InspectorRow(
+                label = "bounds",
+                value = "[${info.bounds.left.toInt()}, ${info.bounds.top.toInt()}, " +
+                    "${info.bounds.right.toInt()}, ${info.bounds.bottom.toInt()}]",
+            )
+            InspectorRow(label = "visibility", value = info.visibility)
+            InspectorRow(label = "alpha", value = info.alpha.toString())
+            InspectorRow(label = "parentId", value = info.parentId?.toString() ?: "—")
+            InspectorRow(
+                label = "frame",
+                value = frameKindLabel(info.frameKind),
+                valueTag = PlayerUiTags.INSPECTOR_FRAME,
+            )
+            return
+        }
+
         InspectorRow(label = "type", value = info.type, valueTag = PlayerUiTags.INSPECTOR_TYPE)
         InspectorRow(label = "text", value = info.text ?: "—", valueTag = PlayerUiTags.INSPECTOR_TEXT)
         InspectorRow(

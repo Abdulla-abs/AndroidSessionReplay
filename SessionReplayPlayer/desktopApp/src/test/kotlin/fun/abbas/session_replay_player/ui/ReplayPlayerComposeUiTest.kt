@@ -226,6 +226,48 @@ class ReplayPlayerComposeUiTest {
         onNodeWithTag(PlayerUiTags.INSPECTOR_FRAME).assertTextEquals("Screenshot")
     }
 
+    @Test
+    fun blockedNodeShowsPlaceholderInspectorWithoutHiddenContent() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "privacy-controls")
+        waitUntilReady(viewModel)
+
+        // Real Recorder files may begin a few milliseconds after t=0. Advance to
+        // the first frame when the initial t=0 state is intentionally empty.
+        if (viewModel.state.value.currentState?.nodes.isNullOrEmpty()) {
+            viewModel.onAction(PlayerAction.NextFrame)
+            waitUntil(timeoutMillis = 5_000) {
+                viewModel.state.value.currentState?.nodes.isNullOrEmpty().not()
+            }
+        }
+
+        val blocked = viewModel.state.value.currentState?.nodes?.values
+            ?.firstOrNull { it.type.equals("blocked", ignoreCase = true) }
+        assertNotNull(blocked, "privacy-controls fixture must include a blocked node")
+        val blockedNode = blocked
+        assertTrue(blockedNode.children.isEmpty())
+        assertTrue(blockedNode.text.isNullOrEmpty())
+
+        viewModel.onAction(
+            PlayerAction.SelectAtSource(
+                x = (blockedNode.left + blockedNode.right) / 2.0,
+                y = (blockedNode.top + blockedNode.bottom) / 2.0,
+            ),
+        )
+        waitForIdle()
+
+        assertEquals(blockedNode.id, viewModel.state.value.selectedNodeId)
+        onNodeWithTag(PlayerUiTags.INSPECTOR_ID).assertTextEquals(blockedNode.id.toString())
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TYPE).assertTextEquals("Blocked content")
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals("—")
+
+        val exported = viewModel.state.value.currentState?.nodes?.values
+            ?.joinToString { "${it.type}:${it.text}" }
+            .orEmpty()
+        assertFalse(exported.contains("SECRET_"))
+    }
+
     private fun androidx.compose.ui.test.ComposeUiTest.setPlayerContent(
         viewModel: ReplayPlayerViewModel,
     ) {

@@ -14,7 +14,7 @@ import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayRecorder
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
-import `fun`.abbas.replay.recorder.capture.PrivacyMask
+import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
 import `fun`.abbas.replay.recorder.capture.ViewIdentityMap
 import `fun`.abbas.replay.recorder.capture.ViewTreeCapture
 import `fun`.abbas.replay.recorder.capture.WindowCaptureSession
@@ -91,7 +91,7 @@ class DefaultReplayRecorder(
     private var budget: ReplayEncodedSizeBudget? = null
     private var session: WindowCaptureSession? = null
     private var identityMap: ViewIdentityMap? = null
-    private var privacyMask: PrivacyMask? = null
+    private var privacyMask: PrivacySanitizer? = null
     private var capture: ViewTreeCapture? = null
     private var writerThread: Thread? = null
     private var pendingFinalize: PendingFinalize? = null
@@ -410,7 +410,7 @@ class DefaultReplayRecorder(
 
         val recordingId = UUID.randomUUID().toString()
         val identityMap = ViewIdentityMap()
-        val privacyMask = PrivacyMask(
+        val privacyMask = PrivacySanitizer(
             maskEditTextContent = config.maskEditTextContent,
             passwordPlaceholder = config.passwordPlaceholder,
         )

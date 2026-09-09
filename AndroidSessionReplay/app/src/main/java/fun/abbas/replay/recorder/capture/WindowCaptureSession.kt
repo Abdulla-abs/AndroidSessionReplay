@@ -20,7 +20,7 @@ import kotlin.math.abs
 class WindowCaptureSession(
     private val window: Window,
     private val identityMap: ViewIdentityMap,
-    private val privacyMask: PrivacyMask,
+    private val privacyMask: PrivacySanitizer,
     private val capture: ViewTreeCapture,
     private val queue: RecordingTaskQueue,
     private val sampleIntervalMs: Long,

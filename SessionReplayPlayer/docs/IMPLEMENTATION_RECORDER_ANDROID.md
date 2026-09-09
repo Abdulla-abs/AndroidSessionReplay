@@ -167,8 +167,8 @@ Full Snapshot 至少记录：
 
 - `PasswordTransformationMethod` 或密码输入类型的文本写为占位符；
 - `EditText` 默认只记录类型和 bounds，不记录内容；
-- 支持 View 级 `mask`、`unmask`、`block` 标记；
-- 被 block 的子树不进入文件；
+- 支持 View 级 `mask`、`unmask`、`block` 标记（公共 API：`ReplayPrivacy` / `ReplayPrivacyMode`）；
+- 被 `block` 的子树输出为 `type = blocked` 占位节点（保留 bounds，不采集子内容）；
 - 脱敏必须在后台编码前完成，避免明文进入队列或日志。
 
 禁止：

@@ -84,6 +84,41 @@ class FixtureGenerationInstrumentedTest {
     }
 
     @Test
+    fun generatePrivacyControlsFixture() {
+        val scenario = FixtureScenarios.privacyControls
+        val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)
+
+        ActivityScenario.launch<MainActivity>(FixtureUiDriver.fixtureLaunchIntent(scenario.name)).use {
+            FixtureUiDriver.clickStart()
+            FixtureUiDriver.awaitMs(300)
+            FixtureUiDriver.typePlainAndPassword(
+                plain = "SECRET_EDIT_TEXT_9F31",
+                password = "SECRET_PASSWORD_7A22",
+            )
+            FixtureUiDriver.awaitMs(600)
+            FixtureUiDriver.clickStopAndAwait()
+        }
+
+        FixtureUiDriver.finalizeArtifacts(scenario, outputDir)
+        assertArtifacts(outputDir, scenario.name)
+
+        val replayText = File(outputDir, "${scenario.name}.replay").readText(Charsets.UTF_8)
+        for (secret in listOf(
+            "SECRET_EDIT_TEXT_9F31",
+            "SECRET_PASSWORD_7A22",
+            "SECRET_BLOCKED_CHILD_4C18",
+            "BlockedChildSecret",
+            "MaskedAccountName",
+        )) {
+            assertTrue("PrivacyFailed: leaked $secret", !replayText.contains(secret))
+        }
+        assertTrue(
+            "ContractFailed: privacy-controls missing blocked type",
+            replayText.contains("\"type\":\"blocked\"") || replayText.contains("\"type\": \"blocked\""),
+        )
+    }
+
+    @Test
     fun generateRecyclerScrollFixture() {
         val scenario = FixtureScenarios.recyclerScroll
         val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)

@@ -294,6 +294,9 @@ private fun DrawScope.drawNodeTree(
                             )
                         }
                     }
+                    "blocked" -> {
+                        drawBlockedPlaceholder(rect, effectiveAlpha, textMeasurer)
+                    }
                     else -> {
                         drawRect(
                             color = Color(0x66FF9800).copy(alpha = effectiveAlpha * 0.4f),
@@ -328,8 +331,10 @@ private fun DrawScope.drawNodeTree(
                     style = Stroke(width = if (isSelected) 2.5f else 1f),
                 )
                 if (showBounds || isSelected) {
+                    val labelType =
+                        if (node.type.equals("blocked", ignoreCase = true)) "blocked" else node.type
                     drawNodeText(
-                        "#${node.id} ${node.type}",
+                        "#${node.id} $labelType",
                         rect,
                         boundColor.copy(alpha = effectiveAlpha),
                         textMeasurer,
@@ -366,6 +371,45 @@ private fun DrawScope.drawNodeTree(
 }
 
 private const val MAX_DRAW_DEPTH = 256
+
+private fun DrawScope.drawBlockedPlaceholder(
+    rect: androidx.compose.ui.geometry.Rect,
+    effectiveAlpha: Float,
+    textMeasurer: TextMeasurer,
+) {
+    drawRect(
+        color = Color(0xFF546E7A).copy(alpha = effectiveAlpha * 0.85f),
+        topLeft = Offset(rect.left, rect.top),
+        size = Size(rect.width, rect.height),
+    )
+    clipRect(left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom) {
+        val hatch = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+        val step = 14f
+        var x = rect.left - rect.height
+        while (x < rect.right) {
+            drawLine(
+                color = Color(0xFF37474F).copy(alpha = effectiveAlpha * 0.7f),
+                start = Offset(x, rect.bottom),
+                end = Offset(x + rect.height, rect.top),
+                strokeWidth = 1.5f,
+                pathEffect = hatch,
+            )
+            x += step
+        }
+    }
+    drawRect(
+        color = Color(0xFF263238).copy(alpha = effectiveAlpha),
+        topLeft = Offset(rect.left, rect.top),
+        size = Size(rect.width, rect.height),
+        style = Stroke(width = 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))),
+    )
+    drawNodeText(
+        "Blocked",
+        rect,
+        Color(0xFFECEFF1).copy(alpha = effectiveAlpha),
+        textMeasurer,
+    )
+}
 
 private fun DrawScope.drawNodeText(
     text: String,

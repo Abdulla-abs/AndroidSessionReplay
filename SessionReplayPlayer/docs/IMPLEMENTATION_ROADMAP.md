@@ -32,6 +32,7 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
 - 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧）暂缓。
 - 已完成并真机验证：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)；TCL ak30a5 / API 28）。该任务独立于性能专项。
 - 已完成：文件大小、录制时长和磁盘空间限制（见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。JVM 与 TCL `ak30a5` / API 28 真机 `ReplayRecorderLimitsInstrumentedTest` 7/7 已通过。该任务按可靠性能力独立推进，不是性能验收。
+- 已完成并真机验证：传统 Android View 隐私控制与敏感内容防泄漏（见 [IMPLEMENTATION_VIEW_PRIVACY.md](IMPLEMENTATION_VIEW_PRIVACY.md)；TCL `ak30a5` / API 28）。采集前脱敏、公开 `mask/unmask/block` API、Block 占位、真机 `privacy-controls` fixture promote 与 Player 回归已完成。Compose、截图像素脱敏和文件加密后续分项推进。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复/容量限制 JVM 用例；`ReplayPendingRecoveryInstrumentedTest` 真机已通过。
 
 ## 3. 产品边界

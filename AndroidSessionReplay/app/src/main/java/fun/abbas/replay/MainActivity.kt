@@ -19,8 +19,11 @@ import `fun`.abbas.replay.recorder.DefaultReplayRecorder
 import `fun`.abbas.replay.recorder.DemoRecordingBridge
 import `fun`.abbas.replay.recorder.api.RecordingStopReason
 import `fun`.abbas.replay.recorder.api.ReplayOutput
+import `fun`.abbas.replay.recorder.api.ReplayPrivacy
+import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
+import `fun`.abbas.replay.recorder.api.setReplayPrivacy
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
@@ -90,6 +93,12 @@ class MainActivity : AppCompatActivity() {
         val btnBumpText = findViewById<Button>(R.id.btnBumpText)
         val btnOpenDetail = findViewById<Button>(R.id.btnOpenDetail)
         val demoList = findViewById<RecyclerView>(R.id.demoList)
+
+        findViewById<View>(R.id.privacyMaskCard).setReplayPrivacy(ReplayPrivacyMode.Mask)
+        findViewById<View>(R.id.privacyUnmaskAlias).setReplayPrivacy(ReplayPrivacyMode.Unmask)
+        findViewById<View>(R.id.privacyBlockCard).setReplayPrivacy(ReplayPrivacyMode.Block)
+        // Ensure API surface is referenced for Java-callers sample path as well.
+        ReplayPrivacy.set(findViewById(R.id.demoImage), ReplayPrivacyMode.Default)
 
         demoList.layoutManager = LinearLayoutManager(this)
         demoList.adapter = DemoAdapter((1..40).map { "Item $it" })

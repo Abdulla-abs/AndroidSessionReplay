@@ -249,6 +249,73 @@ object FixtureScenarios {
         },
     )
 
+    val privacyControls = FixtureScenario(
+        name = "privacy-controls",
+        minimumFullSnapshots = 2,
+        requiredEvents = listOf(
+            "recordingStarted",
+            "recordingStopped",
+        ),
+        buildExpected = { document ->
+            val frames = document.frames.filterIsInstance<FullSnapshotFrame>()
+            val blockedNodes = frames.flatMap { frame ->
+                frame.nodes.filter { it.type == "blocked" }
+            }
+            if (blockedNodes.isEmpty()) {
+                error("ContractFailed: privacy-controls missing blocked node")
+            }
+            for (node in blockedNodes) {
+                if (node.text != null) {
+                    error("ContractFailed: blocked node ${node.id} must have text=null")
+                }
+                if (node.resourceId != null) {
+                    error("ContractFailed: blocked node ${node.id} must have resourceId=null")
+                }
+                if (node.children.isNotEmpty()) {
+                    error("ContractFailed: blocked node ${node.id} must have empty children")
+                }
+                if (!(node.right > node.left && node.bottom > node.top)) {
+                    error("ContractFailed: blocked node ${node.id} must have non-zero bounds")
+                }
+                if (!node.left.isFinite() || !node.top.isFinite() ||
+                    !node.right.isFinite() || !node.bottom.isFinite()
+                ) {
+                    error("ContractFailed: blocked node ${node.id} bounds must be finite")
+                }
+            }
+            val hasEditText = frames.any { frame -> frame.nodes.any { it.type == "editText" } }
+            if (!hasEditText) {
+                error("ContractFailed: privacy-controls missing editText nodes")
+            }
+            val hasPublic = frames.any { frame ->
+                frame.nodes.any { it.text == "PublicAlias" }
+            }
+            if (!hasPublic) {
+                error("ContractFailed: privacy-controls missing PublicAlias unmask text")
+            }
+            val endAt = document.frames.lastOrNull()?.timestampMs ?: 0L
+            FixtureExpected(
+                fixtureId = "v1/privacy-controls",
+                checkpoints = listOf(
+                    FixtureCheckpoint(
+                        name = "final",
+                        positionMs = endAt,
+                        requiredNodeTexts = listOf("PublicAlias", "••••"),
+                        requiredNodeTypes = listOf("editText", "blocked"),
+                    ),
+                ),
+                requiredEventTypes = emptyList(),
+                forbiddenPlainTexts = listOf(
+                    "SECRET_EDIT_TEXT_9F31",
+                    "SECRET_PASSWORD_7A22",
+                    "SECRET_BLOCKED_CHILD_4C18",
+                    "BlockedChildSecret",
+                    "MaskedAccountName",
+                ),
+            )
+        },
+    )
+
     val recyclerScroll = FixtureScenario(
         name = "recycler-scroll",
         minimumFullSnapshots = 3,

@@ -97,7 +97,7 @@ class CrossProjectFixtureRunner(
         }
 
         assertRequirements(manifest, document)
-        assertForbiddenTexts(manifest, expected, document)
+        assertForbiddenTexts(manifest, expected, document, replayFile)
 
         val timeline = FullSnapshotTimeline.create(document).getOrElse { error ->
             fail(
@@ -225,6 +225,7 @@ class CrossProjectFixtureRunner(
         manifest: FixtureManifest,
         expected: FixtureExpected,
         document: ReplayDocument,
+        replayFile: File,
     ) {
         if (expected.forbiddenPlainTexts.isEmpty()) return
         val texts = LinkedHashSet<String>()
@@ -236,12 +237,13 @@ class CrossProjectFixtureRunner(
         for (resource in document.resources) {
             resource.data?.let { texts.add(it) }
         }
+        val raw = replayFile.readText(StandardCharsets.UTF_8)
         for (forbidden in expected.forbiddenPlainTexts) {
-            if (texts.any { it.contains(forbidden) }) {
+            if (texts.any { it.contains(forbidden) } || raw.contains(forbidden)) {
                 fail(
                     FixtureFailureKind.PrivacyFailed,
                     manifest,
-                    detail = "forbidden plaintext present in decoded model",
+                    detail = "forbidden plaintext present in decoded model or replay bytes",
                 )
             }
         }

@@ -101,6 +101,52 @@
         android:inputType="textPassword"
         android:minHeight="48dp" />
 
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Privacy demo"
+        android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+    <LinearLayout
+        android:id="@+id/privacyMaskCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="vertical"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/privacyMaskedName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="MaskedAccountName"
+            android:textAppearance="?attr/textAppearanceBodyMedium" />
+
+        <TextView
+            android:id="@+id/privacyUnmaskAlias"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="PublicAlias"
+            android:textAppearance="?attr/textAppearanceBodyMedium" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/privacyBlockCard"
+        android:layout_width="match_parent"
+        android:layout_height="72dp"
+        android:layout_marginTop="8dp">
+
+        <TextView
+            android:id="@+id/privacyBlockedChild"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="BlockedChildSecret"
+            android:textAppearance="?attr/textAppearanceBodyMedium" />
+    </FrameLayout>
+
     <ImageView
         android:id="@+id/demoImage"
         android:layout_width="64dp"

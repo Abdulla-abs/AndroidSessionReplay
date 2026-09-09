@@ -15,6 +15,7 @@ class CrossProjectFixtureTest {
             "diff-then-late-full",
             "full-then-diff",
             "pause-resume",
+            "privacy-controls",
             "privacy-edit-text",
             "recycler-scroll",
             "screen-navigation",
