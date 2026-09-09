@@ -33,6 +33,12 @@
             android:name=".DetailActivity"
             android:exported="false" />
         <activity
+            android:name=".ComposeControlsActivity"
+            android:exported="false" />
+        <activity
+            android:name=".MixedViewComposeActivity"
+            android:exported="false" />
+        <activity
             android:name=".performance.PerformanceActivity"
             android:exported="false" />
     </application>

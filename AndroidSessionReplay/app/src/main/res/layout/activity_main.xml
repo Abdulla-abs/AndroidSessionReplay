@@ -75,6 +75,20 @@
         android:layout_marginTop="8dp"
         android:text="Open Detail" />
 
+    <Button
+        android:id="@+id/btnOpenComposeControls"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Open Compose Controls" />
+
+    <Button
+        android:id="@+id/btnOpenMixedViewCompose"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Open Mixed View+Compose" />
+
     <TextView
         android:id="@+id/homeTitle"
         android:layout_width="match_parent"

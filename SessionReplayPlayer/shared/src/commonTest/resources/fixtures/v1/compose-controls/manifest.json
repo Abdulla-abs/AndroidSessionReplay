@@ -1,0 +1,21 @@
+{
+    "fixtureId": "v1/compose-controls",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "AndroidSessionReplay",
+        "recorderVersion": "0.1.0",
+        "scenario": "compose-controls"
+    },
+    "replayFile": "compose-controls.replay",
+    "requirements": {
+        "minimumFullSnapshots": 2,
+        "requiredEvents": [
+            "recordingStarted",
+            "recordingStopped"
+        ],
+        "timestampsNonDecreasing": true,
+        "minimumDiffFrames": 0,
+        "minimumScreenshotFrames": 0
+    }
+}

@@ -1,0 +1,22 @@
+{
+    "fixtureId": "v1/mixed-view-compose",
+    "checkpoints": [
+        {
+            "name": "final",
+            "positionMs": 1304,
+            "requiredNodeTexts": [
+                "ViewSidePublic",
+                "ComposeUnderView"
+            ],
+            "requiredNodeTypes": [
+                "blocked",
+                "text"
+            ],
+            "requiredScreenId": "MixedViewComposeActivity"
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": [
+        "MixedBlockedSecret"
+    ]
+}

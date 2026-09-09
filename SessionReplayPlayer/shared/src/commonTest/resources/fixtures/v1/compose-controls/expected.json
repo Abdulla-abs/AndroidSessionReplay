@@ -1,0 +1,45 @@
+{
+    "fixtureId": "v1/compose-controls",
+    "checkpoints": [
+        {
+            "name": "initial",
+            "positionMs": 1004,
+            "requiredNodeTexts": [
+                "ComposeDynamic: 0",
+                "ComposePublicAlias",
+                "••••"
+            ],
+            "requiredNodeTypes": [
+                "editText",
+                "blocked",
+                "recyclerView",
+                "button"
+            ]
+        },
+        {
+            "name": "after-state-bump",
+            "positionMs": 2258,
+            "requiredNodeTexts": [
+                "ComposeDynamic: 1",
+                "ComposePublicAlias"
+            ],
+            "requiredNodeTypes": []
+        },
+        {
+            "name": "final",
+            "positionMs": 3487,
+            "requiredNodeTexts": [],
+            "requiredNodeTypes": [
+                "editText",
+                "blocked"
+            ]
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": [
+        "SECRET_EDIT_TEXT_9F31",
+        "SECRET_PASSWORD_7A22",
+        "ComposeBlockedSecret",
+        "ComposeMaskedName"
+    ]
+}

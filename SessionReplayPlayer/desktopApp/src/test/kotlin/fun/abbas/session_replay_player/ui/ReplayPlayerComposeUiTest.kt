@@ -268,6 +268,72 @@ class ReplayPlayerComposeUiTest {
         assertFalse(exported.contains("SECRET_"))
     }
 
+    @Test
+    fun composeControlsBlockedAndPublicAliasRenderInInspector() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "compose-controls")
+        waitUntilReady(viewModel)
+
+        waitUntil(timeoutMillis = 8_000) {
+            val nodes = viewModel.state.value.currentState?.nodes?.values.orEmpty()
+            if (nodes.any { it.type.equals("blocked", ignoreCase = true) }) {
+                true
+            } else {
+                viewModel.onAction(PlayerAction.NextFrame)
+                waitForIdle()
+                false
+            }
+        }
+
+        val nodes = viewModel.state.value.currentState?.nodes?.values.orEmpty()
+        val blocked = nodes.firstOrNull { it.type.equals("blocked", ignoreCase = true) }
+        assertNotNull(blocked, "compose-controls fixture must include a blocked node")
+        assertTrue(blocked.children.isEmpty())
+        assertTrue(blocked.text.isNullOrEmpty())
+
+        viewModel.onAction(
+            PlayerAction.SelectAtSource(
+                x = (blocked.left + blocked.right) / 2.0,
+                y = (blocked.top + blocked.bottom) / 2.0,
+            ),
+        )
+        waitForIdle()
+        assertEquals(blocked.id, viewModel.state.value.selectedNodeId)
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TYPE).assertTextEquals("Blocked content")
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals("—")
+
+        // Seek forward until the unmasked alias is present in the current state.
+        waitUntil(timeoutMillis = 8_000) {
+            val current = viewModel.state.value.currentState?.nodes?.values.orEmpty()
+            if (current.any { it.text == "ComposePublicAlias" }) {
+                true
+            } else {
+                viewModel.onAction(PlayerAction.NextFrame)
+                waitForIdle()
+                false
+            }
+        }
+        val publicAlias = viewModel.state.value.currentState?.nodes?.values
+            ?.firstOrNull { it.text == "ComposePublicAlias" }
+        assertNotNull(publicAlias, "compose-controls must keep unmasked ComposePublicAlias")
+        viewModel.onAction(
+            PlayerAction.SelectAtSource(
+                x = (publicAlias.left + publicAlias.right) / 2.0,
+                y = (publicAlias.top + publicAlias.bottom) / 2.0,
+            ),
+        )
+        waitForIdle()
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals("ComposePublicAlias")
+
+        val exported = viewModel.state.value.currentState?.nodes?.values
+            ?.joinToString { "${it.type}:${it.text}" }
+            .orEmpty()
+        assertFalse(exported.contains("SECRET_"))
+        assertFalse(exported.contains("ComposeBlockedSecret"))
+        assertFalse(exported.contains("ComposeMaskedName"))
+    }
+
     private fun androidx.compose.ui.test.ComposeUiTest.setPlayerContent(
         viewModel: ReplayPlayerViewModel,
     ) {

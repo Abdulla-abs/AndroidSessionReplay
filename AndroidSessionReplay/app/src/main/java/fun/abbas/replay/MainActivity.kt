@@ -111,6 +111,12 @@ class MainActivity : AppCompatActivity() {
         btnOpenDetail.setOnClickListener {
             startActivity(android.content.Intent(this, DetailActivity::class.java))
         }
+        findViewById<Button>(R.id.btnOpenComposeControls).setOnClickListener {
+            startActivity(android.content.Intent(this, ComposeControlsActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnOpenMixedViewCompose).setOnClickListener {
+            startActivity(android.content.Intent(this, MixedViewComposeActivity::class.java))
+        }
 
         btnStart.setOnClickListener {
             val output = resolveReplayOutput()

@@ -2,7 +2,9 @@ package `fun`.abbas.replay.fixture
 
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import `fun`.abbas.replay.ComposeControlsActivity
 import `fun`.abbas.replay.MainActivity
+import `fun`.abbas.replay.MixedViewComposeActivity
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -152,6 +154,68 @@ class FixtureGenerationInstrumentedTest {
 
         FixtureUiDriver.finalizeArtifacts(scenario, outputDir)
         assertArtifacts(outputDir, scenario.name)
+    }
+
+    @Test
+    fun generateComposeControlsFixture() {
+        val scenario = FixtureScenarios.composeControls
+        val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)
+
+        ActivityScenario.launch<ComposeControlsActivity>(
+            FixtureUiDriver.fixtureLaunchIntent(
+                activityClass = ComposeControlsActivity::class.java,
+                scenarioName = scenario.name,
+                seedSecrets = true,
+            ),
+        ).use {
+            FixtureUiDriver.clickStart()
+            FixtureUiDriver.awaitMs(500)
+            FixtureUiDriver.bumpComposeText()
+            FixtureUiDriver.awaitMs(700)
+            FixtureUiDriver.clickStopAndAwait()
+        }
+
+        FixtureUiDriver.finalizeArtifacts(scenario, outputDir)
+        assertArtifacts(outputDir, scenario.name)
+
+        val replayText = File(outputDir, "${scenario.name}.replay").readText(Charsets.UTF_8)
+        for (secret in listOf(
+            "SECRET_EDIT_TEXT_9F31",
+            "SECRET_PASSWORD_7A22",
+            "ComposeBlockedSecret",
+            "ComposeMaskedName",
+        )) {
+            assertTrue("PrivacyFailed: leaked $secret", !replayText.contains(secret))
+        }
+        assertTrue(replayText.contains("ComposePublicAlias"))
+        assertTrue(
+            replayText.contains("\"type\":\"blocked\"") || replayText.contains("\"type\": \"blocked\""),
+        )
+    }
+
+    @Test
+    fun generateMixedViewComposeFixture() {
+        val scenario = FixtureScenarios.mixedViewCompose
+        val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)
+
+        ActivityScenario.launch<MixedViewComposeActivity>(
+            FixtureUiDriver.fixtureLaunchIntent(
+                activityClass = MixedViewComposeActivity::class.java,
+                scenarioName = scenario.name,
+            ),
+        ).use {
+            FixtureUiDriver.clickStart()
+            FixtureUiDriver.awaitMs(700)
+            FixtureUiDriver.clickStopAndAwait()
+        }
+
+        FixtureUiDriver.finalizeArtifacts(scenario, outputDir)
+        assertArtifacts(outputDir, scenario.name)
+
+        val replayText = File(outputDir, "${scenario.name}.replay").readText(Charsets.UTF_8)
+        assertTrue(!replayText.contains("MixedBlockedSecret"))
+        assertTrue(replayText.contains("ViewSidePublic"))
+        assertTrue(replayText.contains("ComposeUnderView"))
     }
 
     private fun assertArtifacts(outputDir: File, name: String) {

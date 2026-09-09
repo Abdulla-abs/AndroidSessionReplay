@@ -1,21 +1,31 @@
 # Android Recorder Compose 采集与隐私实施方案
 
-状态：**实施中**
-优先级：**进行中**
+状态：**已验证**
+优先级：**已完成**
 范围：Jetpack Compose 的显式结构化节点采集、`mask/unmask/block`、状态变化 Dirty Hint、传统 View 与 ComposeView 混合回放。
 不包含：Compose 内部 `LayoutNode` 反射、未标记 Composable 的自动抓取、PixelCopy 截图、文件加密、上传与服务端权限。
 
-### 实施进度（2026-09-09）
+### 验证记录（2026-09-09）
+
+| 项 | 结果 |
+|---|---|
+| JVM | `ComposePrivacyPolicyUnitTest` + `PrivacyPolicyUnitTest` 通过 |
+| Android instrumentation | `ReplayComposePrivacyInstrumentedTest` **2/2** 通过；`generateComposeControlsFixture` / `generateMixedViewComposeFixture` **1/1** 通过 |
+| 设备 | TCL `ak30a5`，Android 9 / API 28 |
+| 真机 fixture | `compose-controls`、`mixed-view-compose` 已 promote 并纳入 `CrossProjectFixtureTest` |
+| Player 回归 | `:shared:jvmTest` + Desktop `composeControlsBlockedAndPublicAliasRenderInInspector` 通过 |
+
+### 实施进度
 
 | 步骤 | 状态 |
 |---|---|
-| 1. 纯 Kotlin 策略与模型边界 | 已完成（`TextPrivacyPolicy` + Compose 枚举/key + JVM `ComposePrivacyPolicyUnitTest`） |
-| 2. Registry 与 Modifier Node | 已完成（`ReplayComposeRegistry`、`Modifier.replayCapture` / `replayLazyListCapture`、`ReplayComposeCaptureHost`） |
-| 3. Window 合并与签名 | 已完成（`ViewTreeCapture` / `ViewTreeSignature` / `WindowCaptureSession` / `DefaultReplayRecorder.composeCaptureScope()`） |
-| 4. 文本、输入和 Lazy list | 代码路径已接通；真机 instrumentation 待补 |
-| 5. fixture、Player 与文档 | 待办（`compose-controls` / `mixed-view-compose` 真机 fixture） |
+| 1. 纯 Kotlin 策略与模型边界 | 已完成 |
+| 2. Registry 与 Modifier Node | 已完成 |
+| 3. Window 合并与签名 | 已完成 |
+| 4. 文本、输入和 Lazy list | 已完成（真机 instrumentation 通过） |
+| 5. fixture、Player 与文档 | 已完成 |
 
-JVM：`:app:testDebugUnitTest` 含 `PrivacyPolicyUnitTest` 与 `ComposePrivacyPolicyUnitTest`。
+本专项完成后，只能声明“Compose 显式结构化录制的隐私基线已通过”，不能据此声明截图像素脱敏、文件加密或端到端数据安全已经完成。
 
 ## 1. 目标
 

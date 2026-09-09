@@ -11,9 +11,11 @@ class CrossProjectFixtureTest {
         val ran = runner.runAllFromClasspath("fixtures/v1")
         val expected = listOf(
             "basic-view",
+            "compose-controls",
             "diff-recovery",
             "diff-then-late-full",
             "full-then-diff",
+            "mixed-view-compose",
             "pause-resume",
             "privacy-controls",
             "privacy-edit-text",

@@ -400,6 +400,132 @@ object FixtureScenarios {
         },
     )
 
+    val composeControls = FixtureScenario(
+        name = "compose-controls",
+        minimumFullSnapshots = 2,
+        requiredEvents = listOf(
+            "recordingStarted",
+            "recordingStopped",
+        ),
+        buildExpected = { document ->
+            val frames = document.frames.filterIsInstance<FullSnapshotFrame>()
+            val blockedNodes = frames.flatMap { frame ->
+                frame.nodes.filter { it.type == "blocked" }
+            }
+            if (blockedNodes.isEmpty()) {
+                error("ContractFailed: compose-controls missing blocked node")
+            }
+            for (node in blockedNodes) {
+                if (node.text != null) {
+                    error("ContractFailed: blocked node ${node.id} must have text=null")
+                }
+                if (node.resourceId != null) {
+                    error("ContractFailed: blocked node ${node.id} must have resourceId=null")
+                }
+                if (node.children.isNotEmpty()) {
+                    error("ContractFailed: blocked node ${node.id} must have empty children")
+                }
+                if (!(node.right > node.left && node.bottom > node.top)) {
+                    error("ContractFailed: blocked node ${node.id} must have non-zero bounds")
+                }
+            }
+            val requiredTypes = listOf("text", "button", "editText", "recyclerView", "blocked")
+            for (type in requiredTypes) {
+                if (frames.none { frame -> frame.nodes.any { it.type == type } }) {
+                    error("ContractFailed: compose-controls missing type=$type")
+                }
+            }
+            if (frames.none { frame -> frame.nodes.any { it.text == "ComposePublicAlias" } }) {
+                error("ContractFailed: compose-controls missing ComposePublicAlias")
+            }
+            val dynamic0 = firstTimestampWithText(document, "ComposeDynamic: 0")
+                ?: error("ContractFailed: compose-controls missing ComposeDynamic: 0")
+            val dynamic1 = firstTimestampWithText(document, "ComposeDynamic: 1")
+                ?: error("ContractFailed: compose-controls missing ComposeDynamic: 1 after bump")
+            if (dynamic1 < dynamic0) {
+                error("ContractFailed: compose-controls dynamic timestamps out of order")
+            }
+            val endAt = document.frames.lastOrNull()?.timestampMs ?: 0L
+            FixtureExpected(
+                fixtureId = "v1/compose-controls",
+                checkpoints = listOf(
+                    FixtureCheckpoint(
+                        name = "initial",
+                        positionMs = dynamic0,
+                        requiredNodeTexts = listOf("ComposeDynamic: 0", "ComposePublicAlias", "••••"),
+                        requiredNodeTypes = listOf("editText", "blocked", "recyclerView", "button"),
+                    ),
+                    FixtureCheckpoint(
+                        name = "after-state-bump",
+                        positionMs = dynamic1,
+                        requiredNodeTexts = listOf("ComposeDynamic: 1", "ComposePublicAlias"),
+                    ),
+                    FixtureCheckpoint(
+                        name = "final",
+                        positionMs = endAt,
+                        requiredNodeTypes = listOf("editText", "blocked"),
+                    ),
+                ),
+                requiredEventTypes = emptyList(),
+                forbiddenPlainTexts = listOf(
+                    "SECRET_EDIT_TEXT_9F31",
+                    "SECRET_PASSWORD_7A22",
+                    "ComposeBlockedSecret",
+                    "ComposeMaskedName",
+                ),
+            )
+        },
+    )
+
+    val mixedViewCompose = FixtureScenario(
+        name = "mixed-view-compose",
+        minimumFullSnapshots = 2,
+        requiredEvents = listOf(
+            "recordingStarted",
+            "recordingStopped",
+        ),
+        buildExpected = { document ->
+            val frames = document.frames.filterIsInstance<FullSnapshotFrame>()
+            val frame = frames.lastOrNull()
+                ?: error("ContractFailed: mixed-view-compose missing Full Snapshot")
+            val byId = frame.nodes.associateBy { it.id }
+            val viewLabel = frame.nodes.firstOrNull { it.text == "ViewSidePublic" }
+                ?: error("ContractFailed: mixed-view-compose missing ViewSidePublic")
+            val composeLabel = frame.nodes.firstOrNull { it.text == "ComposeUnderView" }
+                ?: error("ContractFailed: mixed-view-compose missing ComposeUnderView")
+            val composeParentId = composeLabel.parentId
+                ?: error("ContractFailed: ComposeUnderView must hang under ComposeView container")
+            val composeParent = byId[composeParentId]
+                ?: error("ContractFailed: ComposeUnderView parent missing from frame")
+            if (composeParent.id == viewLabel.id) {
+                error("ContractFailed: Compose node must not use the View label as parent")
+            }
+            // Compose label should not be a root sibling-only tree; parent must itself have a parent
+            // (ComposeView under the activity content hierarchy).
+            if (composeParent.parentId == null) {
+                error("ContractFailed: ComposeView host must not be an unbound root")
+            }
+            if (frame.nodes.none { it.type == "blocked" }) {
+                error("ContractFailed: mixed-view-compose missing blocked node")
+            }
+            val endAt = frame.timestampMs
+            FixtureExpected(
+                fixtureId = "v1/mixed-view-compose",
+                checkpoints = listOf(
+                    FixtureCheckpoint(
+                        name = "final",
+                        positionMs = endAt,
+                        requiredNodeTexts = listOf("ViewSidePublic", "ComposeUnderView"),
+                        requiredNodeTypes = listOf("blocked", "text"),
+                        requiredScreenId = "MixedViewComposeActivity",
+                    ),
+                ),
+                requiredEventTypes = emptyList(),
+                forbiddenPlainTexts = listOf("MixedBlockedSecret"),
+            )
+        },
+    )
+
     private fun firstTimestampWithText(document: ReplayDocument, text: String): Long? {
         for (frame in document.frames) {
             if (frame !is FullSnapshotFrame) continue
