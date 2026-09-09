@@ -34,6 +34,7 @@ class ComposeControlsActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var btnExportPak: Button
     private val keySession get() = demoPortableKeySession()
+    private lateinit var replayExport: DemoReplayExportHost
     private val captureScopeState = mutableStateOf<ReplayComposeCaptureScope?>(null)
     private val bumpTickState = mutableIntStateOf(0)
     private var lastRecordingEncrypted = false
@@ -45,6 +46,7 @@ class ComposeControlsActivity : AppCompatActivity() {
             result.onSuccess { file ->
                 statusText.text = formatStopped("Auto-stopped (${reason.name})", file)
                 btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
+                replayExport.onFinished(file)
             }.onFailure { error ->
                 statusText.text = "Auto-stop failed (${reason.name}): ${error.message}"
             }
@@ -53,6 +55,7 @@ class ComposeControlsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        replayExport = DemoReplayExportHost(this) { toast(it) }
         setContentView(R.layout.activity_compose_controls)
 
         recorder = DefaultReplayRecorder(
@@ -71,6 +74,7 @@ class ComposeControlsActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         btnExportPak = findViewById(R.id.btnExportPak)
         btnExportPak.isEnabled = keySession.hasKey()
+        replayExport.bind(findViewById(R.id.btnExportReplay))
         val composeHost = findViewById<ComposeView>(R.id.composeHost)
 
         findViewById<Button>(R.id.btnBumpComposeText).setOnClickListener {
@@ -89,6 +93,7 @@ class ComposeControlsActivity : AppCompatActivity() {
             val destination = resolveDestination()
             statusText.text = "Preparing…"
             btnExportPak.isEnabled = false
+            replayExport.onRecordingStarted()
             when (destination) {
                 is DemoReplayDestination.Encrypted -> {
                     lastRecordingEncrypted = true
@@ -145,6 +150,7 @@ class ComposeControlsActivity : AppCompatActivity() {
                     result.onSuccess { file ->
                         statusText.text = formatStopped("Stopped", file)
                         btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
+                        replayExport.onFinished(file)
                     }.onFailure { error ->
                         statusText.text = "Stop failed: ${error.message}"
                     }

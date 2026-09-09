@@ -55,6 +55,13 @@
         android:text="Export PAK to clipboard" />
 
     <Button
+        android:id="@+id/btnExportReplay"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:enabled="false"
+        android:text="Export replay file" />
+
+    <Button
         android:id="@+id/btnBumpComposeText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

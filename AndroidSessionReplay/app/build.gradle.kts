@@ -24,10 +24,15 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Production hardening: R8 full mode via AGP defaults.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // Demo / CI release APK until a dedicated upload keystore is provisioned.
+            // Replace with a real signingConfig before Play / enterprise distribution.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
         }
     }
@@ -37,6 +42,13 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+// AGP disables release unit tests by default; enable for R8-adjacent regression.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { builder ->
+        (builder as com.android.build.api.variant.HasUnitTestBuilder).enableUnitTest = true
     }
 }
 

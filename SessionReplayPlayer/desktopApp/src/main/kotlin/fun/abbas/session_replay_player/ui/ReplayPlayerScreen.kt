@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,9 @@ import `fun`.abbas.session_replay_player.replay.source.ReplayContainerKind
 import `fun`.abbas.session_replay_player.replay.source.ReplaySource
 import `fun`.abbas.session_replay_player.replay.source.fromFile
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class PendingEncryptedOpen(
@@ -60,8 +63,8 @@ fun ReplayPlayerScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var pendingEncrypted by remember { mutableStateOf<PendingEncryptedOpen?>(null) }
-    var unlockRequest by remember { mutableStateOf<Pair<PendingEncryptedOpen, ReplayPortableKey>?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -92,6 +95,7 @@ fun ReplayPlayerScreen(
                                     )
                                 },
                                 onFailure = { error ->
+                                    if (error is CancellationException) throw error
                                     val message = when (error) {
                                         is ReplayDecodeError -> ReplayCore.mapErrorMessage(error)
                                         else -> "Failed to read file: ${error.message ?: "unknown error"}"
@@ -127,7 +131,45 @@ fun ReplayPlayerScreen(
                     onSuccess = { key ->
                         val open = pending
                         pendingEncrypted = null
-                        unlockRequest = open to key
+                        // Parent composition scope — do not key a LaunchedEffect on a request
+                        // that is cleared mid-flight (that cancels decrypt and surfaces as
+                        // "The coroutine scope left the composition" / cancellation noise).
+                        scope.launch {
+                            try {
+                                val contentResult = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        EncryptedReplaySource(
+                                            file = open.file,
+                                            portableKey = key,
+                                        ).readText()
+                                    }
+                                }
+                                val failure = contentResult.exceptionOrNull()
+                                if (failure is CancellationException) throw failure
+                                contentResult.fold(
+                                    onSuccess = { content ->
+                                        viewModel.onAction(
+                                            PlayerAction.FileSelected(
+                                                sourceName = open.name,
+                                                content = content,
+                                                protection = ReplayFileProtection.EncryptedAuthenticated,
+                                            ),
+                                        )
+                                    },
+                                    onFailure = { error ->
+                                        viewModel.onAction(
+                                            PlayerAction.LoadFailed(
+                                                message = ReplayEnvelopeErrorMapper.map(error),
+                                            ),
+                                        )
+                                    },
+                                )
+                            } finally {
+                                // Keep cleanup outside withContext so cancellation before the
+                                // IO block starts cannot leave the decoded key in memory.
+                                key.destroy()
+                            }
+                        }
                     },
                     onFailure = {
                         pendingEncrypted = null
@@ -135,40 +177,6 @@ fun ReplayPlayerScreen(
                             PlayerAction.LoadFailed(message = "Invalid key or corrupt envelope"),
                         )
                     },
-                )
-            },
-        )
-    }
-
-    LaunchedEffect(unlockRequest) {
-        val request = unlockRequest ?: return@LaunchedEffect
-        val (open, key) = request
-        unlockRequest = null
-        val contentResult = runCatching {
-            withContext(Dispatchers.IO) {
-                try {
-                    EncryptedReplaySource(
-                        file = open.file,
-                        portableKey = key,
-                    ).readText()
-                } finally {
-                    key.destroy()
-                }
-            }
-        }
-        contentResult.fold(
-            onSuccess = { content ->
-                viewModel.onAction(
-                    PlayerAction.FileSelected(
-                        sourceName = open.name,
-                        content = content,
-                        protection = ReplayFileProtection.EncryptedAuthenticated,
-                    ),
-                )
-            },
-            onFailure = { error ->
-                viewModel.onAction(
-                    PlayerAction.LoadFailed(message = ReplayEnvelopeErrorMapper.map(error)),
                 )
             },
         )

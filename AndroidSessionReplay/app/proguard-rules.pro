@@ -1,21 +1,56 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Android Session Replay — R8 / ProGuard rules (release)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes SourceFile,LineNumberTable,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault,*Annotation*
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# -----------------------------------------------------------------------------
+# kotlinx.serialization — Replay JSON + ASRENC01 envelope header
+# -----------------------------------------------------------------------------
+-keepclassmembers class ** {
+    *** Companion;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-keepclasseswithmembers class ** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-keep class fun.abbas.replay.recorder.writer.model.** { *; }
+-keep class fun.abbas.replay.recorder.crypto.EnvelopeHeader { *; }
+-keep class fun.abbas.replay.recorder.crypto.EnvelopeCipherSpec { *; }
+-keep class fun.abbas.replay.recorder.crypto.EnvelopeKeySlot { *; }
+-keep class fun.abbas.replay.performance.PerformanceSummaryDocument { *; }
+-keep class fun.abbas.replay.performance.DeviceInfo { *; }
+-keep class fun.abbas.replay.performance.RunConfig { *; }
+-keep class fun.abbas.replay.performance.ResultMetrics { *; }
+
+# -----------------------------------------------------------------------------
+# Public Recorder API
+# -----------------------------------------------------------------------------
+-keep class fun.abbas.replay.recorder.api.** { *; }
+-keep class fun.abbas.replay.recorder.DefaultReplayRecorder { *; }
+-keep class fun.abbas.replay.recorder.crypto.EncryptedReplayOutput { *; }
+-keep class fun.abbas.replay.recorder.crypto.ReplayPortableKey { *; }
+-keep class fun.abbas.replay.recorder.crypto.ReplayPortableKeyProvider { *; }
+-keep class fun.abbas.replay.recorder.crypto.ReplayFileNames { *; }
+-keep class fun.abbas.replay.recorder.writer.PendingReplayResult { *; }
+-keep class fun.abbas.replay.recorder.writer.PendingReplayResult$* { *; }
+
+# Envelope / crypto / recovery
+-keep class fun.abbas.replay.recorder.crypto.ReplayEnvelopeCodec { *; }
+-keep class fun.abbas.replay.recorder.crypto.ReplayEnvelopeWriter { *; }
+-keep class fun.abbas.replay.recorder.crypto.ReplayEnvelopeIntegrityChecker { *; }
+-keep class fun.abbas.replay.recorder.crypto.EnvelopeError { *; }
+-keep class fun.abbas.replay.recorder.crypto.EnvelopeError$* { *; }
+-keep class fun.abbas.replay.recorder.api.RecorderError { *; }
+-keep class fun.abbas.replay.recorder.api.RecorderError$* { *; }
+-keep class fun.abbas.replay.recorder.crypto.ReplayKeyWrapper { *; }
+-keep class fun.abbas.replay.recorder.crypto.AndroidLocalKeyStore { *; }
+-keep class fun.abbas.replay.recorder.crypto.PreparedEncryptionSession { *; }
+-keep class fun.abbas.replay.recorder.writer.AtomicFileMoves { *; }
+-keep class fun.abbas.replay.recorder.writer.PendingReplayRecovery { *; }
+
+# Demo process-scoped PAK + last finished file for export (Application named in Manifest)
+-keep class fun.abbas.replay.DemoApp { *; }
+-keep class fun.abbas.replay.recorder.DemoPortableKeySession { *; }
+-keep class fun.abbas.replay.recorder.DemoReplayArtifacts { *; }
+-keep class fun.abbas.replay.recorder.DemoReplayFileExport { *; }

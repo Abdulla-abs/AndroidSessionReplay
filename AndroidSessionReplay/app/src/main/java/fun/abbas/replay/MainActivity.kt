@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dynamicText: TextView
     private lateinit var btnExportPak: Button
     private val keySession get() = demoPortableKeySession()
+    private lateinit var replayExport: DemoReplayExportHost
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tick = 0
     private var autoTickEnabled = false
@@ -60,6 +61,7 @@ class MainActivity : AppCompatActivity() {
             result.onSuccess { file ->
                 statusText.text = formatStopped("Auto-stopped (${reasonLabel(reason)})", file)
                 btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
+                replayExport.onFinished(file)
                 toast("Auto-stopped: ${reasonLabel(reason)}")
             }.onFailure { error ->
                 statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
@@ -70,6 +72,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        replayExport = DemoReplayExportHost(this) { toast(it) }
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
@@ -104,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         val btnStop = findViewById<Button>(R.id.btnStop)
         btnExportPak = findViewById(R.id.btnExportPak)
         btnExportPak.isEnabled = keySession.hasKey()
+        replayExport.bind(findViewById(R.id.btnExportReplay))
         val btnBumpText = findViewById<Button>(R.id.btnBumpText)
         val btnOpenDetail = findViewById<Button>(R.id.btnOpenDetail)
         val demoList = findViewById<RecyclerView>(R.id.demoList)
@@ -144,6 +148,7 @@ class MainActivity : AppCompatActivity() {
             val destination = resolveDestination()
             statusText.text = "Preparing…"
             btnExportPak.isEnabled = false
+            replayExport.onRecordingStarted()
             when (destination) {
                 is DemoReplayDestination.Encrypted -> {
                     lastRecordingEncrypted = true
@@ -218,6 +223,7 @@ class MainActivity : AppCompatActivity() {
                     result.onSuccess { file ->
                         statusText.text = formatStopped("Stopped", file)
                         btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
+                        replayExport.onFinished(file)
                         toast("Saved ${file.file.name}")
                     }.onFailure { error ->
                         statusText.text = "Stop failed: ${error.message}"
@@ -289,7 +295,9 @@ class MainActivity : AppCompatActivity() {
             append(" dropped=")
             append(file.droppedSampleCount)
             if (file.protection == ReplayProtection.EncryptedPortable) {
-                append("\nExport PAK separately for Desktop Player (not stored with the file).")
+                append("\nExport replay file + PAK separately for Desktop Player.")
+            } else {
+                append("\nUse Export replay file to copy out of app storage.")
             }
         }
     }
