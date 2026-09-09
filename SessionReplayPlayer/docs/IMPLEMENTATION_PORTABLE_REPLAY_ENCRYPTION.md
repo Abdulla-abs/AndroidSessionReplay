@@ -1,6 +1,6 @@
 # Replay 跨设备加密与本地访问控制实施方案
 
-状态：**Demo 默认加密、接入文档与 release APK 人工跨设备闭环已完成；进入 R8 / release 发布硬化（见 IMPLEMENTATION_R8_RELEASE.md）。API 24–25 Os.link 仍为未验证兼容项**
+状态：**Demo 默认加密、接入文档与 release APK 人工跨设备闭环已完成；服务器上传暂不实施。API 24–25 Os.link 仍为未验证兼容项**
 
 优先级：**已完成（加密专项）；发布硬化为下一 P0**
 
@@ -21,6 +21,7 @@
 - 生产接入章节（本文 §17）
 - Demo release：`FileProvider` + Save as… / Share… 导出私有目录中的 `.replay.enc`（无需 `run-as`）
 - 人工端到端闭环：release APK 录制 → 导出 `.replay.enc` 与 PAK → Desktop Player 成功打开
+- 当前仅支持本地文件导出和跨设备离线打开；服务器上传、远程播放、分片重试及服务端保留/删除策略不在本专项范围内
 
 审查修复（真机前 / 真机中）：
 

@@ -38,6 +38,7 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
 - 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block（见 [IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md](IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md)）。原因是截图关键帧会显著增加文件体积、编码和内存成本；恢复时截图采集与像素脱敏仍必须作为同一项交付。
 - **下一项（P0）：发布硬化 — R8/ProGuard 与 release 真机闭环**（见 [IMPLEMENTATION_R8_RELEASE.md](IMPLEMENTATION_R8_RELEASE.md)）。完成后才评估上传 / 删除 / 数据保留；上传不得早于本地加密与密钥分渠道边界。
 - 加密人工闭环已完成：release APK 录制并导出 `.replay.enc` 与 PAK，Desktop Player 已成功打开；API 24–25 `Os.link`/`Os.remove` 仍作为非阻塞兼容性补测。
+- **服务器上传暂不实施**：当前交付范围为本地加密、文件导出和跨设备离线打开；上传、远程播放、分片重试及服务端保留/删除策略列为后续独立项目。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过。
 
 ## 3. 产品边界
@@ -167,8 +168,8 @@ cd SessionReplayPlayer
 - 敏感图片占位（随截图专项；当前暂缓）。
 - ~~文件访问控制或加密。~~（已完成：portable envelope + Demo 默认加密）
 - **R8/ProGuard 规则与 release 真机闭环（当前专项）。**
-- 上传、分片和失败重试（排在 R8 闭环之后）。
-- 数据保留和删除策略（与上传同期或紧随其后）。
+- 服务器上传、分片和失败重试（当前暂缓，需单独立项）。
+- 服务端数据保留和删除策略（当前暂缓，与上传同期设计）。
 
 验收标准：
 
@@ -187,7 +188,7 @@ cd SessionReplayPlayer
 4. 完成节点检查器和事件跳转。
 5. 增加复杂场景 fixture 和损坏文件测试。
 6. 暂缓 Recorder 性能、内存、丢帧和长时间录制专项；异常退出恢复与文件完整性已单独完成。
-7. ~~完成隐私与本地加密。~~ 当前进入发布硬化（R8）；上传 / 保留策略不得早于本地加密与密钥分渠道边界。
+7. ~~完成隐私与本地加密。~~ 发布硬化已完成；服务器上传与保留策略暂不实施，继续使用本地导出 + 独立 PAK 传递。
 
 PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。API 24–25 `Os.link`/`Os.remove` 标为未验证兼容项。
 
