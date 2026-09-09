@@ -73,3 +73,21 @@ Android 集成（`ReplayPendingRecoveryInstrumentedTest`）：
 - **真机验证（2026-09-09）**：TCL `ak30a5`，Android 9 / API 28，3/3 通过。
 
 上述测试属于可靠性验证，不作为真实设备性能验收的替代品。
+
+## Recorder 容量与存储限制专项
+
+实施与测试设计见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)（状态：**待实施**）。
+
+计划覆盖：
+
+- 最大时长在静止页面上也能自动停止；
+- 文件大小预算与最终 UTF-8 JSON 字节数一致或保持保守上界；
+- 超限候选任务不会污染最后有效 buffer；
+- 启动前空间不足和存储探针失败返回明确错误；
+- 运行中低空间只触发一次自动停止；
+- 用户 stop 与自动 stop 竞态不会双重 finalize 或双重回调；
+- `Finalizing` 状态拒绝提前 restart；
+- 自动停止生成的文件通过完整性复验且不超过上限；
+- API 28 真机 instrumentation 验证时长、低空间 fake probe 和自动停止后的再次录制。
+
+低空间测试使用可注入 fake storage probe，不通过填满真实设备磁盘实施。

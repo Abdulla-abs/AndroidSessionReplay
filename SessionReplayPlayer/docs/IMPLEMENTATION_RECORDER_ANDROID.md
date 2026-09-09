@@ -264,3 +264,11 @@ Android Recorder 生成文件后，将文件复制到 `SessionReplayPlayer` 的�
 真机验证（2026-09-09）：TCL `ak30a5`，Android 9 / API 28，`ReplayPendingRecoveryInstrumentedTest` 3/3 通过。详见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)。
 
 该专项属于 Recorder 文件可靠性，不等同于真实设备性能验收，也不恢复阶段 D 的性能专项门槛。
+
+## 13. 文件大小、录制时长与磁盘空间限制
+
+状态：**待实施（下一优先级）**。
+
+该专项将补齐最大时长自动停止、写入前文件字节预算、启动前/运行中/finalize 前磁盘检查、统一自动终止原因和 stop 竞态处理。详细逐文件修改步骤、代码骨架、测试矩阵和验收命令见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)。
+
+该专项属于容量和存储可靠性，不等同于真实性能验收；增量持久化、加密、上传和配额清理不在本次范围内。
