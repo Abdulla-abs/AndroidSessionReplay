@@ -53,6 +53,8 @@ androidComponents {
 }
 
 dependencies {
+    implementation(project(":session-replay-core"))
+
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.constraintlayout)

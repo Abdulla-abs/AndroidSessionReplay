@@ -4,7 +4,7 @@
 
 本文说明 Android Recorder MVP 的实现方式。目标是：在真实 Android App 中采集用户实际看到的传统 View 页面状态，导出符合 `android-session-replay` v1 的 `.replay` 文件，并由现有 Player 打开和回放。
 
-本阶段只覆盖：
+当前已完成的 Recorder MVP 只覆盖：
 
 - 单 Activity 的传统 View 页面；
 - `TextView`、`Button`、`EditText`、`ImageView`、`RecyclerView` 等基础控件；
@@ -14,6 +14,8 @@
 - 默认敏感文本脱敏。
 
 暂不覆盖 Compose、Diff 优化、PixelCopy、Dialog/Popup 多 Window、上传、远程播放和加密。
+
+后续生产化方向见 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md)。其中 SDK 化是下一阶段最高优先级；抗打断、二进制格式、Dialog/Popup 和实时流按依赖顺序逐步实施。
 
 权威格式以 [REPLAY_FORMAT_V1.md](REPLAY_FORMAT_V1.md) 为准。本文不得通过实现约定改变格式含义。
 

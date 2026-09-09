@@ -14,7 +14,7 @@
 - 文件格式、版本、时间戳、Full Snapshot、事件和隐私字段已有自动化校验。
 - 大文件性能测试框架已建立；真实设备性能测试暂缓。
 
-当前阶段：**`v1.0.0-rc.1` 发布候选已冻结；进入稳定性观察。暂停新功能开发；加密链路不再修改。**
+当前阶段：**`v1.0.0-rc.1` 发布候选已冻结；进入稳定性观察。下一开发周期转向 Recorder SDK 化，不修改已冻结的 Format v1 语义。**
 
 > 决策（2026-09-09）：发布前最终清理与版本冻结完成。暂不执行真实设备性能、长时间 soak、容量基线和丢帧压力测试。该专项保留在路线图中，作为稳定性观察结束后的优先候选，但不阻塞本 RC。服务器上传仍暂不实施。
 
@@ -29,6 +29,8 @@
 - 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block；阶段 D 性能/内存/丢帧；服务器上传与数据生命周期。
 - **稳定性观察期间**：仅修阻塞缺陷与文档；不扩展加密链路、不提升 Format 主版本、不开新功能专项。
 - **观察结束后优先候选**：真实设备性能/内存/丢帧专项；或（产品需要时）服务器上传与数据生命周期设计。
+- **新增优先级决策（2026-09-09）**：后续特性按 P0 SDK 化、P1 抗打断、P2 二进制格式、P3 Dialog/Popup、多 Window、P4 实时流媒体执行。详细实施方案见 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md)。
+- **M1 接近收尾（2026-09-09）**：Demo 主流程已切 `SessionReplay`；Maven 本地 publish；`:session-replay-consumer-fixture` R8 smoke。见 SDK 文档 §11。剩余：Dokka/远程仓、fixture instrumented、实现类 `internal`。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过。
 
 ## 3. 产品边界
@@ -122,11 +124,11 @@ cd SessionReplayPlayer
 .\gradlew.bat :shared:jvmTest --no-daemon
 ```
 
-### 阶段 D：Recorder 生产可靠性（暂缓）
+### 阶段 D：Recorder 生产可靠性（SDK 化前置）
 
 > 当前决策：本阶段整体暂缓，尤其是性能基线、长时间录制、内存/队列压力和低端设备验证。恢复时应从真实设备基线测试开始，并重新确认验收指标。
 
-目标：保证真实 Android 设备上的录制稳定、可控、低侵入。
+目标：保证真实 Android 设备上的录制稳定、可控、低侵入，并为 SDK 发布建立可靠性基线。
 
 交付内容：
 
@@ -138,6 +140,8 @@ cd SessionReplayPlayer
 - Activity、Window、Dialog 和 Popup 跟踪。
 - 录制耗时、丢帧、队列深度和文件大小指标。
 - Android 7.0 及以上兼容性回归。
+
+SDK 化、抗打断、二进制格式、Dialog/Popup 和实时流的具体优先级，不再在本阶段混合实现，按 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md) 的里程碑执行。
 
 验收标准：
 
@@ -179,6 +183,14 @@ cd SessionReplayPlayer
 5. 增加复杂场景 fixture 和损坏文件测试。
 6. 暂缓 Recorder 性能、内存、丢帧和长时间录制专项；异常退出恢复与文件完整性已单独完成。
 7. ~~完成隐私与本地加密。~~ ~~发布硬化已完成。~~ **`v1.0.0-rc.1` 已冻结**；服务器上传与保留策略暂不实施；进入稳定性观察。加密链路不再修改。
+
+RC 稳定性观察结束后的新功能顺序：
+
+1. 发布 `session-replay-api`、`session-replay-core` 和 `session-replay-file`，完成 SDK 化。
+2. 增量持久化、崩溃/OOM/UI 卡顿降级、watchdog 和恢复测试。
+3. 在兼容 v1 JSON 的前提下，引入分块 Protocol Buffers 文件格式。
+4. 引入 `WindowRegistry`，支持 Dialog、DialogFragment 和 PopupWindow 显式接入。
+5. 最后实现可选 WebSocket 结构化实时流；像素级远程播放另行评估 MediaProjection/WebRTC。
 
 PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。API 24–25 `Os.link`/`Os.remove` 标为非阻塞兼容性待办。
 

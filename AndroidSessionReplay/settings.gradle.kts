@@ -1,12 +1,7 @@
 pluginManagement {
     repositories {
-        google {
-            content {
-                includeGroupByRegex("com\\.android.*")
-                includeGroupByRegex("com\\.google.*")
-                includeGroupByRegex("androidx.*")
-            }
-        }
+        // Unfiltered google() — AGP plugin markers (com.android.library) resolve here.
+        google()
         mavenCentral()
         gradlePluginPortal()
     }
@@ -24,4 +19,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "ASR"
 include(":app")
- 
+include(":session-replay-api")
+include(":session-replay-core")
+include(":session-replay-file")
+include(":session-replay-consumer-fixture")

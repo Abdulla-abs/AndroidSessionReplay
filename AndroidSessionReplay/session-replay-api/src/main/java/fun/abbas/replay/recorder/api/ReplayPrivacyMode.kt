@@ -3,7 +3,7 @@ package `fun`.abbas.replay.recorder.api
 /**
  * Per-view privacy mode for structured View capture.
  *
- * Modes are stored only under [fun.abbas.replay.R.id.replay_privacy_mode];
+ * Modes are stored only under [fun.abbas.replay.recorder.R.id.replay_privacy_mode];
  * the generic [android.view.View.getTag] is never consulted.
  */
 enum class ReplayPrivacyMode {

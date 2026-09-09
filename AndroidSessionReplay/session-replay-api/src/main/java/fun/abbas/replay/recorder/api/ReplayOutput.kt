@@ -1,6 +1,5 @@
 package `fun`.abbas.replay.recorder.api
 
-import `fun`.abbas.replay.recorder.crypto.ReplayFileNames
 import java.io.File
 
 /**
@@ -13,7 +12,13 @@ data class ReplayOutput(
     val fileName: String = "session.replay",
 ) {
     init {
-        ReplayFileNames.requirePlaintextFileName(fileName)
+        require(fileName.isNotBlank()) { "fileName must not be blank" }
+        require(fileName.endsWith(".replay")) { "fileName must end with .replay" }
+        require(!fileName.contains('/') && !fileName.contains('\\')) {
+            "fileName must not contain path separators"
+        }
+        require(fileName != "." && fileName != "..") { "fileName must not be . or .." }
+        require(!fileName.contains("..")) { "fileName must not contain .." }
     }
 
     val finalFile: File get() = File(directory, fileName)

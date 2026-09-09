@@ -15,23 +15,22 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import `fun`.abbas.replay.recorder.DefaultReplayRecorder
-import `fun`.abbas.replay.recorder.DemoRecordingBridge
 import `fun`.abbas.replay.recorder.DemoReplayDestination
 import `fun`.abbas.replay.recorder.DemoReplayDestinations
+import `fun`.abbas.replay.recorder.api.PendingReplayRecoveryResult
 import `fun`.abbas.replay.recorder.api.RecordingStopReason
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayPrivacy
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
 import `fun`.abbas.replay.recorder.api.ReplayProtection
-import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
-import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
+import `fun`.abbas.replay.recorder.api.ReplaySession
+import `fun`.abbas.replay.recorder.api.ReplayStartResult
+import `fun`.abbas.replay.recorder.api.ReplayStopResult
+import `fun`.abbas.replay.recorder.api.SessionReplay
 import `fun`.abbas.replay.recorder.api.setReplayPrivacy
-import `fun`.abbas.replay.recorder.writer.PendingReplayResult
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var recorder: DefaultReplayRecorder
     private lateinit var statusText: TextView
     private lateinit var dynamicText: TextView
     private lateinit var btnExportPak: Button
@@ -53,23 +52,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val recorderListener = ReplayRecorderListener { reason, result ->
-        runOnUiThread {
-            autoTickEnabled = false
-            mainHandler.removeCallbacks(autoTickRunnable)
-            DemoRecordingBridge.active = null
-            result.onSuccess { file ->
-                statusText.text = formatStopped("Auto-stopped (${reasonLabel(reason)})", file)
-                btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
-                replayExport.onFinished(file)
-                toast("Auto-stopped: ${reasonLabel(reason)}")
-            }.onFailure { error ->
-                statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
-                toast(error.message ?: "auto-stop failed")
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         replayExport = DemoReplayExportHost(this) { toast(it) }
@@ -83,21 +65,24 @@ class MainActivity : AppCompatActivity() {
 
         autoTickOnStart = intent.getBooleanExtra(EXTRA_AUTO_TICK, true)
 
-        recorder = DefaultReplayRecorder(
-            activity = this,
-            config = ReplayRecorderConfig(
-                sampleIntervalMs = 100L,
-                fullSnapshotIntervalMs = 1_000L,
-            ),
-            listener = recorderListener,
-        )
-        val recoveryDir = resolveOutputDirectory()
-        recorder.scheduleRecoverPending(
-            directory = recoveryDir,
-            onComplete = { results ->
-                runOnUiThread { reportPendingRecovery(results) }
-            },
-        )
+        SessionReplay.setAutoStopListener { reason, result ->
+            runOnUiThread {
+                autoTickEnabled = false
+                mainHandler.removeCallbacks(autoTickRunnable)
+                result.onSuccess { file ->
+                    statusText.text = formatStopped("Auto-stopped (${reasonLabel(reason)})", file)
+                    btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
+                    replayExport.onFinished(file)
+                    toast("Auto-stopped: ${reasonLabel(reason)}")
+                }.onFailure { error ->
+                    statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
+                    toast(error.message ?: "auto-stop failed")
+                }
+            }
+        }
+        SessionReplay.scheduleRecoverPending(resolveOutputDirectory()) { results ->
+            runOnUiThread { reportPendingRecovery(results) }
+        }
 
         statusText = findViewById(R.id.statusText)
         dynamicText = findViewById(R.id.dynamicText)
@@ -115,7 +100,6 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.privacyMaskCard).setReplayPrivacy(ReplayPrivacyMode.Mask)
         findViewById<View>(R.id.privacyUnmaskAlias).setReplayPrivacy(ReplayPrivacyMode.Unmask)
         findViewById<View>(R.id.privacyBlockCard).setReplayPrivacy(ReplayPrivacyMode.Block)
-        // Ensure API surface is referenced for Java-callers sample path as well.
         ReplayPrivacy.set(findViewById(R.id.demoImage), ReplayPrivacyMode.Default)
 
         demoList.layoutManager = LinearLayoutManager(this)
@@ -149,43 +133,60 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "Preparing…"
             btnExportPak.isEnabled = false
             replayExport.onRecordingStarted()
+            SessionReplay.setScreen("MainActivity")
             when (destination) {
                 is DemoReplayDestination.Encrypted -> {
                     lastRecordingEncrypted = true
-                    recorder.startEncrypted(destination.output) { result ->
-                        result.onSuccess {
-                            DemoRecordingBridge.active = recorder
-                            if (autoTickOnStart) {
-                                autoTickEnabled = true
-                                mainHandler.removeCallbacks(autoTickRunnable)
-                                mainHandler.post(autoTickRunnable)
+                    SessionReplay.startEncrypted(
+                        output = destination.output,
+                        session = ReplaySession(
+                            screenName = "MainActivity",
+                            fileName = destination.output.fileName,
+                        ),
+                    ) { result ->
+                        when (result) {
+                            is ReplayStartResult.Success -> {
+                                if (autoTickOnStart) {
+                                    autoTickEnabled = true
+                                    mainHandler.removeCallbacks(autoTickRunnable)
+                                    mainHandler.post(autoTickRunnable)
+                                }
+                                statusText.text =
+                                    "Encrypted · Recording → ${destination.output.finalFile.absolutePath}"
                             }
-                            statusText.text =
-                                "Encrypted · Recording → ${destination.output.finalFile.absolutePath}"
-                        }.onFailure {
-                            keySession.destroy()
-                            lastRecordingEncrypted = false
-                            toast(it.message ?: "start failed")
-                            statusText.text = "Start failed: ${it.message}"
+                            is ReplayStartResult.Failure -> {
+                                keySession.destroy()
+                                lastRecordingEncrypted = false
+                                toast(result.error.message)
+                                statusText.text = "Start failed: ${result.error.message}"
+                            }
                         }
                     }
                 }
                 is DemoReplayDestination.Plaintext -> {
                     lastRecordingEncrypted = false
                     keySession.destroy()
-                    recorder.start(destination.output) { result ->
-                        result.onSuccess {
-                            DemoRecordingBridge.active = recorder
-                            if (autoTickOnStart) {
-                                autoTickEnabled = true
-                                mainHandler.removeCallbacks(autoTickRunnable)
-                                mainHandler.post(autoTickRunnable)
+                    SessionReplay.start(
+                        output = destination.output,
+                        session = ReplaySession(
+                            screenName = "MainActivity",
+                            fileName = destination.output.fileName,
+                        ),
+                    ) { result ->
+                        when (result) {
+                            is ReplayStartResult.Success -> {
+                                if (autoTickOnStart) {
+                                    autoTickEnabled = true
+                                    mainHandler.removeCallbacks(autoTickRunnable)
+                                    mainHandler.post(autoTickRunnable)
+                                }
+                                statusText.text =
+                                    "Unencrypted · Recording → ${destination.output.finalFile.absolutePath}"
                             }
-                            statusText.text =
-                                "Unencrypted · Recording → ${destination.output.finalFile.absolutePath}"
-                        }.onFailure {
-                            toast(it.message ?: "start failed")
-                            statusText.text = "Start failed: ${it.message}"
+                            is ReplayStartResult.Failure -> {
+                                toast(result.error.message)
+                                statusText.text = "Start failed: ${result.error.message}"
+                            }
                         }
                     }
                 }
@@ -193,66 +194,58 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnPause.setOnClickListener {
-            recorder.pause()
-                .onSuccess {
-                    autoTickEnabled = false
-                    statusText.text = if (lastRecordingEncrypted) "Encrypted · Paused" else "Paused"
-                }
-                .onFailure { toast(it.message ?: "pause failed") }
+            val error = SessionReplay.pause()
+            if (error == null) {
+                autoTickEnabled = false
+                statusText.text = if (lastRecordingEncrypted) "Encrypted · Paused" else "Paused"
+            } else {
+                toast(error.message)
+            }
         }
 
         btnResume.setOnClickListener {
-            recorder.resume()
-                .onSuccess {
-                    autoTickEnabled = true
-                    mainHandler.removeCallbacks(autoTickRunnable)
-                    mainHandler.post(autoTickRunnable)
-                    statusText.text =
-                        if (lastRecordingEncrypted) "Encrypted · Recording (resumed)" else "Recording (resumed)"
-                }
-                .onFailure { toast(it.message ?: "resume failed") }
+            val error = SessionReplay.resume()
+            if (error == null) {
+                autoTickEnabled = true
+                mainHandler.removeCallbacks(autoTickRunnable)
+                mainHandler.post(autoTickRunnable)
+                statusText.text =
+                    if (lastRecordingEncrypted) "Encrypted · Recording (resumed)" else "Recording (resumed)"
+            } else {
+                toast(error.message)
+            }
         }
 
         btnStop.setOnClickListener {
             autoTickEnabled = false
             mainHandler.removeCallbacks(autoTickRunnable)
             statusText.text = "Stopping…"
-            recorder.stop { result ->
-                runOnUiThread {
-                    DemoRecordingBridge.active = null
-                    result.onSuccess { file ->
-                        statusText.text = formatStopped("Stopped", file)
+            SessionReplay.stop { result ->
+                when (result) {
+                    is ReplayStopResult.Success -> {
+                        statusText.text = formatStopped("Stopped", result.file)
                         btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
-                        replayExport.onFinished(file)
-                        toast("Saved ${file.file.name}")
-                    }.onFailure { error ->
-                        statusText.text = "Stop failed: ${error.message}"
-                        toast(error.message ?: "stop failed")
+                        replayExport.onFinished(result.file)
+                        toast("Saved ${result.file.file.name}")
+                    }
+                    is ReplayStopResult.Failure -> {
+                        statusText.text = "Stop failed: ${result.error.message}"
+                        toast(result.error.message)
                     }
                 }
-            }.onFailure { error ->
-                statusText.text = "Stop rejected: ${error.message}"
-                toast(error.message ?: "stop rejected")
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        if (::recorder.isInitialized && DemoRecordingBridge.active === recorder) {
-            recorder.reattach(this)
-        }
+        SessionReplay.setScreen("MainActivity")
     }
 
     override fun onDestroy() {
         autoTickEnabled = false
         mainHandler.removeCallbacks(autoTickRunnable)
-        if (DemoRecordingBridge.active === recorder) {
-            DemoRecordingBridge.active = null
-        }
-        if (::recorder.isInitialized) {
-            recorder.release()
-        }
+        // Process-scoped SessionReplay owns the recorder; do not release on Activity destroy.
         super.onDestroy()
     }
 
@@ -302,8 +295,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun reportPendingRecovery(results: List<PendingReplayResult>) {
-        val needsKey = results.filterIsInstance<PendingReplayResult.NeedsPortableKey>()
+    private fun reportPendingRecovery(results: List<PendingReplayRecoveryResult>) {
+        val needsKey = results.filterIsInstance<PendingReplayRecoveryResult.NeedsPortableKey>()
         if (needsKey.isEmpty()) return
         statusText.text =
             "NeedsPortableKey: ${needsKey.size} encrypted pending file(s) — no plaintext fallback"

@@ -7,11 +7,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import `fun`.abbas.replay.recorder.DemoRecordingBridge
+import `fun`.abbas.replay.recorder.api.SessionReplay
 
 /**
  * Second screen for `screen-navigation` fixtures.
- * Reattaches the shared recorder so Full Snapshots carry `screenId=DetailActivity`.
+ * [SessionReplay] lifecycle callbacks reattach capture; hosts only set a stable screen name.
  */
 class DetailActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,7 +30,7 @@ class DetailActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        DemoRecordingBridge.active?.reattach(this)
+        SessionReplay.setScreen("DetailActivity")
     }
 
     companion object {

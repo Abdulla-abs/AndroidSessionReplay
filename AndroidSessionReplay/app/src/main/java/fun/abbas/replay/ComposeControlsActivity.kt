@@ -12,25 +12,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
-import `fun`.abbas.replay.recorder.DefaultReplayRecorder
-import `fun`.abbas.replay.recorder.DemoRecordingBridge
 import `fun`.abbas.replay.recorder.DemoReplayDestination
 import `fun`.abbas.replay.recorder.DemoReplayDestinations
+import `fun`.abbas.replay.recorder.api.PendingReplayRecoveryResult
 import `fun`.abbas.replay.recorder.api.ReplayComposeCaptureScope
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayProtection
-import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
-import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
+import `fun`.abbas.replay.recorder.api.ReplaySession
+import `fun`.abbas.replay.recorder.api.ReplayStartResult
+import `fun`.abbas.replay.recorder.api.ReplayStopResult
+import `fun`.abbas.replay.recorder.api.SessionReplay
 import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeCaptureHost
-import `fun`.abbas.replay.recorder.writer.PendingReplayResult
 import java.io.File
 
 /**
  * Demo / fixture host for Compose structured capture + privacy markers.
- * Default recording path is encrypted; fixtures opt into plaintext via Intent extras.
+ * Uses process-scoped [SessionReplay]; default recording path is encrypted.
  */
 class ComposeControlsActivity : AppCompatActivity() {
-    private lateinit var recorder: DefaultReplayRecorder
     private lateinit var statusText: TextView
     private lateinit var btnExportPak: Button
     private val keySession get() = demoPortableKeySession()
@@ -39,37 +38,26 @@ class ComposeControlsActivity : AppCompatActivity() {
     private val bumpTickState = mutableIntStateOf(0)
     private var lastRecordingEncrypted = false
 
-    private val recorderListener = ReplayRecorderListener { reason, result ->
-        runOnUiThread {
-            captureScopeState.value = null
-            DemoRecordingBridge.active = null
-            result.onSuccess { file ->
-                statusText.text = formatStopped("Auto-stopped (${reason.name})", file)
-                btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
-                replayExport.onFinished(file)
-            }.onFailure { error ->
-                statusText.text = "Auto-stop failed (${reason.name}): ${error.message}"
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         replayExport = DemoReplayExportHost(this) { toast(it) }
         setContentView(R.layout.activity_compose_controls)
 
-        recorder = DefaultReplayRecorder(
-            activity = this,
-            config = ReplayRecorderConfig(
-                sampleIntervalMs = 100L,
-                fullSnapshotIntervalMs = 1_000L,
-            ),
-            listener = recorderListener,
-        )
-        recorder.scheduleRecoverPending(
-            directory = resolveOutputDirectory(),
-            onComplete = { results -> runOnUiThread { reportPendingRecovery(results) } },
-        )
+        SessionReplay.setAutoStopListener { reason, result ->
+            runOnUiThread {
+                captureScopeState.value = null
+                result.onSuccess { file ->
+                    statusText.text = formatStopped("Auto-stopped (${reason.name})", file)
+                    btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
+                    replayExport.onFinished(file)
+                }.onFailure { error ->
+                    statusText.text = "Auto-stop failed (${reason.name}): ${error.message}"
+                }
+            }
+        }
+        SessionReplay.scheduleRecoverPending(resolveOutputDirectory()) { results ->
+            runOnUiThread { reportPendingRecovery(results) }
+        }
 
         statusText = findViewById(R.id.statusText)
         btnExportPak = findViewById(R.id.btnExportPak)
@@ -94,65 +82,84 @@ class ComposeControlsActivity : AppCompatActivity() {
             statusText.text = "Preparing…"
             btnExportPak.isEnabled = false
             replayExport.onRecordingStarted()
+            SessionReplay.setScreen("ComposeControlsActivity")
             when (destination) {
                 is DemoReplayDestination.Encrypted -> {
                     lastRecordingEncrypted = true
-                    recorder.startEncrypted(destination.output) { result ->
-                        result.onSuccess {
-                            DemoRecordingBridge.active = recorder
-                            captureScopeState.value = recorder.composeCaptureScope()
-                            statusText.text = "Encrypted · Recording"
-                        }.onFailure { error ->
-                            keySession.destroy()
-                            lastRecordingEncrypted = false
-                            statusText.text = "Start failed: ${error.message}"
-                            toast(error.message ?: "start failed")
+                    SessionReplay.startEncrypted(
+                        output = destination.output,
+                        session = ReplaySession(
+                            screenName = "ComposeControlsActivity",
+                            fileName = destination.output.fileName,
+                        ),
+                    ) { result ->
+                        when (result) {
+                            is ReplayStartResult.Success -> {
+                                captureScopeState.value = SessionReplay.composeCaptureScope()
+                                statusText.text = "Encrypted · Recording"
+                            }
+                            is ReplayStartResult.Failure -> {
+                                keySession.destroy()
+                                lastRecordingEncrypted = false
+                                statusText.text = "Start failed: ${result.error.message}"
+                                toast(result.error.message)
+                            }
                         }
                     }
                 }
                 is DemoReplayDestination.Plaintext -> {
                     lastRecordingEncrypted = false
                     keySession.destroy()
-                    recorder.start(destination.output) { result ->
-                        result.onSuccess {
-                            DemoRecordingBridge.active = recorder
-                            captureScopeState.value = recorder.composeCaptureScope()
-                            statusText.text = "Unencrypted · Recording"
-                        }.onFailure { error ->
-                            statusText.text = "Start failed: ${error.message}"
-                            toast(error.message ?: "start failed")
+                    SessionReplay.start(
+                        output = destination.output,
+                        session = ReplaySession(
+                            screenName = "ComposeControlsActivity",
+                            fileName = destination.output.fileName,
+                        ),
+                    ) { result ->
+                        when (result) {
+                            is ReplayStartResult.Success -> {
+                                captureScopeState.value = SessionReplay.composeCaptureScope()
+                                statusText.text = "Unencrypted · Recording"
+                            }
+                            is ReplayStartResult.Failure -> {
+                                statusText.text = "Start failed: ${result.error.message}"
+                                toast(result.error.message)
+                            }
                         }
                     }
                 }
             }
         }
         findViewById<Button>(R.id.btnPause).setOnClickListener {
-            recorder.pause()
-                .onSuccess {
-                    statusText.text = if (lastRecordingEncrypted) "Encrypted · Paused" else "Paused"
-                }
-                .onFailure { statusText.text = "Pause failed: ${it.message}" }
+            val error = SessionReplay.pause()
+            if (error == null) {
+                statusText.text = if (lastRecordingEncrypted) "Encrypted · Paused" else "Paused"
+            } else {
+                statusText.text = "Pause failed: ${error.message}"
+            }
         }
         findViewById<Button>(R.id.btnResume).setOnClickListener {
-            recorder.resume()
-                .onSuccess {
-                    statusText.text =
-                        if (lastRecordingEncrypted) "Encrypted · Recording" else "Recording"
-                }
-                .onFailure { statusText.text = "Resume failed: ${it.message}" }
+            val error = SessionReplay.resume()
+            if (error == null) {
+                statusText.text =
+                    if (lastRecordingEncrypted) "Encrypted · Recording" else "Recording"
+            } else {
+                statusText.text = "Resume failed: ${error.message}"
+            }
         }
         findViewById<Button>(R.id.btnStop).setOnClickListener {
             statusText.text = "Stopping…"
-            recorder.stop { result ->
-                runOnUiThread {
-                    captureScopeState.value = null
-                    DemoRecordingBridge.active = null
-                    result.onSuccess { file ->
-                        statusText.text = formatStopped("Stopped", file)
+            SessionReplay.stop { result ->
+                captureScopeState.value = null
+                when (result) {
+                    is ReplayStopResult.Success -> {
+                        statusText.text = formatStopped("Stopped", result.file)
                         btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
-                        replayExport.onFinished(file)
-                    }.onFailure { error ->
-                        statusText.text = "Stop failed: ${error.message}"
+                        replayExport.onFinished(result.file)
+                    }
+                    is ReplayStopResult.Failure -> {
+                        statusText.text = "Stop failed: ${result.error.message}"
                     }
                 }
             }
@@ -199,18 +206,16 @@ class ComposeControlsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (DemoRecordingBridge.active === recorder) {
-            recorder.reattach(this)
-            captureScopeState.value = recorder.composeCaptureScope()
-        }
+        SessionReplay.setScreen("ComposeControlsActivity")
+        captureScopeState.value = SessionReplay.composeCaptureScope()
     }
 
-    override fun onDestroy() {
-        if (DemoRecordingBridge.active === recorder) {
-            DemoRecordingBridge.active = null
-        }
-        recorder.release()
-        super.onDestroy()
+    companion object {
+        const val EXTRA_USE_EXTERNAL_FILES = "use_external_files"
+        const val EXTRA_REPLAY_SUBDIR = "replay_subdir"
+        const val EXTRA_REPLAY_FILE_NAME = "replay_file_name"
+        const val EXTRA_SEED_SECRETS = "seed_secrets"
+        const val EXTRA_PLAINTEXT_RECORDING = DemoReplayDestinations.EXTRA_PLAINTEXT_RECORDING
     }
 
     private fun resolveOutputDirectory(): File {
@@ -243,8 +248,8 @@ class ComposeControlsActivity : AppCompatActivity() {
             "frames=${file.frameCount} events=${file.eventCount}"
     }
 
-    private fun reportPendingRecovery(results: List<PendingReplayResult>) {
-        val needsKey = results.filterIsInstance<PendingReplayResult.NeedsPortableKey>()
+    private fun reportPendingRecovery(results: List<PendingReplayRecoveryResult>) {
+        val needsKey = results.filterIsInstance<PendingReplayRecoveryResult.NeedsPortableKey>()
         if (needsKey.isEmpty()) return
         statusText.text =
             "NeedsPortableKey: ${needsKey.size} encrypted pending file(s) — no plaintext fallback"
@@ -252,13 +257,5 @@ class ComposeControlsActivity : AppCompatActivity() {
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
-
-    companion object {
-        const val EXTRA_USE_EXTERNAL_FILES = "use_external_files"
-        const val EXTRA_REPLAY_SUBDIR = "replay_subdir"
-        const val EXTRA_REPLAY_FILE_NAME = "replay_file_name"
-        const val EXTRA_SEED_SECRETS = "seed_secrets"
-        const val EXTRA_PLAINTEXT_RECORDING = DemoReplayDestinations.EXTRA_PLAINTEXT_RECORDING
     }
 }
