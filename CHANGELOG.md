@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.2] — 2026-09-09
+
+### Added
+
+- SDK 三个公开 artifact 已发布到 Maven Central：`io.github.abdulla-abs:session-replay-{api,file,core}:0.1.2`。
+- 发布产物包含 AAR、sources、Dokka javadoc、POM 和 GPG 签名。
+- POM 已补齐 Apache-2.0 许可证、项目 URL、SCM 和开发者元数据。
+
+### Next
+
+- 稳定性观察后开展真实设备性能、内存、队列深度和丢帧专项。
+
 本仓库的版本变更记录。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
 ## [1.0.0-rc.1] — 2026-09-09

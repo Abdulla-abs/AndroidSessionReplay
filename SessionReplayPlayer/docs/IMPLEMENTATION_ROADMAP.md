@@ -30,7 +30,7 @@
 - **稳定性观察期间**：仅修阻塞缺陷与文档；不扩展加密链路、不提升 Format 主版本、不开新功能专项。
 - **观察结束后优先候选**：真实设备性能/内存/丢帧专项；或（产品需要时）服务器上传与数据生命周期设计。
 - **新增优先级决策（2026-09-09）**：后续特性按 P0 SDK 化、P1 抗打断、P2 二进制格式、P3 Dialog/Popup、多 Window、P4 实时流媒体执行。详细实施方案见 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md)。
-- **M1 已收尾（2026-09-09）**：Demo/`PerformanceActivity` 切 `SessionReplay`；instrumented 迁公开 API；`DefaultReplayRecorder` `internal`；生命周期 recreate/跨页测试；consumer R8 修正为 `ReplayComposeModifiersKt`。见 SDK 文档 §11。剩余：Dokka/远程仓；稳定性观察后的性能专项。
+- **M1 已收尾并发布（2026-09-09）**：Demo/`PerformanceActivity` 切 `SessionReplay`；instrumented 迁公开 API；`DefaultReplayRecorder` `internal`；生命周期 recreate/跨页测试；consumer R8 修正为 `ReplayComposeModifiersKt`；Dokka 2.2.0 与 GPG 签名完成；SDK `0.1.2` 已发布到 Maven Central。见 SDK 文档 §11。下一步为稳定性观察后的真实性能专项。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过。
 
 ## 3. 产品边界
