@@ -1,0 +1,16 @@
+{
+    "fixtureId": "v1/valid-envelope",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "AndroidSessionReplay",
+        "recorderVersion": "test",
+        "scenario": "encryption-valid-envelope"
+    },
+    "replayFile": "valid-envelope.replay.enc",
+    "requirements": {
+        "minimumFullSnapshots": 1,
+        "requiredEvents": [],
+        "timestampsNonDecreasing": true
+    }
+}

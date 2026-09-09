@@ -6,10 +6,11 @@ These vectors prove Android Writer and JVM Player share the same ASRENC01 layout
 
 ## Files
 
-| File | Purpose |
-|------|---------|
+| File / dir | Purpose |
+|------------|---------|
 | `plaintext.replay` | Inner Replay Format v1 JSON used as plaintext |
-| `valid-envelope.replay.enc` | Portable-slot encrypted envelope |
+| `valid-envelope.replay.enc` | Portable-slot encrypted envelope (flat vector) |
+| `valid-envelope/` | CrossProjectFixtureRunner package (manifest + `.replay.enc`) |
 | `vector.json` | Fixed PAK/DEK/nonces (Base64URL) — TEST ONLY |
 | `tampered-ciphertext.replay.enc` | Single-bit flip in ciphertext |
 | `truncated-tag.replay.enc` | Missing final GCM tag byte |

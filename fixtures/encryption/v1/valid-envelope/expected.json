@@ -1,0 +1,15 @@
+{
+    "fixtureId": "v1/valid-envelope",
+    "checkpoints": [
+        {
+            "name": "initial",
+            "positionMs": 0,
+            "requiredNodeTypes": [
+                "View"
+            ],
+            "requiredScreenId": "s"
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": []
+}

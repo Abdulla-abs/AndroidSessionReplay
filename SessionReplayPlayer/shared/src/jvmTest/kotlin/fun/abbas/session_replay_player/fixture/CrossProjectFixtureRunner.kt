@@ -1,10 +1,14 @@
 package `fun`.abbas.session_replay_player.fixture
 
+import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeError
+import `fun`.abbas.session_replay_player.replay.crypto.ReplayPortableKey
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
 import `fun`.abbas.session_replay_player.replay.model.DiffFrame
 import `fun`.abbas.session_replay_player.replay.model.FullSnapshotFrame
 import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ScreenshotFrame
+import `fun`.abbas.session_replay_player.replay.source.ReplayContainerDetector
+import `fun`.abbas.session_replay_player.replay.source.ReplaySource
 import `fun`.abbas.session_replay_player.replay.timeline.FullSnapshotTimeline
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -13,6 +17,9 @@ import java.nio.charset.StandardCharsets
 /**
  * Loads committed cross-project fixtures and asserts decoder/timeline/expected contracts.
  * Uses the formal [JsonReplayDecoder] and [FullSnapshotTimeline] — never raw JSON field poking.
+ *
+ * Encrypted `.replay.enc` / `ASRENC01` files go through [ReplayContainerDetector.open] with a
+ * [ReplayPortableKey]; decrypted plaintext stays in memory (no long-lived cleartext on disk).
  */
 class CrossProjectFixtureRunner(
     private val decoder: JsonReplayDecoder = JsonReplayDecoder(),
@@ -22,7 +29,10 @@ class CrossProjectFixtureRunner(
         isLenient = false
     },
 ) {
-    fun runAllFromClasspath(rootResourcePath: String = "fixtures/v1"): List<String> {
+    fun runAllFromClasspath(
+        rootResourcePath: String = "fixtures/v1",
+        portableKey: ReplayPortableKey? = null,
+    ): List<String> {
         val rootUrl = Thread.currentThread().contextClassLoader.getResource(rootResourcePath)
             ?: javaClass.classLoader.getResource(rootResourcePath)
             ?: return emptyList()
@@ -32,13 +42,45 @@ class CrossProjectFixtureRunner(
             ?.filter { it.isDirectory && !it.name.startsWith(".") }
             ?.sortedBy { it.name }
             ?.map { dir ->
-                runDirectory(dir)
+                runDirectory(dir, portableKey)
                 dir.name
             }
             .orEmpty()
     }
 
-    fun runDirectory(fixtureDir: File) {
+    /**
+     * Opens [input] via magic detection / optional PAK decrypt.
+     * Does not write decrypted bytes to disk.
+     */
+    fun openSource(
+        input: FixtureReplayInput,
+        maxJsonBytes: Long = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
+    ): ReplaySource =
+        ReplayContainerDetector.open(
+            file = input.replayFile,
+            portableKey = input.portableKey,
+            maxJsonBytes = maxJsonBytes,
+        )
+
+    /** Reads plaintext or authenticated decrypted Replay JSON text. */
+    fun readReplayText(
+        input: FixtureReplayInput,
+        maxJsonBytes: Long = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
+    ): String = openSource(input, maxJsonBytes).readText()
+
+    /** Decrypts (if needed) then runs [JsonReplayDecoder]. */
+    fun decodeReplay(
+        input: FixtureReplayInput,
+        maxJsonBytes: Long = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
+    ): ReplayDocument {
+        val text = readReplayText(input, maxJsonBytes)
+        return decoder.decode(text).getOrElse { throw it }
+    }
+
+    fun runDirectory(
+        fixtureDir: File,
+        portableKey: ReplayPortableKey? = null,
+    ) {
         val manifestFile = File(fixtureDir, "manifest.json")
         val expectedFile = File(fixtureDir, "expected.json")
         if (!manifestFile.isFile || !expectedFile.isFile) {
@@ -80,7 +122,27 @@ class CrossProjectFixtureRunner(
             )
         }
 
-        val document = decoder.decode(replayFile.readText(StandardCharsets.UTF_8)).getOrElse { error ->
+        val input = FixtureReplayInput(
+            replayFile = replayFile.toPath(),
+            portableKey = portableKey,
+        )
+        val replayText = try {
+            readReplayText(input)
+        } catch (error: ReplayEnvelopeError.PortableKeyRequired) {
+            fail(
+                FixtureFailureKind.ContractFailed,
+                manifest,
+                detail = "NeedsPortableKey: encrypted replay requires portable access key",
+            )
+        } catch (error: ReplayEnvelopeError) {
+            fail(
+                FixtureFailureKind.DecodeFailed,
+                manifest,
+                detail = error.message ?: error.toString(),
+            )
+        }
+
+        val document = decoder.decode(replayText).getOrElse { error ->
             fail(
                 FixtureFailureKind.DecodeFailed,
                 manifest,
@@ -97,7 +159,7 @@ class CrossProjectFixtureRunner(
         }
 
         assertRequirements(manifest, document)
-        assertForbiddenTexts(manifest, expected, document, replayFile)
+        assertForbiddenTexts(manifest, expected, document, replayFile, replayText)
 
         val timeline = FullSnapshotTimeline.create(document).getOrElse { error ->
             fail(
@@ -138,11 +200,15 @@ class CrossProjectFixtureRunner(
                 detail = "directory name must be lowercase letters, digits, hyphens",
             )
         }
-        if (manifest.replayFile != "${fixtureDir.name}.replay") {
+        val expectedReplayNames = setOf(
+            "${fixtureDir.name}.replay",
+            "${fixtureDir.name}.replay.enc",
+        )
+        if (manifest.replayFile !in expectedReplayNames) {
             fail(
                 FixtureFailureKind.ContractFailed,
                 manifest,
-                detail = "replayFile must equal ${fixtureDir.name}.replay",
+                detail = "replayFile must be ${fixtureDir.name}.replay or ${fixtureDir.name}.replay.enc",
             )
         }
         if (manifest.producer.project.isBlank() ||
@@ -226,6 +292,7 @@ class CrossProjectFixtureRunner(
         expected: FixtureExpected,
         document: ReplayDocument,
         replayFile: File,
+        replayText: String,
     ) {
         if (expected.forbiddenPlainTexts.isEmpty()) return
         val texts = LinkedHashSet<String>()
@@ -237,9 +304,14 @@ class CrossProjectFixtureRunner(
         for (resource in document.resources) {
             resource.data?.let { texts.add(it) }
         }
-        val raw = replayFile.readText(StandardCharsets.UTF_8)
+        // Authenticated plaintext from open(); also scan on-disk bytes so cleartext
+        // must not appear inside ciphertext files.
+        val onDisk = replayFile.readBytes().toString(StandardCharsets.ISO_8859_1)
         for (forbidden in expected.forbiddenPlainTexts) {
-            if (texts.any { it.contains(forbidden) } || raw.contains(forbidden)) {
+            if (texts.any { it.contains(forbidden) } ||
+                replayText.contains(forbidden) ||
+                onDisk.contains(forbidden)
+            ) {
                 fail(
                     FixtureFailureKind.PrivacyFailed,
                     manifest,

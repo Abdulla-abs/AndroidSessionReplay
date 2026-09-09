@@ -94,12 +94,16 @@ class ReplayEnvelopeCryptoTest {
 
     @Test
     fun writeSharedFixturesIfRequested() {
-        val outDir = File("../../fixtures/encryption/v1").canonicalFile
-        if (!outDir.exists()) return
+        val roots = listOf(
+            File("../../fixtures/encryption/v1").canonicalFile,
+            File("src/commonTest/resources/fixtures/encryption/v1").canonicalFile,
+            File("../fixtures/encryption/v1").canonicalFile,
+        )
+        val outDirs = roots.filter { it.exists() || it.parentFile?.exists() == true }
+        if (outDirs.isEmpty()) return
         val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
         try {
             val plaintextBytes = PLAINTEXT.toByteArray(Charsets.UTF_8)
-            File(outDir, "plaintext.replay").writeBytes(plaintextBytes)
             val valid = ReplayEnvelopeEncoder.encrypt(
                 plaintextUtf8 = plaintextBytes,
                 portableKey = pak,
@@ -108,13 +112,11 @@ class ReplayEnvelopeCryptoTest {
                 contentNonce = FIXED_CONTENT_NONCE,
                 portableNonce = FIXED_PORTABLE_NONCE,
             )
-            File(outDir, "valid-envelope.replay.enc").writeBytes(valid)
             val tampered = valid.copyOf().also {
                 it[it.lastIndex - 20] = (it[it.lastIndex - 20].toInt() xor 1).toByte()
             }
-            File(outDir, "tampered-ciphertext.replay.enc").writeBytes(tampered)
-            File(outDir, "truncated-tag.replay.enc").writeBytes(valid.copyOf(valid.size - 1))
-            File(outDir, "vector.json").writeText(
+            val truncated = valid.copyOf(valid.size - 1)
+            val vectorJson =
                 """
                 {
                   "notice": "TEST ONLY — do not reuse these keys for production recordings",
@@ -124,8 +126,18 @@ class ReplayEnvelopeCryptoTest {
                   "contentNonceBase64Url": "${ReplayBase64Url.encode(FIXED_CONTENT_NONCE)}",
                   "portableNonceBase64Url": "${ReplayBase64Url.encode(FIXED_PORTABLE_NONCE)}"
                 }
-                """.trimIndent() + "\n",
-            )
+                """.trimIndent() + "\n"
+            for (outDir in outDirs) {
+                outDir.mkdirs()
+                File(outDir, "plaintext.replay").writeBytes(plaintextBytes)
+                File(outDir, "valid-envelope.replay.enc").writeBytes(valid)
+                File(outDir, "tampered-ciphertext.replay.enc").writeBytes(tampered)
+                File(outDir, "truncated-tag.replay.enc").writeBytes(truncated)
+                File(outDir, "vector.json").writeText(vectorJson)
+                val packageDir = File(outDir, "valid-envelope")
+                packageDir.mkdirs()
+                File(packageDir, "valid-envelope.replay.enc").writeBytes(valid)
+            }
         } finally {
             pak.destroy()
         }
@@ -140,6 +152,6 @@ class ReplayEnvelopeCryptoTest {
         val FIXED_PORTABLE_NONCE = ByteArray(12) { (it + 5).toByte() }
 
         const val PLAINTEXT =
-            """{"format":"android-session-replay","version":1,"header":{"createdAtMs":1,"screenWidthPx":1080,"screenHeightPx":1920,"density":2.75,"orientation":"portrait","recorderVersion":"test"},"frames":[{"type":"full","timestampMs":0,"screenId":"s","roots":[{"id":1,"type":"View","bounds":{"l":0,"t":0,"r":10,"b":10}}]}],"events":[],"resources":[]}"""
+            """{"format":"android-session-replay","version":1,"header":{"createdAtMs":1,"screenWidthPx":1080,"screenHeightPx":1920,"density":2.75,"orientation":"portrait","recorderVersion":"test"},"frames":[{"type":"full","timestampMs":0,"screenId":"s","nodes":[{"id":1,"parentId":null,"type":"View","left":0,"top":0,"right":10,"bottom":10,"visibility":"visible","alpha":1.0,"text":null,"children":[]}]}],"events":[],"resources":[]}"""
     }
 }

@@ -1,6 +1,6 @@
 # Replay 跨设备加密与本地访问控制实施方案
 
-状态：**真机 instrumentation 已通过（API 28）；下一步 Demo / 接入文档（API 24–25 Os.link 仍建议补测）**
+状态：**真机 instrumentation 已通过（API 28）；CrossProjectFixtureRunner 解密路径已完成；下一步 Demo / 接入文档（API 24–25 Os.link 仍建议补测）**
 
 优先级：**P0 / 路线图下一项**
 
@@ -16,6 +16,7 @@
 - Player：`ReplayContainerDetector`、`EncryptedReplaySource`、Desktop 密钥输入与加密/明文状态
 - JVM 单元测试：Android crypto + Player crypto
 - `ReplayPortableEncryptionInstrumentedTest`：API 28 真机 **10/10 PASSED**（NIO no-replace、final 不覆盖、recovery 竞态、PAK 长期持有、正常/中断/缺 PAK 恢复）
+- CrossProjectFixtureRunner 解密路径：`ReplayContainerDetector.open` + `FixtureReplayInput` + `CrossProjectFixtureRunnerEncryptionTest`
 
 审查修复（真机前 / 真机中）：
 
@@ -29,9 +30,15 @@
 待补齐：
 
 - API 24–25 真机 / 模拟器补测 `Os.link` + `Os.remove` 的 `moveIfAbsent` 路径（当前仅连到 API 28）
-- 正式 CrossProjectFixtureRunner 解密路径
 - 接入文档 / 迁移说明
 - Demo App 默认切到加密录制路径（暂不建议）
+
+本步已完成（2026-09-09）：
+
+- `ReplayContainerDetector.open`：magic 检测 → 明文 / `EncryptedReplaySource`；缺 PAK → `PortableKeyRequired`（NeedsPortableKey）
+- `FixtureReplayInput` + `--portable-key` / `--portable-key-file`（`FixturePortableKeyArgs`）
+- `CrossProjectFixtureRunner` 经 open 读盘；解密明文仅内存
+- `CrossProjectFixtureRunnerEncryptionTest`：正确/错误/缺 PAK、明文兼容、篡改、超限、非法 JSON
 
 ## 1. 决策与目标
 
