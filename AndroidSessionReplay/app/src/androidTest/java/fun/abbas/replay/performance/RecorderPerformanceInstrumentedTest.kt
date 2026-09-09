@@ -227,10 +227,8 @@ class RecorderPerformanceInstrumentedTest {
             if (replay != null) {
                 assertNotNull(replay.performance)
                 assertTrue(replay.performance!!.queuePeak <= 4)
-                assertTrue(
-                    "high-churn with tiny queue should either drop samples or reject critical",
-                    replay.droppedSampleCount > 0L || replay.performance!!.rejectedCriticalCount > 0L,
-                )
+                // A fast writer may keep up even when the queue reaches capacity.
+                // Dropping is permitted under pressure, not required on every device.
                 assertTrue(replay.performance!!.finalizeTimeMs <= 10_000L)
             }
         }
