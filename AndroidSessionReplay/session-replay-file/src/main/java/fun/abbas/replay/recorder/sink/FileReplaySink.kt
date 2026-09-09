@@ -32,6 +32,7 @@ class FileReplaySink(
     private val finalizationHeadroomBytes: Long,
     private val maxDurationMs: Long,
     private val config: FileReplaySinkConfig = FileReplaySinkConfig(),
+    private val clock: ReplayClock = SystemReplayClock,
 ) : ReplaySink {
     private val workDir: File = File(
         output.directory,
@@ -45,7 +46,7 @@ class FileReplaySink(
     private var writeFailed: RecorderWriteFailure? = null
     private var nextSequence = 0L
     private var lastFlushElapsedMs = 0L
-    private val startElapsedMs = AtomicLong(System.currentTimeMillis())
+    private val startElapsedMs = AtomicLong(clock.elapsedRealtimeMs())
 
     private val openFrames = ArrayList<ReplayFrame>()
     private val openEvents = ArrayList<ReplayEvent>()
@@ -99,7 +100,7 @@ class FileReplaySink(
             finalizationHeadroomBytes = finalizationHeadroomBytes,
         )
         opened = true
-        startElapsedMs.set(System.currentTimeMillis())
+        startElapsedMs.set(clock.elapsedRealtimeMs())
         lastFlushElapsedMs = 0L
     }
 
@@ -216,7 +217,8 @@ class FileReplaySink(
         }
 
         return try {
-            val staged = File(workDir, "staged.v1.json")
+            // Write staged JSON directly as the sibling `.tmp` so promote is zero-copy.
+            val staged = output.tempFile
             val streamed = StreamingV1JsonWriter(maxFileBytes).write(workDir, staged)
             streamed.fold(
                 onSuccess = { report ->
@@ -346,6 +348,12 @@ class FileReplaySink(
     }
 
     private fun writeSegment(type: Type, payload: ByteArray) {
+        if (payload.size.toLong() > FileReplaySinkConfig.MAX_SEGMENT_BYTES) {
+            markFailed(
+                "Segment payload ${payload.size} exceeds hard max ${FileReplaySinkConfig.MAX_SEGMENT_BYTES}",
+            )
+            return
+        }
         val sequence = nextSequence
         nextSequence += 1L
         val encoded = SegmentCodec.encode(sequence, type, payload)
@@ -371,7 +379,7 @@ class FileReplaySink(
         check(opened && !closed) { "FileReplaySink is not open" }
     }
 
-    private fun elapsedMs(): Long = (System.currentTimeMillis() - startElapsedMs.get()).coerceAtLeast(0L)
+    private fun elapsedMs(): Long = (clock.elapsedRealtimeMs() - startElapsedMs.get()).coerceAtLeast(0L)
 
     private fun utf8Size(text: String): Long = text.toByteArray(Charsets.UTF_8).size.toLong()
 }

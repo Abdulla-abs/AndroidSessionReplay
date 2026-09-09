@@ -59,8 +59,10 @@ class AtomicReplayFileWriter(
     }
 
     /**
-     * Promotes an already-written staged JSON file (e.g. from [fun.abbas.replay.recorder.sink.StreamingV1JsonWriter])
-     * through the same integrity + atomic replace path as [write].
+     * Promotes an already-written staged JSON file through integrity + atomic replace.
+     * When [staged] is already [ReplayOutput.tempFile], no byte copy is performed.
+     * On integrity/rename failure the temp (or staged temp) is retained for recovery and
+     * any existing final file is left untouched.
      */
     fun promoteStagedJson(staged: File, output: ReplayOutput): Result<File> {
         val directory = output.directory
@@ -81,18 +83,23 @@ class AtomicReplayFileWriter(
         }
 
         val temp = output.tempFile
+        val finalFile = output.finalFile
         return try {
-            if (temp.exists() && !temp.delete()) {
-                return Result.failure(RecorderError.WriteFailed("Cannot clear temp file: ${temp.absolutePath}"))
+            if (staged.parentFile?.canonicalFile != finalFile.parentFile?.canonicalFile) {
+                return Result.failure(
+                    RecorderError.WriteFailed(
+                        "Staged json must share the final file directory for zero-copy promote",
+                    ),
+                )
             }
-            java.io.FileInputStream(staged).use { input ->
-                FileOutputStream(temp).use { outputStream ->
-                    input.copyTo(outputStream)
-                    outputStream.flush()
-                    outputStream.fd.sync()
+            if (staged.canonicalFile != temp.canonicalFile) {
+                if (temp.exists() && !temp.delete()) {
+                    return Result.failure(RecorderError.WriteFailed("Cannot clear temp file: ${temp.absolutePath}"))
                 }
+                // Same-directory rename/move — avoids a full byte copy of multi-MiB JSON.
+                AtomicFileMoves.replace(staged, temp)
             }
-            promoteValidatedTemp(temp, output.finalFile)
+            promoteValidatedTemp(temp, finalFile)
         } catch (error: Exception) {
             Result.failure(RecorderError.WriteFailed("Failed to promote staged replay file", error))
         }

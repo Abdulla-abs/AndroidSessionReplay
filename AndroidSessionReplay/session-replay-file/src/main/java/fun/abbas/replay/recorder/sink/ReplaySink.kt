@@ -43,7 +43,21 @@ sealed interface SinkResult {
 }
 
 data class FileReplaySinkConfig(
-    val segmentMaxBytes: Long = 256L * 1024L,
+    val segmentMaxBytes: Long = MAX_SEGMENT_BYTES,
     val segmentMaxItems: Int = 16,
     val flushIntervalMs: Long = 250L,
-)
+) {
+    init {
+        require(segmentMaxBytes > 0L) { "segmentMaxBytes must be > 0" }
+        require(segmentMaxBytes <= MAX_SEGMENT_BYTES) {
+            "segmentMaxBytes=$segmentMaxBytes exceeds hard max $MAX_SEGMENT_BYTES"
+        }
+        require(segmentMaxItems > 0) { "segmentMaxItems must be > 0" }
+        require(flushIntervalMs > 0L) { "flushIntervalMs must be > 0" }
+    }
+
+    companion object {
+        /** Hard upper bound for one in-memory segment decode during streaming finalize. */
+        const val MAX_SEGMENT_BYTES: Long = 256L * 1024L
+    }
+}
