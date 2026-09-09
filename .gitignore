@@ -14,6 +14,8 @@
 # Fixture host staging (formal fixtures live under SessionReplayPlayer test resources)
 /fixtures/.generated/**
 !/fixtures/.generated/.gitkeep
+/fixtures/pulled/**
+!/fixtures/pulled/.gitkeep
 /fixtures/v1/**
 !/fixtures/v1/.gitkeep
 !/fixtures/README.md

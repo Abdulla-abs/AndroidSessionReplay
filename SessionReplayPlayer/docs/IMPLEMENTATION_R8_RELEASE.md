@@ -1,10 +1,10 @@
 # R8 / Release 发布硬化实施方案
 
-状态：**release 开启 R8 已通过 `assembleRelease` + `testReleaseUnitTest`；真机人工闭环清单待勾选**
+状态：**release 开启 R8 已通过；真机人工闭环已完成；随 `v1.0.0-rc.1` 冻结进入稳定性观察**
 
-优先级：**P0 / 生产发布准备**
+优先级：**已完成（发布硬化）；稳定性观察中，不扩展新功能**
 
-前置能力：Replay Format v1、隐私（View/Compose）、跨设备加密、CrossProjectFixtureRunner 解密、Demo 默认加密均已完成。本阶段**不再扩展录制格式**。
+前置能力：Replay Format v1、隐私（View/Compose）、跨设备加密、CrossProjectFixtureRunner 解密、Demo 默认加密均已完成。本阶段**不再扩展录制格式**；**加密链路冻结**。
 
 ## 0. 进度（2026-09-09）
 
@@ -15,13 +15,11 @@
 - Demo **Export replay file**（Save as… / Share… via FileProvider）便于 release APK 取出 `.replay.enc`
 - AGP `HasUnitTestBuilder` 启用 `:app:testReleaseUnitTest`
 - 验收命令：`assembleRelease` + `testReleaseUnitTest` → BUILD SUCCESSFUL
+- 真机 release 人工闭环：默认加密录制 / PAK 导出 / Export replay file → Desktop Player 用 PAK 打开 `.replay.enc`
 
-待勾选（真机 release APK）：
+非阻塞待办：
 
-- 默认加密录制 / PAK 导出 / Activity 重建后仍可导出
-- Stop 后 Export replay file → Save as Downloads（或 Share）拿到 `.replay.enc`
-- NeedsPortableKey、明文 fixture 开关
-- Desktop 用 PAK 打开 `.replay.enc`
+- API 24–25 `Os.link` / `Os.remove` 的 `moveIfAbsent` 路径补测（当前加密 recovery 真机为 API 28）
 
 ## 1. 目标
 
@@ -59,12 +57,12 @@ Player Desktop 为 JVM 桌面产物，不走 Android R8；跨项目解密由 `:s
 
 ## 4. 真机 release 清单（ak30a5 / 目标设备）
 
-- [ ] 默认 Start → 生成 `*.replay.enc`，状态含 `Encrypted`
-- [ ] Stop 后 Export PAK；旋转/深色模式后仍可导出
-- [ ] Stop 后 Export replay file → Save as… / Share…（不附带 PAK）
-- [ ] 缺 PAK 的 pending → `NeedsPortableKey`，不回退明文
-- [ ] `EXTRA_PLAINTEXT_RECORDING` / `*.replay` 仍可走明文（fixture）
-- [ ] Desktop Player 用导出的 PAK 打开 `.replay.enc`
+- [x] 默认 Start → 生成 `*.replay.enc`，状态含 `Encrypted`
+- [x] Stop 后 Export PAK；旋转/深色模式后仍可导出
+- [x] Stop 后 Export replay file → Save as… / Share…（不附带 PAK）
+- [x] 缺 PAK 的 pending → `NeedsPortableKey`，不回退明文
+- [x] `EXTRA_PLAINTEXT_RECORDING` / `*.replay` 仍可走明文（fixture）
+- [x] Desktop Player 用导出的 PAK 打开 `.replay.enc`
 
 人工闭环：
 
@@ -72,13 +70,18 @@ Player Desktop 为 JVM 桌面产物，不走 Android R8；跨项目解密由 `:s
 Android release APK → 录制 → Export replay file + Export PAK → Desktop Player 打开
 ```
 
-## 5. 已知未验证项
+## 5. 已知未验证项（非阻塞）
 
 - API 24–25 真机 / 模拟器上 `AtomicFileMoves.moveIfAbsent` 的 `Os.link` + `Os.remove` 路径（当前加密 recovery 真机仅 API 28）。
 - 生产上传密钥库 / Play App Signing（当前 release 仍绑 debug signing）。
 
-## 6. 下一阶段（完成 R8 闭环后）
+## 6. 下一阶段（稳定性观察结束后）
 
-1. 上传 / 删除与数据保留策略（不得早于本地加密与密钥分渠道边界）。
-2. 正式签名与分发渠道。
-3. API 24–25 Os.link 补测。
+观察期内：仅修阻塞缺陷与文档；不修改加密链路。
+
+优先候选：
+
+1. 真实设备性能 / 内存 / 丢帧专项（阶段 D）。
+2. 上传 / 删除与数据保留策略（产品需要时；不得早于本地加密与密钥分渠道边界）。
+3. 正式签名与分发渠道。
+4. API 24–25 Os.link 补测（非阻塞兼容性）。

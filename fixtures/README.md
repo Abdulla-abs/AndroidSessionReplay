@@ -6,6 +6,9 @@
 # Host staging for pulled device outputs before promote:
 #   fixtures/.generated/<name>/
 #
+# Ad-hoc device pulls (gitignored; never commit delivery assets here):
+#   fixtures/pulled/
+#
 # Formal committed fixtures (source of truth):
 #   SessionReplayPlayer/shared/src/commonTest/resources/fixtures/v1/<name>/
 #

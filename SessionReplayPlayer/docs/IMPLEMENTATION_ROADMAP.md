@@ -14,31 +14,21 @@
 - 文件格式、版本、时间戳、Full Snapshot、事件和隐私字段已有自动化校验。
 - 大文件性能测试框架已建立；真实设备性能测试暂缓。
 
-当前阶段：**阶段 C 已完成；阶段 D 性能专项暂缓，继续推进非性能生产能力**。
+当前阶段：**`v1.0.0-rc.1` 发布候选已冻结；进入稳定性观察。暂停新功能开发；加密链路不再修改。**
 
-> 决策（2026-09-09）：暂不执行真实设备性能、长时间 soak、容量基线和丢帧压力测试。该专项保留在路线图中，但不阻塞当前播放器和功能开发，也不代表已经完成性能验收。
+> 决策（2026-09-09）：发布前最终清理与版本冻结完成。暂不执行真实设备性能、长时间 soak、容量基线和丢帧压力测试。该专项保留在路线图中，作为稳定性观察结束后的优先候选，但不阻塞本 RC。服务器上传仍暂不实施。
 
 进度：
 
-- 阶段 A：帧步进、Full/Diff/Recovery/Screenshot 状态标签。
-- 阶段 B：事件列表跳转 + 画布选节点 + 右侧检查器分析闭环。
-- 阶段 C（进行中）：
-  - 真机 fixture：
-ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest。
-  - 合成 Diff / Recovery / Screenshot-only fixture 包已纳入 Runner。
-  - 非法文件负向测试（IllegalReplayFixtureTest）。
-  - Replay Format v1 兼容性规则见 FORMAT_COMPATIBILITY.md。
-  - Desktop Compose UI 自动化：:desktopApp:test（ReplayPlayerComposeUiTest）覆盖打开/播放暂停/帧步进/时间轴/倍速/事件跳转/画布选节点/检查器/Recovery·Screenshot 状态。
-- 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧）暂缓。
-- 已完成并真机验证：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)；TCL ak30a5 / API 28）。该任务独立于性能专项。
-- 已完成：文件大小、录制时长和磁盘空间限制（见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。JVM 与 TCL `ak30a5` / API 28 真机 `ReplayRecorderLimitsInstrumentedTest` 7/7 已通过。该任务按可靠性能力独立推进，不是性能验收。
-- 已完成并真机验证：传统 Android View 隐私控制与敏感内容防泄漏（见 [IMPLEMENTATION_VIEW_PRIVACY.md](IMPLEMENTATION_VIEW_PRIVACY.md)；TCL `ak30a5` / API 28）。采集前脱敏、公开 `mask/unmask/block` API、Block 占位、真机 `privacy-controls` fixture promote 与 Player 回归已完成。
-- 已完成并真机验证：Compose 结构化采集与隐私（见 [IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md](IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md)；TCL `ak30a5` / API 28）。显式 `modifier.replayCapture`、共享 `TextPrivacyPolicy`、`compose-controls` / `mixed-view-compose` fixture promote 与 Player Inspector 回归已完成。
-- 已完成：Replay 跨设备加密与本地访问控制（见 [IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md](IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)）。Android Writer、Player 解密、`CrossProjectFixtureRunner` 加密包、Demo 默认 `startEncrypted` + 进程级 PAK、生产接入文档均已落地。**未验证：** API 24–25 `Os.link`/`Os.remove` 的 `moveIfAbsent` 路径。
-- 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block（见 [IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md](IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md)）。原因是截图关键帧会显著增加文件体积、编码和内存成本；恢复时截图采集与像素脱敏仍必须作为同一项交付。
-- **下一项（P0）：发布硬化 — R8/ProGuard 与 release 真机闭环**（见 [IMPLEMENTATION_R8_RELEASE.md](IMPLEMENTATION_R8_RELEASE.md)）。完成后才评估上传 / 删除 / 数据保留；上传不得早于本地加密与密钥分渠道边界。
-- 加密人工闭环已完成：release APK 录制并导出 `.replay.enc` 与 PAK，Desktop Player 已成功打开；API 24–25 `Os.link`/`Os.remove` 仍作为非阻塞兼容性补测。
-- **服务器上传暂不实施**：当前交付范围为本地加密、文件导出和跨设备离线打开；上传、远程播放、分片重试及服务端保留/删除策略列为后续独立项目。
+- 阶段 A / B / C：播放器 MVP、分析闭环、跨项目 fixture（含 `recycler-scroll`、`screen-navigation`）与 Format v1 兼容规则已完成。
+- 已完成并真机验证：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)；TCL ak30a5 / API 28）。
+- 已完成：文件大小、录制时长和磁盘空间限制（见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。
+- 已完成并真机验证：传统 View 与 Compose 隐私（见 [IMPLEMENTATION_VIEW_PRIVACY.md](IMPLEMENTATION_VIEW_PRIVACY.md)、[IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md](IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md)）。
+- 已完成：ASRENC01 跨设备加密、Player 解密、Demo 默认加密、release APK 人工闭环（见 [IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md](IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)、[IMPLEMENTATION_R8_RELEASE.md](IMPLEMENTATION_R8_RELEASE.md)、根目录 [CHANGELOG.md](../../CHANGELOG.md)）。
+- **非阻塞待办**：API 24–25 `Os.link`/`Os.remove` 的 `moveIfAbsent` 路径补测（当前真机为 API 28）。
+- 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block；阶段 D 性能/内存/丢帧；服务器上传与数据生命周期。
+- **稳定性观察期间**：仅修阻塞缺陷与文档；不扩展加密链路、不提升 Format 主版本、不开新功能专项。
+- **观察结束后优先候选**：真实设备性能/内存/丢帧专项；或（产品需要时）服务器上传与数据生命周期设计。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过。
 
 ## 3. 产品边界
@@ -188,9 +178,9 @@ cd SessionReplayPlayer
 4. 完成节点检查器和事件跳转。
 5. 增加复杂场景 fixture 和损坏文件测试。
 6. 暂缓 Recorder 性能、内存、丢帧和长时间录制专项；异常退出恢复与文件完整性已单独完成。
-7. ~~完成隐私与本地加密。~~ 发布硬化已完成；服务器上传与保留策略暂不实施，继续使用本地导出 + 独立 PAK 传递。
+7. ~~完成隐私与本地加密。~~ ~~发布硬化已完成。~~ **`v1.0.0-rc.1` 已冻结**；服务器上传与保留策略暂不实施；进入稳定性观察。加密链路不再修改。
 
-PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。API 24–25 `Os.link`/`Os.remove` 标为未验证兼容项。
+PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。API 24–25 `Os.link`/`Os.remove` 标为非阻塞兼容性待办。
 
 每个阶段都应保持 Android → `.replay` → Windows Player 的回归测试通过。
 
