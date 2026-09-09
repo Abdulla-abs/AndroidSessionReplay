@@ -52,6 +52,7 @@ class ReplayComposePrivacyInstrumentedTest {
             putExtra(ComposeControlsActivity.EXTRA_USE_EXTERNAL_FILES, true)
             putExtra(ComposeControlsActivity.EXTRA_REPLAY_SUBDIR, "fixtures/compose-privacy-test")
             putExtra(ComposeControlsActivity.EXTRA_REPLAY_FILE_NAME, "compose-controls.replay")
+            putExtra(ComposeControlsActivity.EXTRA_PLAINTEXT_RECORDING, true)
             putExtra(ComposeControlsActivity.EXTRA_SEED_SECRETS, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
@@ -124,6 +125,7 @@ class ReplayComposePrivacyInstrumentedTest {
             putExtra(MixedViewComposeActivity.EXTRA_USE_EXTERNAL_FILES, true)
             putExtra(MixedViewComposeActivity.EXTRA_REPLAY_SUBDIR, "fixtures/mixed-privacy-test")
             putExtra(MixedViewComposeActivity.EXTRA_REPLAY_FILE_NAME, "mixed-view-compose.replay")
+            putExtra(MixedViewComposeActivity.EXTRA_PLAINTEXT_RECORDING, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
 

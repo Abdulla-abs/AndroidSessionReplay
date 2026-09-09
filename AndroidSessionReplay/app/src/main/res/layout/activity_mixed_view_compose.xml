@@ -33,6 +33,13 @@
             android:text="Stop" />
     </LinearLayout>
 
+    <Button
+        android:id="@+id/btnExportPak"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:enabled="false"
+        android:text="Export PAK to clipboard" />
+
     <TextView
         android:id="@+id/viewSidePublic"
         android:layout_width="match_parent"

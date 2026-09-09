@@ -1,6 +1,6 @@
 # Replay 跨设备加密与本地访问控制实施方案
 
-状态：**真机 instrumentation 已通过（API 28）；CrossProjectFixtureRunner 解密路径已完成；下一步 Demo / 接入文档（API 24–25 Os.link 仍建议补测）**
+状态：**Demo 默认加密录制 + 生产接入文档已落地；API 24–25 Os.link 仍建议补测**
 
 优先级：**P0 / 路线图下一项**
 
@@ -17,6 +17,8 @@
 - JVM 单元测试：Android crypto + Player crypto
 - `ReplayPortableEncryptionInstrumentedTest`：API 28 真机 **10/10 PASSED**（NIO no-replace、final 不覆盖、recovery 竞态、PAK 长期持有、正常/中断/缺 PAK 恢复）
 - CrossProjectFixtureRunner 解密路径：`ReplayContainerDetector.open` + `FixtureReplayInput` + `CrossProjectFixtureRunnerEncryptionTest`
+- Demo 默认 `startEncrypted` + Export PAK；fixture/instrumented 明文入口通过 `EXTRA_PLAINTEXT_RECORDING` / `*.replay` 保留
+- 生产接入章节（本文 §17）
 
 审查修复（真机前 / 真机中）：
 
@@ -30,10 +32,9 @@
 待补齐：
 
 - API 24–25 真机 / 模拟器补测 `Os.link` + `Os.remove` 的 `moveIfAbsent` 路径（当前仅连到 API 28）
-- 接入文档 / 迁移说明
-- Demo App 默认切到加密录制路径（暂不建议）
+- Demo / Player 端到端真机联调（导出 PAK → Desktop 打开）人工验收
 
-本步已完成（2026-09-09）：
+本步此前已完成（CrossProjectFixtureRunner）：
 
 - `ReplayContainerDetector.open`：magic 检测 → 明文 / `EncryptedReplaySource`；缺 PAK → `PortableKeyRequired`（NeedsPortableKey）
 - `FixtureReplayInput` + `--portable-key` / `--portable-key-file`（`FixturePortableKeyArgs`）
@@ -559,3 +560,87 @@ cd ..\SessionReplayPlayer
 - [Android Developers：Cryptography](https://developer.android.com/privacy-and-security/cryptography)
 - [Android Developers：Android Keystore system](https://developer.android.com/privacy-and-security/keystore)
 
+## 17. 生产接入指南
+
+### 17.1 推荐入口：`startEncrypted`
+
+生产路径只写 `.replay.enc`，不要把 Replay JSON 明文落到磁盘。
+
+```kotlin
+val pak = ReplayPortableKey.generate()
+try {
+    recorder.startEncrypted(
+        EncryptedReplayOutput(
+            directory = EncryptedReplayOutput.defaultAppPrivateDirectory(context),
+            fileName = "session.replay.enc",
+            portableKeyProvider = { pak.copyForUse() },
+            enableLocalRecoverySlot = true,
+        ),
+    ) { result ->
+        result.onFailure { /* show stable error; never fall back to plaintext start */ }
+    }
+    // Keep `pak` for the recording lifetime (and export after stop).
+} finally {
+    // Destroy when the session ends and the user no longer needs export.
+    // pak.destroy()
+}
+```
+
+要点：
+
+- `portableKeyProvider.acquire()` 应返回 **[ReplayPortableKey.copyForUse]** 副本。
+- Recorder 在 `prepare` 后通过 `withAcquiredPortableKey` **自动 destroy 该副本**；长期持有的 `pak` 不会被 destroy。
+- 失败路径不得调用 `start(ReplayOutput)` 作为降级。
+
+### 17.2 PAK 生命周期
+
+| 阶段 | 行为 |
+|------|------|
+| 录制前 | `ReplayPortableKey.generate()`（`SecureRandom`） |
+| 录制中 | 进程内保留 `pak`；只通过 `copyForUse()` 交给 Recorder |
+| 停止后 | 向用户提供显式“导出 PAK”入口（剪贴板 / 安全分享），**不要**写入日志 |
+| Demo Activity 重建 | PAK 挂在 `DemoApp` 进程级 session，**不要**在 `Activity.onDestroy` 销毁 |
+| 结束 | 新录制 `begin()` 替换旧密钥，或显式 `destroy()`；进程被杀后 PAK 丢失可接受（恢复显示 `NeedsPortableKey`） |
+
+禁止：
+
+- 把 PAK 写入 `.replay.enc`、普通日志、`Intent` / `Bundle`、SharedPreferences、或与文件同目录的 sidecar。
+- 通过 CLI 参数、聊天/邮件明文、二维码邻接文件传递生产密钥（测试 runner 的 `--portable-key` 仅限自动化）。
+- 硬编码 PAK。
+- 将剪贴板当作生产密钥传递方案（Demo 导出仅用于本机粘贴到 Player；可能被键盘/剪贴板管理器读取，应尽快转移并依赖敏感标记与短时自动清除）。
+
+跨设备传递：文件与 PAK **分渠道**；接收方在 Desktop Player 打开 `.replay.enc` 时粘贴 Base64URL（43 字符）。
+
+### 17.3 Portable slot vs Local slot
+
+- **Portable slot（PAK）**：跨设备打开的必要条件；Player / 另一台设备只认这个。
+- **Local slot（Android Keystore LRK）**：仅本机恢复 `.replay.enc.tmp`；不可导出；丢失后自动恢复返回 `NeedsPortableKey`，需用户提供 PAK。
+
+### 17.4 错误与恢复
+
+| 情况 | 期望 |
+|------|------|
+| 缺 PAK 打开 / 恢复 | `PortableKeyRequired` / `NeedsPortableKey`；**不**当明文解析 |
+| 错误 PAK / 篡改 | `InvalidKeyOrCorruptEnvelope`（与错误密钥统一文案） |
+| 超限 / 畸形 header | `EnvelopeTooLarge` / `MalformedEnvelope` 等稳定类型 |
+| Local Keystore 不可用 | 仍可只写 portable slot；不得改写明文 |
+
+### 17.5 Player 打开流程
+
+```text
+选文件 → ReplayContainerDetector（magic ASRENC01）
+      → 需要 PAK 输入
+      → EncryptedReplaySource.readText()（内存解密）
+      → JsonReplayDecoder / 播放
+```
+
+明文 `.replay` 仍可打开，但 UI 标记为 Unencrypted。
+
+### 17.6 Demo App 行为
+
+- 默认 Start → `startEncrypted`，状态显示 `Encrypted`，产出 `*.replay.enc`。
+- `DemoPortableKeySession` 挂在 `DemoApp`（进程级）；配置变更重建 Activity 后仍可 Export PAK。
+- Stop 后 **Export PAK to clipboard**（敏感标记 + 约 60s 后若仍为该 clip 则清除；Toast 提醒立即转移）。剪贴板仅 Demo，不是生产密钥通道。
+- Fixture / instrumentation：`EXTRA_PLAINTEXT_RECORDING=true` 或显式 `*.replay` 文件名 → 保留 `start(ReplayOutput)`。
+- Pending 加密恢复缺 PAK 时状态显示 `NeedsPortableKey`，不回退明文。
+- 进程被系统杀死后 PAK 丢失可接受；恢复继续报告 `NeedsPortableKey`。

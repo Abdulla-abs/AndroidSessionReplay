@@ -10,14 +10,18 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import `fun`.abbas.replay.R
+import `fun`.abbas.replay.demoPortableKeySession
 import `fun`.abbas.replay.recorder.DefaultReplayRecorder
-import `fun`.abbas.replay.recorder.api.ReplayOutput
+import `fun`.abbas.replay.recorder.DemoReplayDestination
+import `fun`.abbas.replay.recorder.DemoReplayDestinations
+import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import java.io.File
 
 /**
  * Performance-only Activity with seeded, configurable View load and churn.
+ * Default recording is encrypted; instrumented perf profiles pass `*.replay` for plaintext.
  */
 class PerformanceActivity : AppCompatActivity() {
     private lateinit var recorder: DefaultReplayRecorder
@@ -26,13 +30,18 @@ class PerformanceActivity : AppCompatActivity() {
     private lateinit var pageController: PerformancePageController
     private lateinit var pageConfig: PerformancePageConfig
     private lateinit var recorderConfig: ReplayRecorderConfig
+    private val keySession get() = demoPortableKeySession()
 
     private val recorderListener = ReplayRecorderListener { reason, result ->
         runOnUiThread {
             pageController.stopChurn()
             result.onSuccess { file ->
+                val protection = when (file.protection) {
+                    ReplayProtection.EncryptedPortable -> "Encrypted"
+                    ReplayProtection.Plaintext -> "Unencrypted"
+                }
                 statusText.text =
-                    "Auto-stopped (${reason.name}) frames=${file.frameCount} " +
+                    "Auto-stopped (${reason.name}) · $protection frames=${file.frameCount} " +
                         "events=${file.eventCount} path=${file.file.name}"
                 toast("Auto-stopped: ${reason.name}")
             }.onFailure { error ->
@@ -59,7 +68,7 @@ class PerformanceActivity : AppCompatActivity() {
             config = recorderConfig,
             listener = recorderListener,
         )
-        recorder.scheduleRecoverPending(resolveReplayOutput().directory)
+        recorder.scheduleRecoverPending(resolveOutputDirectory())
 
         statusText = findViewById(R.id.perfStatus)
         configText = findViewById(R.id.perfConfig)
@@ -97,15 +106,34 @@ class PerformanceActivity : AppCompatActivity() {
         if (this::recorderConfig.isInitialized) recorderConfig else null
 
     private fun startRecording() {
-        val output = resolveReplayOutput()
+        val destination = resolveDestination()
         statusText.text = "Preparing…"
-        recorder.start(output) { result ->
-            result.onSuccess {
-                pageController.startChurn()
-                statusText.text = "Recording → ${output.finalFile.name}"
-            }.onFailure {
-                toast(it.message ?: "start failed")
-                statusText.text = "Start failed: ${it.message}"
+        when (destination) {
+            is DemoReplayDestination.Encrypted -> {
+                recorder.startEncrypted(destination.output) { result ->
+                    result.onSuccess {
+                        pageController.startChurn()
+                        statusText.text =
+                            "Encrypted · Recording → ${destination.output.finalFile.name}"
+                    }.onFailure {
+                        keySession.destroy()
+                        toast(it.message ?: "start failed")
+                        statusText.text = "Start failed: ${it.message}"
+                    }
+                }
+            }
+            is DemoReplayDestination.Plaintext -> {
+                keySession.destroy()
+                recorder.start(destination.output) { result ->
+                    result.onSuccess {
+                        pageController.startChurn()
+                        statusText.text =
+                            "Unencrypted · Recording → ${destination.output.finalFile.name}"
+                    }.onFailure {
+                        toast(it.message ?: "start failed")
+                        statusText.text = "Start failed: ${it.message}"
+                    }
+                }
             }
         }
     }
@@ -117,8 +145,12 @@ class PerformanceActivity : AppCompatActivity() {
             runOnUiThread {
                 result.onSuccess { file ->
                     val perf = file.performance
+                    val protection = when (file.protection) {
+                        ReplayProtection.EncryptedPortable -> "Encrypted"
+                        ReplayProtection.Plaintext -> "Unencrypted"
+                    }
                     statusText.text =
-                        "Stopped frames=${file.frameCount} events=${file.eventCount} " +
+                        "Stopped · $protection frames=${file.frameCount} events=${file.eventCount} " +
                             "dropped=${file.droppedSampleCount}\n" +
                             "captureP95=${perf?.capture?.p95Ms} preDrawP95=${perf?.preDraw?.p95Ms} " +
                             "queuePeak=${perf?.queuePeak} finalizeMs=${perf?.finalizeTimeMs}"
@@ -152,17 +184,25 @@ class PerformanceActivity : AppCompatActivity() {
         )
     }
 
-    private fun resolveReplayOutput(): ReplayOutput {
-        val fileName = intent.getStringExtra(EXTRA_REPLAY_FILE_NAME) ?: "perf-session.replay"
+    private fun resolveOutputDirectory(): File {
         val subdir = intent.getStringExtra(EXTRA_REPLAY_SUBDIR) ?: "perf-replays"
         val base = if (intent.getBooleanExtra(EXTRA_USE_EXTERNAL_FILES, false)) {
             getExternalFilesDir(null) ?: cacheDir
         } else {
             cacheDir
         }
-        val dir = File(base, subdir).also { it.mkdirs() }
-        return ReplayOutput(directory = dir, fileName = fileName)
+        return File(base, subdir).also { it.mkdirs() }
     }
+
+    private fun resolveDestination(): DemoReplayDestination =
+        DemoReplayDestinations.resolve(
+            intent = intent,
+            directory = resolveOutputDirectory(),
+            defaultEncryptedFileName = "perf-session.replay.enc",
+            defaultPlaintextFileName = "perf-session.replay",
+            keySession = keySession,
+            fileNameExtra = EXTRA_REPLAY_FILE_NAME,
+        )
 
     private fun buildConfigLabel(nodeEstimate: Int): String {
         return "profile=${pageConfig.profile} seed=${pageConfig.seed} " +

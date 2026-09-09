@@ -22,7 +22,8 @@ class TimingHistogramTest {
         assertEquals(5L, stats.count)
         assertEquals(4.0, stats.averageMs, 0.001)
         assertEquals(3.0, stats.p50Ms, 0.001)
-        assertEquals(10.0, stats.p95Ms, 0.001)
+        // Nearest lower rank: floor((n-1)*0.95) = 3 → 4ms for [1,2,3,4,10]
+        assertEquals(4.0, stats.p95Ms, 0.001)
         assertEquals(10.0, stats.maxMs, 0.001)
     }
 

@@ -36,17 +36,20 @@ object FixtureUiDriver {
             putExtra(MainActivity.EXTRA_USE_EXTERNAL_FILES, true)
             putExtra(MainActivity.EXTRA_REPLAY_SUBDIR, "fixtures/$scenarioName")
             putExtra(MainActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
+            putExtra(MainActivity.EXTRA_PLAINTEXT_RECORDING, true)
             putExtra(MainActivity.EXTRA_AUTO_TICK, false)
             if (activityClass == ComposeControlsActivity::class.java) {
                 putExtra(ComposeControlsActivity.EXTRA_USE_EXTERNAL_FILES, true)
                 putExtra(ComposeControlsActivity.EXTRA_REPLAY_SUBDIR, "fixtures/$scenarioName")
                 putExtra(ComposeControlsActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
+                putExtra(ComposeControlsActivity.EXTRA_PLAINTEXT_RECORDING, true)
                 putExtra(ComposeControlsActivity.EXTRA_SEED_SECRETS, seedSecrets)
             }
             if (activityClass == MixedViewComposeActivity::class.java) {
                 putExtra(MixedViewComposeActivity.EXTRA_USE_EXTERNAL_FILES, true)
                 putExtra(MixedViewComposeActivity.EXTRA_REPLAY_SUBDIR, "fixtures/$scenarioName")
                 putExtra(MixedViewComposeActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
+                putExtra(MixedViewComposeActivity.EXTRA_PLAINTEXT_RECORDING, true)
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }

@@ -17,24 +17,31 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import `fun`.abbas.replay.recorder.DefaultReplayRecorder
 import `fun`.abbas.replay.recorder.DemoRecordingBridge
+import `fun`.abbas.replay.recorder.DemoReplayDestination
+import `fun`.abbas.replay.recorder.DemoReplayDestinations
 import `fun`.abbas.replay.recorder.api.RecordingStopReason
-import `fun`.abbas.replay.recorder.api.ReplayOutput
+import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayPrivacy
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
+import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import `fun`.abbas.replay.recorder.api.setReplayPrivacy
+import `fun`.abbas.replay.recorder.writer.PendingReplayResult
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
     private lateinit var recorder: DefaultReplayRecorder
     private lateinit var statusText: TextView
     private lateinit var dynamicText: TextView
+    private lateinit var btnExportPak: Button
+    private val keySession get() = demoPortableKeySession()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tick = 0
     private var autoTickEnabled = false
     /** When false, Start only records intentional UI changes (stable fixtures). */
     private var autoTickOnStart = true
+    private var lastRecordingEncrypted = false
 
     private val autoTickRunnable = object : Runnable {
         override fun run() {
@@ -51,9 +58,8 @@ class MainActivity : AppCompatActivity() {
             mainHandler.removeCallbacks(autoTickRunnable)
             DemoRecordingBridge.active = null
             result.onSuccess { file ->
-                statusText.text =
-                    "Auto-stopped (${reasonLabel(reason)}) → ${file.file.absolutePath}\n" +
-                        "frames=${file.frameCount} events=${file.eventCount} dropped=${file.droppedSampleCount}"
+                statusText.text = formatStopped("Auto-stopped (${reasonLabel(reason)})", file)
+                btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
                 toast("Auto-stopped: ${reasonLabel(reason)}")
             }.onFailure { error ->
                 statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
@@ -82,7 +88,13 @@ class MainActivity : AppCompatActivity() {
             ),
             listener = recorderListener,
         )
-        recorder.scheduleRecoverPending(resolveReplayOutput().directory)
+        val recoveryDir = resolveOutputDirectory()
+        recorder.scheduleRecoverPending(
+            directory = recoveryDir,
+            onComplete = { results ->
+                runOnUiThread { reportPendingRecovery(results) }
+            },
+        )
 
         statusText = findViewById(R.id.statusText)
         dynamicText = findViewById(R.id.dynamicText)
@@ -90,6 +102,8 @@ class MainActivity : AppCompatActivity() {
         val btnPause = findViewById<Button>(R.id.btnPause)
         val btnResume = findViewById<Button>(R.id.btnResume)
         val btnStop = findViewById<Button>(R.id.btnStop)
+        btnExportPak = findViewById(R.id.btnExportPak)
+        btnExportPak.isEnabled = keySession.hasKey()
         val btnBumpText = findViewById<Button>(R.id.btnBumpText)
         val btnOpenDetail = findViewById<Button>(R.id.btnOpenDetail)
         val demoList = findViewById<RecyclerView>(R.id.demoList)
@@ -118,21 +132,57 @@ class MainActivity : AppCompatActivity() {
             startActivity(android.content.Intent(this, MixedViewComposeActivity::class.java))
         }
 
+        btnExportPak.setOnClickListener {
+            if (keySession.copyEncodedToClipboard(this)) {
+                toast("PAK copied to clipboard. Paste into a safe channel now; do not leave it there.")
+            } else {
+                toast("No portable key available")
+            }
+        }
+
         btnStart.setOnClickListener {
-            val output = resolveReplayOutput()
+            val destination = resolveDestination()
             statusText.text = "Preparing…"
-            recorder.start(output) { result ->
-                result.onSuccess {
-                    DemoRecordingBridge.active = recorder
-                    if (autoTickOnStart) {
-                        autoTickEnabled = true
-                        mainHandler.removeCallbacks(autoTickRunnable)
-                        mainHandler.post(autoTickRunnable)
+            btnExportPak.isEnabled = false
+            when (destination) {
+                is DemoReplayDestination.Encrypted -> {
+                    lastRecordingEncrypted = true
+                    recorder.startEncrypted(destination.output) { result ->
+                        result.onSuccess {
+                            DemoRecordingBridge.active = recorder
+                            if (autoTickOnStart) {
+                                autoTickEnabled = true
+                                mainHandler.removeCallbacks(autoTickRunnable)
+                                mainHandler.post(autoTickRunnable)
+                            }
+                            statusText.text =
+                                "Encrypted · Recording → ${destination.output.finalFile.absolutePath}"
+                        }.onFailure {
+                            keySession.destroy()
+                            lastRecordingEncrypted = false
+                            toast(it.message ?: "start failed")
+                            statusText.text = "Start failed: ${it.message}"
+                        }
                     }
-                    statusText.text = "Recording → ${output.finalFile.absolutePath}"
-                }.onFailure {
-                    toast(it.message ?: "start failed")
-                    statusText.text = "Start failed: ${it.message}"
+                }
+                is DemoReplayDestination.Plaintext -> {
+                    lastRecordingEncrypted = false
+                    keySession.destroy()
+                    recorder.start(destination.output) { result ->
+                        result.onSuccess {
+                            DemoRecordingBridge.active = recorder
+                            if (autoTickOnStart) {
+                                autoTickEnabled = true
+                                mainHandler.removeCallbacks(autoTickRunnable)
+                                mainHandler.post(autoTickRunnable)
+                            }
+                            statusText.text =
+                                "Unencrypted · Recording → ${destination.output.finalFile.absolutePath}"
+                        }.onFailure {
+                            toast(it.message ?: "start failed")
+                            statusText.text = "Start failed: ${it.message}"
+                        }
+                    }
                 }
             }
         }
@@ -141,7 +191,7 @@ class MainActivity : AppCompatActivity() {
             recorder.pause()
                 .onSuccess {
                     autoTickEnabled = false
-                    statusText.text = "Paused"
+                    statusText.text = if (lastRecordingEncrypted) "Encrypted · Paused" else "Paused"
                 }
                 .onFailure { toast(it.message ?: "pause failed") }
         }
@@ -152,7 +202,8 @@ class MainActivity : AppCompatActivity() {
                     autoTickEnabled = true
                     mainHandler.removeCallbacks(autoTickRunnable)
                     mainHandler.post(autoTickRunnable)
-                    statusText.text = "Recording (resumed)"
+                    statusText.text =
+                        if (lastRecordingEncrypted) "Encrypted · Recording (resumed)" else "Recording (resumed)"
                 }
                 .onFailure { toast(it.message ?: "resume failed") }
         }
@@ -165,9 +216,8 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     DemoRecordingBridge.active = null
                     result.onSuccess { file ->
-                        statusText.text =
-                            "Stopped → ${file.file.absolutePath}\n" +
-                            "frames=${file.frameCount} events=${file.eventCount} dropped=${file.droppedSampleCount}"
+                        statusText.text = formatStopped("Stopped", file)
+                        btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
                         toast("Saved ${file.file.name}")
                     }.onFailure { error ->
                         statusText.text = "Stop failed: ${error.message}"
@@ -200,6 +250,57 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun resolveOutputDirectory(): File {
+        val subdir = intent.getStringExtra(EXTRA_REPLAY_SUBDIR) ?: "replays"
+        val useExternal = intent.getBooleanExtra(EXTRA_USE_EXTERNAL_FILES, false)
+        val base = if (useExternal) {
+            getExternalFilesDir(null) ?: cacheDir
+        } else {
+            cacheDir
+        }
+        return File(base, subdir).also { it.mkdirs() }
+    }
+
+    private fun resolveDestination(): DemoReplayDestination =
+        DemoReplayDestinations.resolve(
+            intent = intent,
+            directory = resolveOutputDirectory(),
+            defaultEncryptedFileName = "demo-session.replay.enc",
+            defaultPlaintextFileName = "demo-session.replay",
+            keySession = keySession,
+            fileNameExtra = EXTRA_REPLAY_FILE_NAME,
+        )
+
+    private fun formatStopped(prefix: String, file: ReplayFile): String {
+        val protection = when (file.protection) {
+            ReplayProtection.EncryptedPortable -> "Encrypted"
+            ReplayProtection.Plaintext -> "Unencrypted"
+        }
+        return buildString {
+            append(prefix)
+            append(" · ")
+            append(protection)
+            append(" → ")
+            append(file.file.absolutePath)
+            append("\nframes=")
+            append(file.frameCount)
+            append(" events=")
+            append(file.eventCount)
+            append(" dropped=")
+            append(file.droppedSampleCount)
+            if (file.protection == ReplayProtection.EncryptedPortable) {
+                append("\nExport PAK separately for Desktop Player (not stored with the file).")
+            }
+        }
+    }
+
+    private fun reportPendingRecovery(results: List<PendingReplayResult>) {
+        val needsKey = results.filterIsInstance<PendingReplayResult.NeedsPortableKey>()
+        if (needsKey.isEmpty()) return
+        statusText.text =
+            "NeedsPortableKey: ${needsKey.size} encrypted pending file(s) — no plaintext fallback"
+    }
+
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
@@ -211,24 +312,12 @@ class MainActivity : AppCompatActivity() {
         RecordingStopReason.LowDiskSpace -> "low disk"
     }
 
-    private fun resolveReplayOutput(): ReplayOutput {
-        val fileName = intent.getStringExtra(EXTRA_REPLAY_FILE_NAME) ?: "demo-session.replay"
-        val subdir = intent.getStringExtra(EXTRA_REPLAY_SUBDIR) ?: "replays"
-        val useExternal = intent.getBooleanExtra(EXTRA_USE_EXTERNAL_FILES, false)
-        val base = if (useExternal) {
-            getExternalFilesDir(null) ?: cacheDir
-        } else {
-            cacheDir
-        }
-        val dir = File(base, subdir).also { it.mkdirs() }
-        return ReplayOutput(directory = dir, fileName = fileName)
-    }
-
     companion object {
         const val EXTRA_REPLAY_FILE_NAME = "replay_file_name"
         const val EXTRA_REPLAY_SUBDIR = "replay_subdir"
         const val EXTRA_USE_EXTERNAL_FILES = "use_external_files"
         const val EXTRA_AUTO_TICK = "auto_tick"
+        const val EXTRA_PLAINTEXT_RECORDING = DemoReplayDestinations.EXTRA_PLAINTEXT_RECORDING
     }
 
     private class DemoAdapter(

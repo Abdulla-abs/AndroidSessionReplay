@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.writer
 
+import android.annotation.SuppressLint
 import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
@@ -15,7 +16,11 @@ import java.nio.file.StandardCopyOption
  *
  * - [replace]: overwrites destination (finalize / plaintext recovery).
  * - [moveIfAbsent]: fails if destination exists — safe for encrypted recovery under races.
+ *
+ * NIO APIs are API 26+; [useNioMoves] gates them at runtime (Os.link/rename on API 24–25 ART).
+ * Lint cannot prove the gate, so NewApi is suppressed here intentionally.
  */
+@SuppressLint("NewApi")
 object AtomicFileMoves {
     fun replace(temp: File, finalFile: File) {
         if (useNioMoves()) {
