@@ -12,6 +12,11 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // SDK artifacts published by :session-replay-*:publish*ToLocalBuildRepository
+        maven {
+            name = "LocalBuild"
+            url = uri(rootDir.resolve("build/maven-local"))
+        }
         google()
         mavenCentral()
     }

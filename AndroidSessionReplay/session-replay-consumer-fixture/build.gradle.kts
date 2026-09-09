@@ -38,8 +38,10 @@ android {
 }
 
 dependencies {
-    // External consumer: only the public SDK surface (core transitively brings api + file).
-    implementation(project(":session-replay-core"))
+    // External consumer: Maven coordinates only (no project(...)).
+    val sdkGroup = providers.gradleProperty("sessionReplay.groupId").get()
+    val sdkVersion = providers.gradleProperty("sessionReplay.version").get()
+    implementation("$sdkGroup:session-replay-core:$sdkVersion")
 
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)

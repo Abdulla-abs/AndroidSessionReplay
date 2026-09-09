@@ -2,7 +2,10 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.dokka)
+    alias(libs.plugins.dokka.javadoc)
     `maven-publish`
+    signing
 }
 
 android {
@@ -24,15 +27,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
+    publishing {
+        singleVariant("release") { withSourcesJar() }
+    }
+
     buildFeatures {
         compose = true
     }
 
-    publishing {
-        singleVariant("release") {
-            withSourcesJar()
-        }
-    }
 }
 
 dependencies {
@@ -57,25 +59,5 @@ dependencies {
     androidTestImplementation(libs.androidx.test.core)
 }
 
-publishing {
-    publications {
-        register<MavenPublication>("release") {
-            groupId = (findProperty("sessionReplay.groupId") as? String) ?: "fun.abbas.replay"
-            artifactId = "session-replay-core"
-            version = (findProperty("sessionReplay.version") as? String) ?: "0.1.0-SNAPSHOT"
-            afterEvaluate {
-                from(components["release"])
-            }
-            pom {
-                name.set("session-replay-core")
-                description.set("Android Session Replay capture and SessionReplay facade")
-            }
-        }
-    }
-    repositories {
-        maven {
-            name = "LocalBuild"
-            url = uri(rootProject.layout.buildDirectory.dir("maven-local"))
-        }
-    }
-}
+apply(from = rootProject.file("gradle/session-replay-publishing.gradle.kts"))
+apply(from = rootProject.file("gradle/session-replay-dokka.gradle.kts"))

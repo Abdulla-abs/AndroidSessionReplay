@@ -1,7 +1,10 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.dokka)
+    alias(libs.plugins.dokka.javadoc)
     `maven-publish`
+    signing
 }
 
 android {
@@ -23,10 +26,9 @@ android {
     }
 
     publishing {
-        singleVariant("release") {
-            withSourcesJar()
-        }
+        singleVariant("release") { withSourcesJar() }
     }
+
 }
 
 dependencies {
@@ -37,25 +39,5 @@ dependencies {
     testImplementation(libs.junit)
 }
 
-publishing {
-    publications {
-        register<MavenPublication>("release") {
-            groupId = (findProperty("sessionReplay.groupId") as? String) ?: "fun.abbas.replay"
-            artifactId = "session-replay-file"
-            version = (findProperty("sessionReplay.version") as? String) ?: "0.1.0-SNAPSHOT"
-            afterEvaluate {
-                from(components["release"])
-            }
-            pom {
-                name.set("session-replay-file")
-                description.set("Android Session Replay file writer and encryption")
-            }
-        }
-    }
-    repositories {
-        maven {
-            name = "LocalBuild"
-            url = uri(rootProject.layout.buildDirectory.dir("maven-local"))
-        }
-    }
-}
+apply(from = rootProject.file("gradle/session-replay-publishing.gradle.kts"))
+apply(from = rootProject.file("gradle/session-replay-dokka.gradle.kts"))

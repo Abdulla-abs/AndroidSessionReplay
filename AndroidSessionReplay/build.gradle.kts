@@ -4,4 +4,9 @@ plugins {
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.dokka) apply false
+    alias(libs.plugins.dokka.javadoc) apply false
 }
+
+group = providers.gradleProperty("sessionReplay.groupId").get()
+version = providers.gradleProperty("sessionReplay.version").get()
