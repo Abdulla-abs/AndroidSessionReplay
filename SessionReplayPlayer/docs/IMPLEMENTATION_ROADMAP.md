@@ -31,8 +31,8 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
   - Desktop Compose UI 自动化：:desktopApp:test（ReplayPlayerComposeUiTest）覆盖打开/播放暂停/帧步进/时间轴/倍速/事件跳转/画布选节点/检查器/Recovery·Screenshot 状态。
 - 已完成：时间轴图例、节点首次/末次出现、当前帧 JSON 导出。下一步：阶段 D（Recorder 性能/内存/丢帧）暂缓。
 - 已完成并真机验证：异常退出恢复与 Replay 文件完整性校验（见 [IMPLEMENTATION_RECOVERY_INTEGRITY.md](IMPLEMENTATION_RECOVERY_INTEGRITY.md)；TCL ak30a5 / API 28）。该任务独立于性能专项。
-- 下一优先级：文件大小、录制时长和磁盘空间限制，详细修改步骤与代码指导见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)。该任务按可靠性能力独立推进。
-- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复 JVM 用例；`ReplayPendingRecoveryInstrumentedTest` 真机已通过。
+- 已完成：文件大小、录制时长和磁盘空间限制（见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。JVM 与 TCL `ak30a5` / API 28 真机 `ReplayRecorderLimitsInstrumentedTest` 7/7 已通过。该任务按可靠性能力独立推进，不是性能验收。
+- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复/容量限制 JVM 用例；`ReplayPendingRecoveryInstrumentedTest` 真机已通过。
 
 ## 3. 产品边界
 
@@ -136,7 +136,7 @@ cd SessionReplayPlayer
 - 自适应采样。
 - 有界队列和背压。
 - 处理不过来时允许丢帧。
-- 文件大小、录制时长和磁盘空间限制（下一优先级，见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。
+- ~~文件大小、录制时长和磁盘空间限制。~~（已在可靠性专项完成，见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）
 - ~~异常退出后的文件恢复。~~（已在可靠性专项完成，见 IMPLEMENTATION_RECOVERY_INTEGRITY.md）
 - Activity、Window、Dialog 和 Popup 跟踪。
 - 录制耗时、丢帧、队列深度和文件大小指标。

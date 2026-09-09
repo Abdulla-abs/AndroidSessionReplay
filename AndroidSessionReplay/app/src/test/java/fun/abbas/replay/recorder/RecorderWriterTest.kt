@@ -15,6 +15,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import `fun`.abbas.replay.recorder.writer.BudgetAppendResult
+import `fun`.abbas.replay.recorder.writer.ReplayEncodedSizeBudget
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -40,6 +42,14 @@ class ReplayWriterValidatorTest {
     @Test
     fun acceptsValidMinimalDocument() {
         assertNull(ReplayWriterValidator.validate(validDocument()))
+    }
+
+    @Test
+    fun rejectsDocumentWithoutFullSnapshot() {
+        val doc = validDocument().copy(frames = emptyList())
+        val error = ReplayWriterValidator.validate(doc)
+        assertNotNull(error)
+        assertTrue(error!!.contains("Full Snapshot"))
     }
 
     @Test
@@ -140,15 +150,19 @@ class ReplayWriterValidatorTest {
 class RecordingSessionBufferTest {
     @Test
     fun normalizesAndCountsFramesAndEvents() {
-        val buffer = RecordingSessionBuffer(TimelineNormalizer(10_000L))
-        buffer.addFullSnapshot(0, "home", listOf(root()))
-        buffer.addEvent("click", 5)
-        buffer.addFullSnapshot(2, "home", listOf(root()))
+        val header = ReplayHeader(1, 100, 200, 2.0, "portrait", "0.1.0")
+        val budget = ReplayEncodedSizeBudget(
+            header = header,
+            maxFileBytes = 1024 * 1024,
+            finalizationHeadroomBytes = 8 * 1024,
+        )
+        val buffer = RecordingSessionBuffer(TimelineNormalizer(10_000L), budget)
+        assertTrue(buffer.tryAddFullSnapshot(0, "home", listOf(root())) is BudgetAppendResult.Accepted)
+        assertTrue(buffer.tryAddEvent("click", 5) is BudgetAppendResult.Accepted)
+        assertTrue(buffer.tryAddFullSnapshot(2, "home", listOf(root())) is BudgetAppendResult.Accepted)
         assertEquals(2, buffer.frameCount)
         assertEquals(1, buffer.eventCount)
-        val doc = buffer.buildDocument(
-            ReplayHeader(1, 100, 200, 2.0, "portrait", "0.1.0"),
-        )
+        val doc = buffer.buildDocument(header)
         assertEquals(0L, (doc.frames[0] as FullSnapshotFrame).timestampMs)
         assertEquals(2L, (doc.frames[1] as FullSnapshotFrame).timestampMs)
         assertNull(ReplayWriterValidator.validate(doc))

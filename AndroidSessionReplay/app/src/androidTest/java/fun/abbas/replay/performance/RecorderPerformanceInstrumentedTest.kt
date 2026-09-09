@@ -4,10 +4,13 @@ import android.content.Intent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import `fun`.abbas.replay.recorder.DefaultReplayRecorder
 import `fun`.abbas.replay.recorder.api.RecorderError
 import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayOutput
+import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
+import `fun`.abbas.replay.recorder.startRecorderBlocking
 import `fun`.abbas.replay.recorder.writer.ReplayWriterValidator
 import `fun`.abbas.replay.recorder.writer.ReplayJson
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
@@ -40,19 +43,34 @@ class RecorderPerformanceInstrumentedTest {
         }
 
         ActivityScenario.launch<PerformanceActivity>(intent).use { scenario ->
-            val recorderRef = AtomicReference<ReplayFile>()
+            val replayRef = AtomicReference<ReplayFile>()
             val latch = CountDownLatch(1)
             val errorRef = AtomicReference<Throwable>()
+            val recorderRef = AtomicReference<DefaultReplayRecorder>()
+            val outputRef = AtomicReference<ReplayOutput>()
+            val pageConfigRef = AtomicReference<PerformancePageConfig>()
+            val recorderConfigRef = AtomicReference<ReplayRecorderConfig>()
+            val pageRef = AtomicReference<PerformancePageController>()
+            val dirRef = AtomicReference<File>()
 
             scenario.onActivity { activity ->
-                val recorder = activity.recorderOrNull()!!
-                val pageConfig = activity.pageConfigOrNull()!!
-                val recorderConfig = activity.recorderConfigOrNull()!!
-                val page = activity.pageControllerOrNull()!!
+                recorderRef.set(activity.recorderOrNull()!!)
+                pageConfigRef.set(activity.pageConfigOrNull()!!)
+                recorderConfigRef.set(activity.recorderConfigOrNull()!!)
+                pageRef.set(activity.pageControllerOrNull()!!)
                 val dir = File(activity.cacheDir, "perf-short").also { it.mkdirs() }
-                val output = ReplayOutput(dir, "short-medium.replay")
+                dirRef.set(dir)
+                outputRef.set(ReplayOutput(dir, "short-medium.replay"))
+            }
 
-                assertTrue(recorder.start(output).isSuccess)
+            assertTrue(startRecorderBlocking(recorderRef.get(), outputRef.get()).isSuccess)
+
+            scenario.onActivity { activity ->
+                val recorder = recorderRef.get()
+                val page = pageRef.get()
+                val pageConfig = pageConfigRef.get()
+                val recorderConfig = recorderConfigRef.get()
+                val dir = dirRef.get()
                 page.startChurn()
                 assertEquals(RecorderState.Recording, recorder.state)
 
@@ -60,7 +78,7 @@ class RecorderPerformanceInstrumentedTest {
                     page.stopChurn()
                     val accepted = recorder.stop { result ->
                         result.onSuccess { file ->
-                            recorderRef.set(file)
+                            replayRef.set(file)
                             try {
                                 val summaryDir = File(dir, "summaries").also { it.mkdirs() }
                                 PerformanceSummaryWriter.write(
@@ -85,7 +103,7 @@ class RecorderPerformanceInstrumentedTest {
             assertTrue("short performance run timed out", latch.await(SHORT_TIMEOUT_SEC, TimeUnit.SECONDS))
             assertTrue(errorRef.get()?.message ?: "ok", errorRef.get() == null)
 
-            val replay = recorderRef.get()
+            val replay = replayRef.get()
             assertNotNull(replay)
             assertTrue(replay!!.file.exists() && replay.file.length() > 0L)
             assertTrue(replay.frameCount >= 1)
@@ -134,19 +152,34 @@ class RecorderPerformanceInstrumentedTest {
         }
 
         ActivityScenario.launch<PerformanceActivity>(intent).use { scenario ->
-            val recorderRef = AtomicReference<ReplayFile>()
+            val replayRef = AtomicReference<ReplayFile>()
             val latch = CountDownLatch(1)
             val errorRef = AtomicReference<Throwable>()
+            val recorderRef = AtomicReference<DefaultReplayRecorder>()
+            val outputRef = AtomicReference<ReplayOutput>()
+            val pageConfigRef = AtomicReference<PerformancePageConfig>()
+            val recorderConfigRef = AtomicReference<ReplayRecorderConfig>()
+            val pageRef = AtomicReference<PerformancePageController>()
+            val dirRef = AtomicReference<File>()
 
             scenario.onActivity { activity ->
-                val recorder = activity.recorderOrNull()!!
-                val pageConfig = activity.pageConfigOrNull()!!
-                val recorderConfig = activity.recorderConfigOrNull()!!
-                val page = activity.pageControllerOrNull()!!
+                recorderRef.set(activity.recorderOrNull()!!)
+                pageConfigRef.set(activity.pageConfigOrNull()!!)
+                recorderConfigRef.set(activity.recorderConfigOrNull()!!)
+                pageRef.set(activity.pageControllerOrNull()!!)
                 val dir = File(activity.cacheDir, "perf-backpressure").also { it.mkdirs() }
-                val output = ReplayOutput(dir, "backpressure.replay")
+                dirRef.set(dir)
+                outputRef.set(ReplayOutput(dir, "backpressure.replay"))
+            }
 
-                assertTrue(recorder.start(output).isSuccess)
+            assertTrue(startRecorderBlocking(recorderRef.get(), outputRef.get()).isSuccess)
+
+            scenario.onActivity { activity ->
+                val recorder = recorderRef.get()
+                val page = pageRef.get()
+                val pageConfig = pageConfigRef.get()
+                val recorderConfig = recorderConfigRef.get()
+                val dir = dirRef.get()
                 page.startChurn()
 
                 activity.window.decorView.postDelayed({
@@ -154,7 +187,7 @@ class RecorderPerformanceInstrumentedTest {
                     val accepted = recorder.stop { result ->
                         result.fold(
                             onSuccess = { file ->
-                                recorderRef.set(file)
+                                replayRef.set(file)
                                 try {
                                     PerformanceSummaryWriter.write(
                                         outputDir = File(dir, "summaries").also { it.mkdirs() },
@@ -191,7 +224,7 @@ class RecorderPerformanceInstrumentedTest {
             assertTrue(latch.await(BACKPRESSURE_TIMEOUT_SEC, TimeUnit.SECONDS))
             assertTrue(errorRef.get()?.message ?: "ok", errorRef.get() == null)
 
-            val replay = recorderRef.get()
+            val replay = replayRef.get()
             if (replay != null) {
                 assertNotNull(replay.performance)
                 assertTrue(replay.performance!!.queuePeak <= 4)

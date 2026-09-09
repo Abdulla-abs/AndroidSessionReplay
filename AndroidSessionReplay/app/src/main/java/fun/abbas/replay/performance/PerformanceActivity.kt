@@ -13,6 +13,7 @@ import `fun`.abbas.replay.R
 import `fun`.abbas.replay.recorder.DefaultReplayRecorder
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
+import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import java.io.File
 
 /**
@@ -26,6 +27,21 @@ class PerformanceActivity : AppCompatActivity() {
     private lateinit var pageConfig: PerformancePageConfig
     private lateinit var recorderConfig: ReplayRecorderConfig
 
+    private val recorderListener = ReplayRecorderListener { reason, result ->
+        runOnUiThread {
+            pageController.stopChurn()
+            result.onSuccess { file ->
+                statusText.text =
+                    "Auto-stopped (${reason.name}) frames=${file.frameCount} " +
+                        "events=${file.eventCount} path=${file.file.name}"
+                toast("Auto-stopped: ${reason.name}")
+            }.onFailure { error ->
+                statusText.text = "Auto-stop failed (${reason.name}): ${error.message}"
+                toast(error.message ?: "auto-stop failed")
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -38,7 +54,11 @@ class PerformanceActivity : AppCompatActivity() {
 
         pageConfig = resolvePageConfig()
         recorderConfig = resolveRecorderConfig()
-        recorder = DefaultReplayRecorder(activity = this, config = recorderConfig)
+        recorder = DefaultReplayRecorder(
+            activity = this,
+            config = recorderConfig,
+            listener = recorderListener,
+        )
         recorder.scheduleRecoverPending(resolveReplayOutput().directory)
 
         statusText = findViewById(R.id.perfStatus)
@@ -58,6 +78,9 @@ class PerformanceActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         pageController.stopChurn()
+        if (this::recorder.isInitialized) {
+            recorder.release()
+        }
         super.onDestroy()
     }
 
@@ -75,12 +98,15 @@ class PerformanceActivity : AppCompatActivity() {
 
     private fun startRecording() {
         val output = resolveReplayOutput()
-        val result = recorder.start(output)
-        result.onSuccess {
-            pageController.startChurn()
-            statusText.text = "Recording → ${output.finalFile.name}"
-        }.onFailure {
-            toast(it.message ?: "start failed")
+        statusText.text = "Preparing…"
+        recorder.start(output) { result ->
+            result.onSuccess {
+                pageController.startChurn()
+                statusText.text = "Recording → ${output.finalFile.name}"
+            }.onFailure {
+                toast(it.message ?: "start failed")
+                statusText.text = "Start failed: ${it.message}"
+            }
         }
     }
 

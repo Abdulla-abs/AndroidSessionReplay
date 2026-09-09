@@ -27,4 +27,38 @@ sealed class RecorderError(
 
     class QueueOverflow(message: String = "Critical recorder task rejected: queue full") :
         RecorderError(message)
+
+    class InsufficientStorage(
+        val requiredBytes: Long,
+        val availableBytes: Long?,
+        cause: Throwable? = null,
+    ) : RecorderError(
+        buildString {
+            append("Insufficient storage: required=$requiredBytes")
+            if (availableBytes != null) {
+                append(", available=$availableBytes")
+            }
+        },
+        cause,
+    )
+
+    class StorageCheckFailed(message: String, cause: Throwable? = null) :
+        RecorderError(message, cause)
+
+    class FileSizeLimitReached(
+        val maxFileBytes: Long,
+        val estimatedBytes: Long,
+    ) : RecorderError(
+        "Replay file size limit reached: estimated=$estimatedBytes maxFileBytes=$maxFileBytes",
+    )
+
+    /**
+     * Synchronous [ReplayRecorder.start] was invoked on the main thread.
+     * UI code must use the async overload so directory/disk work never blocks the UI.
+     */
+    class MainThreadForbidden(
+        val operation: String,
+    ) : RecorderError(
+        "Cannot $operation on the main thread; use the async API instead",
+    )
 }

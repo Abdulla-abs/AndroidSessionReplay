@@ -23,6 +23,10 @@ class ReplayRecorderStopInstrumentedTest {
 
     @Test
     fun stop_callbackRunsOnceOffCallerThread_finalFileExists_andRestartWorks() {
+        val recorderRef = AtomicReference<DefaultReplayRecorder>()
+        val firstOutputRef = AtomicReference<ReplayOutput>()
+        val secondOutputRef = AtomicReference<ReplayOutput>()
+
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val recorder = DefaultReplayRecorder(
@@ -37,18 +41,24 @@ class ReplayRecorderStopInstrumentedTest {
                     it.mkdirs()
                     it.listFiles()?.forEach { file -> file.delete() }
                 }
+                recorderRef.set(recorder)
+                firstOutputRef.set(ReplayOutput(dir, "stop-once.replay"))
+                secondOutputRef.set(ReplayOutput(dir, "stop-restart.replay"))
+            }
 
-                val firstOutput = ReplayOutput(dir, "stop-once.replay")
-                assertTrue(recorder.start(firstOutput).isSuccess)
-                assertEquals(RecorderState.Recording, recorder.state)
+            assertTrue(startRecorderBlocking(recorderRef.get(), firstOutputRef.get()).isSuccess)
 
-                val callerThread = Thread.currentThread()
-                val callbackCount = AtomicInteger(0)
-                val callbackThread = AtomicReference<Thread>()
-                val stopResult = AtomicReference<Result<ReplayFile>>()
-                val latch = CountDownLatch(1)
+            val callbackCount = AtomicInteger(0)
+            val callbackThread = AtomicReference<Thread>()
+            val stopResult = AtomicReference<Result<ReplayFile>>()
+            val latch = CountDownLatch(1)
+            val callerThread = AtomicReference<Thread>()
 
-                val accepted = recorder.stop { result ->
+            scenario.onActivity {
+                callerThread.set(Thread.currentThread())
+                assertEquals(RecorderState.Recording, recorderRef.get().state)
+                val firstOutput = firstOutputRef.get()
+                val accepted = recorderRef.get().stop { result ->
                     callbackCount.incrementAndGet()
                     callbackThread.set(Thread.currentThread())
                     result.onSuccess { file ->
@@ -62,39 +72,38 @@ class ReplayRecorderStopInstrumentedTest {
                     latch.countDown()
                 }
                 assertTrue(accepted.isSuccess)
-                assertEquals(RecorderState.Stopped, recorder.state)
+                assertEquals(RecorderState.Finalizing, recorderRef.get().state)
+            }
 
+            assertTrue("timed out waiting for stop callback", latch.await(15, TimeUnit.SECONDS))
+            assertEquals(RecorderState.Stopped, recorderRef.get().state)
+            assertEquals(1, callbackCount.get())
+            assertNotEquals(
+                "stop callback must not run on the caller thread",
+                callerThread.get(),
+                callbackThread.get(),
+            )
+            assertTrue(stopResult.get()!!.isSuccess)
+            val replay = stopResult.get()!!.getOrThrow()
+            assertTrue(replay.file.exists())
+            assertTrue(replay.frameCount >= 1)
+
+            assertTrue(startRecorderBlocking(recorderRef.get(), secondOutputRef.get()).isSuccess)
+
+            val restartLatch = CountDownLatch(1)
+            val restartCount = AtomicInteger(0)
+            scenario.onActivity {
+                assertEquals(RecorderState.Recording, recorderRef.get().state)
                 assertTrue(
-                    "timed out waiting for stop callback",
-                    latch.await(15, TimeUnit.SECONDS),
-                )
-                assertEquals(1, callbackCount.get())
-                assertNotEquals(
-                    "stop callback must not run on the caller thread",
-                    callerThread,
-                    callbackThread.get(),
-                )
-                assertTrue(stopResult.get()!!.isSuccess)
-                val replay = stopResult.get()!!.getOrThrow()
-                assertTrue(replay.file.exists())
-                assertTrue(replay.frameCount >= 1)
-
-                val secondOutput = ReplayOutput(dir, "stop-restart.replay")
-                assertTrue(recorder.start(secondOutput).isSuccess)
-                assertEquals(RecorderState.Recording, recorder.state)
-
-                val restartLatch = CountDownLatch(1)
-                val restartCount = AtomicInteger(0)
-                assertTrue(
-                    recorder.stop {
+                    recorderRef.get().stop {
                         restartCount.incrementAndGet()
                         restartLatch.countDown()
                     }.isSuccess,
                 )
-                assertTrue(restartLatch.await(15, TimeUnit.SECONDS))
-                assertEquals(1, restartCount.get())
-                assertTrue(secondOutput.finalFile.exists())
             }
+            assertTrue(restartLatch.await(15, TimeUnit.SECONDS))
+            assertEquals(1, restartCount.get())
+            assertTrue(secondOutputRef.get().finalFile.exists())
         }
     }
 }

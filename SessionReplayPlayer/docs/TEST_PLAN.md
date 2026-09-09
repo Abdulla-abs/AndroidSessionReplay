@@ -76,9 +76,9 @@ Android 集成（`ReplayPendingRecoveryInstrumentedTest`）：
 
 ## Recorder 容量与存储限制专项
 
-实施与测试设计见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)（状态：**待实施**）。
+实施与测试设计见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)（状态：**已实施**；真机结果见该文档验证记录）。
 
-计划覆盖：
+已覆盖：
 
 - 最大时长在静止页面上也能自动停止；
 - 文件大小预算与最终 UTF-8 JSON 字节数一致或保持保守上界；
@@ -88,6 +88,6 @@ Android 集成（`ReplayPendingRecoveryInstrumentedTest`）：
 - 用户 stop 与自动 stop 竞态不会双重 finalize 或双重回调；
 - `Finalizing` 状态拒绝提前 restart；
 - 自动停止生成的文件通过完整性复验且不超过上限；
-- API 28 真机 instrumentation 验证时长、低空间 fake probe 和自动停止后的再次录制。
+- API 28 真机 instrumentation 验证时长、低空间 fake probe 和自动停止后的再次录制（见专项文档验证记录）。
 
 低空间测试使用可注入 fake storage probe，不通过填满真实设备磁盘实施。

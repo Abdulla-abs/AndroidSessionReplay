@@ -1,8 +1,14 @@
 # Recorder 文件大小、录制时长与磁盘空间限制实施方案
 
-状态：**待实施（下一优先级）**  
+状态：**已实施（JVM + API 28 真机通过）**  
 范围：Android Recorder 容量与存储可靠性。  
 前置能力：异常退出恢复与文件完整性校验已完成并通过 API 28 真机验证。
+
+## 验证记录
+
+- JVM：`:app:testDebugUnitTest` 中 `RecorderLimits*` / writer 相关用例通过（2026-09-09）；审查修复后含空 frames 拒绝、`ensureRecordingStopped`、首帧超限回归。
+- 编译：`:app:compileDebugAndroidTestKotlin` 通过；专项类 `ReplayRecorderLimitsInstrumentedTest`。
+- 真机 instrumentation（2026-09-09）：TCL `ak30a5`，Android 9 / API 28，`ReplayRecorderLimitsInstrumentedTest` **7/7** 通过；`ReplayRecorderReleaseInstrumentedTest` 覆盖 Recording/Preparing/Finalizing 下 `release()` 与主线程同步 `start` 拒绝。
 
 ## 1. 目标
 

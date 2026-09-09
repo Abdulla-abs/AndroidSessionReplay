@@ -10,4 +10,5 @@ data class ReplayFile(
     val eventCount: Int,
     val droppedSampleCount: Long,
     val performance: RecordingPerformanceSummary? = null,
+    val stopReason: RecordingStopReason = RecordingStopReason.UserRequested,
 )

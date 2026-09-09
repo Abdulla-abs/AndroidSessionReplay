@@ -27,6 +27,10 @@ object ReplayWriterValidator {
         validateHeader(document.header)?.let { return it }
         validateResources(document.resources)?.let { return it }
 
+        if (document.frames.none { it is FullSnapshotFrame }) {
+            return "document must contain at least one Full Snapshot frame"
+        }
+
         val resourcesById = document.resources.associateBy { it.id }
 
         var previousFrame = -1L

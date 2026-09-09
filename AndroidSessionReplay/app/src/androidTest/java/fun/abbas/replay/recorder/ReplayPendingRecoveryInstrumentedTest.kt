@@ -76,77 +76,96 @@ class ReplayPendingRecoveryInstrumentedTest {
 
     @Test
     fun rejectedTemp_doesNotBlockNewRecording() {
+        val recorderRef = AtomicReference<DefaultReplayRecorder>()
+        val outputRef = AtomicReference<ReplayOutput>()
+        val dirRef = AtomicReference<File>()
+
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val dir = File(activity.cacheDir, "instrumented-recovery-reject").also {
                     it.mkdirs()
                     it.listFiles()?.forEach { file -> file.delete() }
                 }
+                dirRef.set(dir)
                 File(dir, "broken.replay.tmp").writeText("{truncated")
 
-                val recorder = DefaultReplayRecorder(
-                    activity = activity,
-                    config = ReplayRecorderConfig(
-                        sampleIntervalMs = 100L,
-                        fullSnapshotIntervalMs = 500L,
-                        maxFileBytes = 1024 * 1024,
+                recorderRef.set(
+                    DefaultReplayRecorder(
+                        activity = activity,
+                        config = ReplayRecorderConfig(
+                            sampleIntervalMs = 100L,
+                            fullSnapshotIntervalMs = 500L,
+                            maxFileBytes = 1024 * 1024,
+                        ),
                     ),
                 )
-                val recoverLatch = CountDownLatch(1)
-                recorder.scheduleRecoverPending(dir) { recoverLatch.countDown() }
-                assertTrue(recoverLatch.await(15, TimeUnit.SECONDS))
-                assertTrue(File(dir, "broken.replay.tmp").exists())
+                outputRef.set(ReplayOutput(dir, "after-reject.replay"))
+            }
 
-                val output = ReplayOutput(dir, "after-reject.replay")
-                assertTrue(recorder.start(output).isSuccess)
+            val recoverLatch = CountDownLatch(1)
+            recorderRef.get().scheduleRecoverPending(dirRef.get()) { recoverLatch.countDown() }
+            assertTrue(recoverLatch.await(15, TimeUnit.SECONDS))
+            assertTrue(File(dirRef.get(), "broken.replay.tmp").exists())
 
-                val stopLatch = CountDownLatch(1)
-                val stopResult = AtomicReference<Result<ReplayFile>>()
+            assertTrue(startRecorderBlocking(recorderRef.get(), outputRef.get()).isSuccess)
+
+            val stopLatch = CountDownLatch(1)
+            val stopResult = AtomicReference<Result<ReplayFile>>()
+            scenario.onActivity {
                 assertTrue(
-                    recorder.stop { result ->
+                    recorderRef.get().stop { result ->
                         stopResult.set(result)
                         stopLatch.countDown()
                     }.isSuccess,
                 )
-                assertTrue(stopLatch.await(15, TimeUnit.SECONDS))
-                assertTrue(stopResult.get()!!.isSuccess)
-                val file = stopResult.get()!!.getOrThrow().file
-                assertTrue(file.exists())
-                assertTrue(ReplayFileIntegrityChecker(1024 * 1024).check(file).isSuccess)
             }
+            assertTrue(stopLatch.await(15, TimeUnit.SECONDS))
+            assertTrue(stopResult.get()!!.isSuccess)
+            val file = stopResult.get()!!.getOrThrow().file
+            assertTrue(file.exists())
+            assertTrue(ReplayFileIntegrityChecker(1024 * 1024).check(file).isSuccess)
         }
     }
 
     @Test
     fun normalStop_filePassesIntegrityRecheck() {
+        val recorderRef = AtomicReference<DefaultReplayRecorder>()
+        val outputRef = AtomicReference<ReplayOutput>()
+
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val dir = File(activity.cacheDir, "instrumented-integrity-stop").also {
                     it.mkdirs()
                     it.listFiles()?.forEach { file -> file.delete() }
                 }
-                val recorder = DefaultReplayRecorder(
-                    activity = activity,
-                    config = ReplayRecorderConfig(
-                        sampleIntervalMs = 100L,
-                        fullSnapshotIntervalMs = 500L,
+                recorderRef.set(
+                    DefaultReplayRecorder(
+                        activity = activity,
+                        config = ReplayRecorderConfig(
+                            sampleIntervalMs = 100L,
+                            fullSnapshotIntervalMs = 500L,
+                        ),
                     ),
                 )
-                val output = ReplayOutput(dir, "stop-integrity.replay")
-                assertTrue(recorder.start(output).isSuccess)
-                val latch = CountDownLatch(1)
-                val stopResult = AtomicReference<Result<ReplayFile>>()
+                outputRef.set(ReplayOutput(dir, "stop-integrity.replay"))
+            }
+
+            assertTrue(startRecorderBlocking(recorderRef.get(), outputRef.get()).isSuccess)
+
+            val latch = CountDownLatch(1)
+            val stopResult = AtomicReference<Result<ReplayFile>>()
+            scenario.onActivity {
                 assertTrue(
-                    recorder.stop { result ->
+                    recorderRef.get().stop { result ->
                         stopResult.set(result)
                         latch.countDown()
                     }.isSuccess,
                 )
-                assertTrue(latch.await(15, TimeUnit.SECONDS))
-                assertTrue(stopResult.get()!!.isSuccess)
-                val file = stopResult.get()!!.getOrThrow().file
-                assertTrue(ReplayFileIntegrityChecker(1024 * 1024).check(file).isSuccess)
             }
+            assertTrue(latch.await(15, TimeUnit.SECONDS))
+            assertTrue(stopResult.get()!!.isSuccess)
+            val file = stopResult.get()!!.getOrThrow().file
+            assertTrue(ReplayFileIntegrityChecker(1024 * 1024).check(file).isSuccess)
         }
     }
 

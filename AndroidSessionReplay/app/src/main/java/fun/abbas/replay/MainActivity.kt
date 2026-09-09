@@ -17,8 +17,10 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import `fun`.abbas.replay.recorder.DefaultReplayRecorder
 import `fun`.abbas.replay.recorder.DemoRecordingBridge
+import `fun`.abbas.replay.recorder.api.RecordingStopReason
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
+import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
@@ -40,6 +42,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val recorderListener = ReplayRecorderListener { reason, result ->
+        runOnUiThread {
+            autoTickEnabled = false
+            mainHandler.removeCallbacks(autoTickRunnable)
+            DemoRecordingBridge.active = null
+            result.onSuccess { file ->
+                statusText.text =
+                    "Auto-stopped (${reasonLabel(reason)}) → ${file.file.absolutePath}\n" +
+                        "frames=${file.frameCount} events=${file.eventCount} dropped=${file.droppedSampleCount}"
+                toast("Auto-stopped: ${reasonLabel(reason)}")
+            }.onFailure { error ->
+                statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
+                toast(error.message ?: "auto-stop failed")
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -58,6 +77,7 @@ class MainActivity : AppCompatActivity() {
                 sampleIntervalMs = 100L,
                 fullSnapshotIntervalMs = 1_000L,
             ),
+            listener = recorderListener,
         )
         recorder.scheduleRecoverPending(resolveReplayOutput().directory)
 
@@ -85,17 +105,20 @@ class MainActivity : AppCompatActivity() {
 
         btnStart.setOnClickListener {
             val output = resolveReplayOutput()
-            val result = recorder.start(output)
-            result.onSuccess {
-                DemoRecordingBridge.active = recorder
-                if (autoTickOnStart) {
-                    autoTickEnabled = true
-                    mainHandler.removeCallbacks(autoTickRunnable)
-                    mainHandler.post(autoTickRunnable)
+            statusText.text = "Preparing…"
+            recorder.start(output) { result ->
+                result.onSuccess {
+                    DemoRecordingBridge.active = recorder
+                    if (autoTickOnStart) {
+                        autoTickEnabled = true
+                        mainHandler.removeCallbacks(autoTickRunnable)
+                        mainHandler.post(autoTickRunnable)
+                    }
+                    statusText.text = "Recording → ${output.finalFile.absolutePath}"
+                }.onFailure {
+                    toast(it.message ?: "start failed")
+                    statusText.text = "Start failed: ${it.message}"
                 }
-                statusText.text = "Recording → ${output.finalFile.absolutePath}"
-            }.onFailure {
-                toast(it.message ?: "start failed")
             }
         }
 
@@ -156,11 +179,21 @@ class MainActivity : AppCompatActivity() {
         if (DemoRecordingBridge.active === recorder) {
             DemoRecordingBridge.active = null
         }
+        if (::recorder.isInitialized) {
+            recorder.release()
+        }
         super.onDestroy()
     }
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun reasonLabel(reason: RecordingStopReason): String = when (reason) {
+        RecordingStopReason.UserRequested -> "user"
+        RecordingStopReason.DurationLimit -> "duration"
+        RecordingStopReason.FileSizeLimit -> "file size"
+        RecordingStopReason.LowDiskSpace -> "low disk"
     }
 
     private fun resolveReplayOutput(): ReplayOutput {

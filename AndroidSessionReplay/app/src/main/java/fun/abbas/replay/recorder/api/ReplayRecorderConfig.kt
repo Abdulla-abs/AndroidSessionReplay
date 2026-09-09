@@ -10,6 +10,15 @@ data class ReplayRecorderConfig(
     val maskEditTextContent: Boolean = true,
     val passwordPlaceholder: String = "••••",
     val recorderVersion: String = "0.1.0",
+    /** Bytes to keep free on the output filesystem after a successful write. */
+    val minFreeDiskBytes: Long = 64L * 1024L * 1024L,
+    /** Interval for usable-space checks while recording. */
+    val diskCheckIntervalMs: Long = 5_000L,
+    /**
+     * Reserved UTF-8 budget for stop event / JSON container overhead before accepting
+     * new frames or events during recording.
+     */
+    val finalizationHeadroomBytes: Long = 8L * 1024L,
 ) {
     init {
         require(sampleIntervalMs > 0) { "sampleIntervalMs must be > 0" }
@@ -19,5 +28,11 @@ data class ReplayRecorderConfig(
         require(queueCapacity > 0) { "queueCapacity must be > 0" }
         require(recorderVersion.isNotBlank()) { "recorderVersion must not be blank" }
         require(passwordPlaceholder.isNotBlank()) { "passwordPlaceholder must not be blank" }
+        require(minFreeDiskBytes >= 0) { "minFreeDiskBytes must be >= 0" }
+        require(diskCheckIntervalMs > 0) { "diskCheckIntervalMs must be > 0" }
+        require(finalizationHeadroomBytes > 0) { "finalizationHeadroomBytes must be > 0" }
+        require(finalizationHeadroomBytes < maxFileBytes) {
+            "finalizationHeadroomBytes must be < maxFileBytes"
+        }
     }
 }
