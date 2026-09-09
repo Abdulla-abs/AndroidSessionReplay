@@ -60,6 +60,7 @@ This project performs Visual Replay. It reconstructs recorded UI states accordin
 - [Test plan](docs/TEST_PLAN.md)
 - [Player UI implementation](docs/IMPLEMENTATION_PLAYER_UI.md)
 - [Diff, resources and screenshot implementation](docs/IMPLEMENTATION_DIFF_RESOURCES_SCREENSHOT.md)
+- [PixelCopy screenshot and pixel privacy implementation (deferred)](docs/IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md)
 - [Architecture decisions](docs/ADR/)
 
 ## Initial implementation order

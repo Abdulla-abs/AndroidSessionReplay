@@ -34,7 +34,8 @@ ecycler-scroll、screen-navigation 已 promote 并纳入 CrossProjectFixtureTest
 - 已完成：文件大小、录制时长和磁盘空间限制（见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。JVM 与 TCL `ak30a5` / API 28 真机 `ReplayRecorderLimitsInstrumentedTest` 7/7 已通过。该任务按可靠性能力独立推进，不是性能验收。
 - 已完成并真机验证：传统 Android View 隐私控制与敏感内容防泄漏（见 [IMPLEMENTATION_VIEW_PRIVACY.md](IMPLEMENTATION_VIEW_PRIVACY.md)；TCL `ak30a5` / API 28）。采集前脱敏、公开 `mask/unmask/block` API、Block 占位、真机 `privacy-controls` fixture promote 与 Player 回归已完成。Compose、截图像素脱敏和文件加密后续分项推进。
 - 已完成并真机验证：Compose 结构化采集与隐私（见 [IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md](IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md)；TCL `ak30a5` / API 28）。显式 `Modifier.replayCapture`、共享 `TextPrivacyPolicy`、`compose-controls` / `mixed-view-compose` fixture promote 与 Player Inspector 回归已完成。截图像素脱敏和文件加密后续分项推进。
-- 下一项：PixelCopy/Screenshot Frame 与像素级 Mask/Block（见路线图后续专项）。
+- 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block（见 [IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md](IMPLEMENTATION_SCREENSHOT_PIXEL_PRIVACY.md)）。原因是截图关键帧会显著增加文件体积、编码和内存成本；恢复时截图采集与像素脱敏仍必须作为同一项交付。
+- 下一项（P0）：Replay 文件加密与本地访问控制。先保护已经生成的结构化 Replay 静态文件，再进入上传、分片和远端权限设计。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android 侧 `:app:testDebugUnitTest` 覆盖完整性/恢复/容量限制 JVM 用例；`ReplayPendingRecoveryInstrumentedTest` 真机已通过。
 
 ## 3. 产品边界
@@ -185,6 +186,8 @@ cd SessionReplayPlayer
 5. 增加复杂场景 fixture 和损坏文件测试。
 6. 暂缓 Recorder 性能、内存、丢帧和长时间录制专项；异常退出恢复与文件完整性已单独完成。
 7. 完成隐私、加密和上传能力。
+
+PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。第 7 项下一专项调整为 Replay 文件加密与本地访问控制；上传能力不得早于本地数据安全边界。
 
 每个阶段都应保持 Android → `.replay` → Windows Player 的回归测试通过。
 
