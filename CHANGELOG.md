@@ -15,7 +15,9 @@
 
 ## Unreleased
 
-当前开发基线：`0.1.2` 已于 2026-09-09 发布。RC 冻结与稳定性观察均已结束；性能、soak、低端设备和丢帧专项按既定决策跳过，不作为当前待办。
+## [0.1.3] — 2026-09-10
+
+当前开发基线：`0.1.3`。RC 冻结与稳定性观察均已结束；性能、soak、低端设备和丢帧专项按既定决策跳过，不作为当前待办。
 
 ### Added
 
@@ -92,8 +94,3 @@
 - Replay Format v1 字段语义与主版本未提升；加密封装单独版本化（ASRENC01）。
 
 [1.0.0-rc.1]: https://github.com/Abdulla-abs/AndroidSessionReplay/releases/tag/v1.0.0-rc.1
-## 0.1.3 — Protobuf encrypted payloads
-
-- Added encrypted `PROTOBUF_V1` recordings inside the ASRENC01 envelope.
-- Added shared payload format metadata and cross-project JSON/Protobuf dispatch.
-- Added staged payload cleanup, streaming encryption, recovery exclusions, and Android/Desktop fixture coverage.
