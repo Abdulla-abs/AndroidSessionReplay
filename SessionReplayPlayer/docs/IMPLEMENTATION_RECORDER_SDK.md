@@ -209,7 +209,7 @@ internal interface ReplaySink {
 
 待续：
 
-- **M3 二进制格式（进行中）**：提交 1–5 + Player `ProtoReplayDecoder` / `ASRP` 检测 / Desktop `.replay.pb` 打开已落地；默认仍 JSON v1。跨工程 fixture 见 `fixtures/protobuf/v1/`。
+- **M3 二进制格式（进行中）**：提交 1–7 已落地（含 Player decoder 与 corruption/recovery/size 测试）；默认仍 JSON v1。第二阶段（gzip / 去重 / 随机定位）未开始。
 - 15 分钟 soak / 10–50 MiB 容量 / 多设备对比（已明确跳过，不作为默认下一步）。
 - 加密路径完整 decode → 流式内层校验（独立 P2）。
 

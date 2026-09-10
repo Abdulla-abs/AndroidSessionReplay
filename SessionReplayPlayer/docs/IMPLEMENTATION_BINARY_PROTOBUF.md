@@ -619,5 +619,9 @@ assertEquals(
   - `ReplayContainerDetector` 识别 `ASRP` → `PlaintextProtobuf`，并提供 `decodeDocument`；
   - Desktop 文件选择器支持 `.replay.pb`，UI 经 `PlayerAction.DocumentSelected` 加载；
   - JSON/Protobuf 语义等价测试 + Android `ProtoFramedDocumentCodec` 跨工程 fixture（`android-codec-sample.replay.pb`）。
+- **已落地（提交 7）**：corruption / recovery / size 边界测试：
+  - protocol：`ProtoChunkIoTest`（magic / header / length / Chunk CRC / Footer CRC / SHA-256 / truncate / oversized）；
+  - Android file：`ProtoPendingRecoveryTest` / `ProtoAtomicPromoteTest` / `ProtoReplayIntegrityCheckerTest`（`.replay.pb.tmp`、缺 Footer、不覆盖有效 final、幂等恢复）；
+  - Player：`ProtoCorruptionAndSizeTest`（损坏映射、文件/流/Chunk 超限、Android→Desktop 跨端回归）。
 - **默认输出**：仍为 `.replay` JSON v1，直至显式开启 `PROTOBUF_V1`。
-- **下一步**：M3 提交 7 — migration / corruption / recovery / size 测试补强；第二阶段再做 Chunk gzip、资源去重、随机定位优化。
+- **下一步**：第二阶段 — Chunk gzip、资源 SHA 去重、随机定位优化（验收通过后再做）。

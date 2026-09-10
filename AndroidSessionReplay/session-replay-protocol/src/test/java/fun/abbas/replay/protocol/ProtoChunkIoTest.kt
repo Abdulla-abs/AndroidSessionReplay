@@ -146,6 +146,86 @@ class ProtoChunkIoTest {
     }
 
     @Test
+    fun invalidHeader_wrongFormat_isRejected() {
+        val badHeader = sampleHeader().toBuilder()
+            .setFormat("not-android-session-replay-pb")
+            .build()
+            .toByteArray()
+        val bytes = ByteArrayOutputStream().use { raw ->
+            val data = java.io.DataOutputStream(raw)
+            data.write(ProtocolConstants.MAGIC_BYTES)
+            data.writeInt(badHeader.size)
+            data.write(badHeader)
+            data.flush()
+            raw.toByteArray()
+        }
+        try {
+            ProtoChunkReader(ByteArrayInputStream(bytes)).use { it.readHeader() }
+            fail("expected InvalidHeader")
+        } catch (error: ProtoWireException.InvalidHeader) {
+            assertTrue(error.message!!.contains("format"))
+        }
+    }
+
+    @Test
+    fun invalidHeader_garbageBytes_isRejected() {
+        val garbage = byteArrayOf(1, 2, 3, 4, 5)
+        val bytes = ByteArrayOutputStream().use { raw ->
+            val data = java.io.DataOutputStream(raw)
+            data.write(ProtocolConstants.MAGIC_BYTES)
+            data.writeInt(garbage.size)
+            data.write(garbage)
+            data.flush()
+            raw.toByteArray()
+        }
+        try {
+            ProtoChunkReader(ByteArrayInputStream(bytes)).use { it.readHeader() }
+            fail("expected InvalidHeader")
+        } catch (_: ProtoWireException.InvalidHeader) {
+            // expected
+        }
+    }
+
+    @Test
+    fun invalidLengthPrefix_zero_isRejected() {
+        val headerOnly = ByteArrayOutputStream().use { raw ->
+            ProtoChunkWriter(raw).use { writer ->
+                writer.writeHeader(sampleHeader())
+            }
+            raw.toByteArray()
+        }
+        val withZeroLen = headerOnly + byteArrayOf(0, 0, 0, 0)
+        try {
+            ProtoChunkReader(ByteArrayInputStream(withZeroLen)).use { it.readAll() }
+            fail("expected InvalidLength")
+        } catch (error: ProtoWireException.InvalidLength) {
+            assertEquals(0, error.length)
+        }
+    }
+
+    @Test
+    fun missingFooter_returnsNullFooter_withoutThrowing() {
+        val incomplete = ByteArrayOutputStream().use { raw ->
+            ProtoChunkWriter(raw).use { writer ->
+                writer.writeHeader(sampleHeader())
+                writer.writeChunk(
+                    type = ChunkType.FULL_SNAPSHOT,
+                    payload = byteArrayOf(1, 2, 3),
+                    firstTimestampMs = 0L,
+                    lastTimestampMs = 0L,
+                )
+                // no finish() — crash before finalize
+            }
+            raw.toByteArray()
+        }
+        ProtoChunkReader(ByteArrayInputStream(incomplete)).use { reader ->
+            val container = reader.readAll()
+            assertEquals(1, container.chunks.size)
+            assertNull(container.footer)
+        }
+    }
+
+    @Test
     fun footerIndex_offsetsAreMonotonic() {
         val bytes = ByteArrayOutputStream().use { raw ->
             ProtoChunkWriter(raw).use { writer ->

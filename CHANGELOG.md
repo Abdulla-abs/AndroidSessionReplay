@@ -52,7 +52,7 @@
 
 ### Next
 
-- 下一开发重点：**M3** 测试补强（corruption / recovery / size）与第二阶段优化；`.replay.pb` Player 解码与跨工程回放已可用。默认仍 `JSON_V1`。方案见 `SessionReplayPlayer/docs/IMPLEMENTATION_BINARY_PROTOBUF.md`。
+- 下一开发重点：M3 **第二阶段**（gzip / 资源去重 / 随机定位）；corruption / recovery / size 测试已补齐。默认仍 `JSON_V1`。方案见 `SessionReplayPlayer/docs/IMPLEMENTATION_BINARY_PROTOBUF.md`。
 
 本仓库的版本变更记录。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
