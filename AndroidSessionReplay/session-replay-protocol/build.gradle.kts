@@ -3,6 +3,7 @@ plugins {
     id("java-library")
     id("com.google.protobuf")
     `maven-publish`
+    signing
 }
 
 group = "io.github.abdulla-abs"
@@ -62,7 +63,20 @@ publishing {
             name = "LocalBuild"
             url = rootProject.layout.buildDirectory.dir("maven-local").get().asFile.toURI()
         }
+        maven {
+            name = "CentralPortal"
+            url = uri("https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/")
+            credentials {
+                username = System.getenv("MAVEN_CENTRAL_USERNAME")
+                password = System.getenv("MAVEN_CENTRAL_PASSWORD")
+            }
+        }
     }
+}
+
+signing {
+    useGpgCmd()
+    sign(publishing.publications["release"])
 }
 
 // Keep consumer R8 hints for Android apps that depend on this JVM jar transitively.
