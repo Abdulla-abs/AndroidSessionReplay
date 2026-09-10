@@ -49,20 +49,41 @@ class StreamingReplayIntegrityChecker(
         }
 
         return try {
-            val digest = MessageDigest.getInstance("SHA-256")
             FileInputStream(file).use { fileIn ->
-                DigestInputStream(fileIn, digest).use { digested ->
-                    CountingBoundInputStream(digested, maxFileBytes).use { counted ->
-                        BufferedInputStream(counted, BUFFER_BYTES).use { buffered ->
-                            Result.success(parseAndValidate(buffered, digest, counted))
-                        }
-                    }
-                }
+                check(fileIn, sourceLabel = file.name)
             }
         } catch (error: LimitExceededException) {
             Result.failure(
                 RecorderError.IntegrityFailed(
                     "file exceeds maxFileBytes=$maxFileBytes: ${file.name}",
+                    error,
+                ),
+            )
+        } catch (error: Exception) {
+            Result.failure(
+                RecorderError.IntegrityFailed("failed to stream-check file: ${file.name}", error),
+            )
+        }
+    }
+
+    /**
+     * Stream-validates Replay JSON from [input].
+     * Does not close [input] — callers that wrap decrypting streams must drain after this returns.
+     */
+    fun check(input: InputStream): Result<IntegrityReport> = check(input, sourceLabel = "stream")
+
+    private fun check(input: InputStream, sourceLabel: String): Result<IntegrityReport> {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            // Do not close [input]: encrypted finalize drains Cipher/GCM streams after validation.
+            val digested = DigestInputStream(NonClosingInputStream(input), digest)
+            val counted = CountingBoundInputStream(digested, maxFileBytes)
+            val buffered = BufferedInputStream(counted, BUFFER_BYTES)
+            Result.success(parseAndValidate(buffered, digest, counted))
+        } catch (error: LimitExceededException) {
+            Result.failure(
+                RecorderError.IntegrityFailed(
+                    "stream exceeds maxFileBytes=$maxFileBytes: $sourceLabel",
                     error,
                 ),
             )
@@ -80,14 +101,14 @@ class StreamingReplayIntegrityChecker(
         } catch (error: JsonTokenException) {
             val detail = error.message.orEmpty()
             val message = if (detail.contains("UTF-8", ignoreCase = true)) {
-                "file is not valid UTF-8: ${file.name}: $detail"
+                "file is not valid UTF-8: $sourceLabel: $detail"
             } else {
-                "file is not valid Replay JSON: ${file.name}: $detail"
+                "file is not valid Replay JSON: $sourceLabel: $detail"
             }
             Result.failure(RecorderError.IntegrityFailed(message, error))
         } catch (error: Exception) {
             Result.failure(
-                RecorderError.IntegrityFailed("failed to stream-check file: ${file.name}", error),
+                RecorderError.IntegrityFailed("failed to stream-check: $sourceLabel", error),
             )
         }
     }
@@ -1017,5 +1038,14 @@ private class CountingBoundInputStream(
     private fun add(n: Long) {
         bytesRead += n
         if (bytesRead > maxFileBytes) throw LimitExceededException()
+    }
+}
+
+/** Closes are no-ops so nested `.use` / readers do not close caller-owned streams. */
+internal class NonClosingInputStream(
+    input: InputStream,
+) : FilterInputStream(input) {
+    override fun close() {
+        // Caller owns the underlying stream.
     }
 }

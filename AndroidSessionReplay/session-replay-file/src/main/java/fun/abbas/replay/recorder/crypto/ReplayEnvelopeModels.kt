@@ -31,6 +31,11 @@ data class EnvelopeCipherSpec(
     val nonce: String,
     @SerialName("tagBytes")
     val tagBytes: Int,
+    /**
+     * Present on ASRENC02 only: max plaintext bytes per AEAD chunk.
+     * Absent / null on legacy ASRENC01 envelopes.
+     */
+    val chunkBytes: Int? = null,
 )
 
 @Serializable
@@ -43,11 +48,18 @@ data class EnvelopeKeySlot(
 )
 
 data class ParsedEnvelope(
+    val envelopeVersion: Int = ReplayEnvelopeV1.VERSION,
+    val magic: ByteArray = ReplayEnvelopeV1.MAGIC,
     val headerUtf8: ByteArray,
     val header: EnvelopeHeader,
+    /** V1: ciphertext||tag. V2: raw chunk stream bytes. */
     val ciphertextAndTag: ByteArray,
 ) {
-    val contentCiphertextSize: Int get() = ciphertextAndTag.size - ReplayEnvelopeV1.TAG_BYTES
+    val contentCiphertextSize: Int
+        get() = when (envelopeVersion) {
+            ReplayEnvelopeV2.VERSION -> ciphertextAndTag.size
+            else -> ciphertextAndTag.size - ReplayEnvelopeV1.TAG_BYTES
+        }
 }
 
 internal object EnvelopeHeaderJson {

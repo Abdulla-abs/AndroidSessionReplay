@@ -30,7 +30,7 @@ sealed class RecordingDestination {
         when (this) {
             is Plaintext -> configuredMaxFileBytes
             is Encrypted -> {
-                val budget = configuredMaxFileBytes - session.envelopeOverheadBytes
+                val budget = session.maxPlaintextBytes(configuredMaxFileBytes)
                 require(budget > 0L) { "envelope overhead exceeds maxFileBytes" }
                 budget
             }

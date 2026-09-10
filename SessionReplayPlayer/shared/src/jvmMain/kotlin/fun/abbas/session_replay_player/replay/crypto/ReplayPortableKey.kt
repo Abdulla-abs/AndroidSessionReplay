@@ -75,20 +75,28 @@ class ReplayPortableKey private constructor(
 }
 
 object KeySlotAad {
-    fun contentAad(headerUtf8: ByteArray): ByteArray {
+    fun contentAad(
+        headerUtf8: ByteArray,
+        magic: ByteArray = ReplayEnvelopeV1.MAGIC,
+    ): ByteArray {
         val out = ByteArray(ReplayEnvelopeV1.PREFIX_BYTES + headerUtf8.size)
-        System.arraycopy(ReplayEnvelopeV1.MAGIC, 0, out, 0, 8)
+        System.arraycopy(magic, 0, out, 0, 8)
         ByteBuffer.wrap(out, 8, 4).putInt(headerUtf8.size)
         System.arraycopy(headerUtf8, 0, out, 12, headerUtf8.size)
         return out
     }
 
-    fun dekWrapAad(fileIdRaw: ByteArray, slotId: String, slotType: String): ByteArray {
+    fun dekWrapAad(
+        fileIdRaw: ByteArray,
+        slotId: String,
+        slotType: String,
+        magic: ByteArray = ReplayEnvelopeV1.MAGIC,
+    ): ByteArray {
         val slotIdUtf8 = slotId.toByteArray(Charsets.UTF_8)
         val slotTypeUtf8 = slotType.toByteArray(Charsets.UTF_8)
         val label = ReplayEnvelopeV1.DEK_WRAP_LABEL.toByteArray(Charsets.US_ASCII)
         val stream = ByteArrayOutputStream()
-        stream.write(ReplayEnvelopeV1.MAGIC)
+        stream.write(magic)
         writeUint16Be(stream, fileIdRaw.size)
         stream.write(fileIdRaw)
         writeUint16Be(stream, slotIdUtf8.size)

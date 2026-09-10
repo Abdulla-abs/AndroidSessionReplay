@@ -19,7 +19,7 @@ version = 1
 file   = *.replay.pb
 ```
 
-`.replay.enc` 加密封装单独版本化；内层明文可为 JSON Format v1 或 ASRP Protobuf v1（envelope header `payload.format` / `contentType`；旧文件无 `payload` 时按 JSON）。
+`.replay.enc` 加密封装单独版本化：Reader 兼容 ASRENC01 单块 GCM 与 ASRENC02 分块 AEAD；新 Recorder 默认写 ASRENC02。内层明文可为 JSON Format v1 或 ASRP Protobuf v1（envelope header `payload.format` / `contentType`；旧文件无 `payload` 时按 JSON）。两种 envelope 都不改变 Replay Format v1 的字段语义。
 
 ## Reader policy
 
@@ -69,6 +69,7 @@ Recorder：
 - Screenshot/resource fixture（`fixtures/v1/screenshot-only`）
 - 非法文件测试（`IllegalReplayFixtureTest`）
 - 兼容性测试（`:shared:jvmTest`）
+- 加密跨项目 fixture：`fixtures/encryption/v1/`（ASRENC01）与 `fixtures/encryption/v2/`（Android Writer 的 ASRENC02 JSON / Protobuf 内层）
 
 当前正式包位置：
 

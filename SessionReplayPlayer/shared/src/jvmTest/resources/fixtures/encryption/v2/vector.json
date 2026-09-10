@@ -1,0 +1,11 @@
+{
+  "notice": "TEST ONLY — do not reuse these keys for production recordings",
+  "envelope": "ASRENC02",
+  "pakBase64Url": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+  "dekBase64Url": "AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICE",
+  "fileIdBase64Url": "AwQFBgcICQoLDA0ODxAREg",
+  "contentNonceBase64Url": "BAUGBwgJCgsMDQ4P",
+  "portableNonceBase64Url": "BQYHCAkKCwwNDg8Q",
+  "chunkBytes": 65536,
+  "comment": "Same fixed material as encryption/v1/vector.json; V2 domain-separates DEK-wrap AAD with ASRENC02 magic and uses per-chunk content AAD."
+}

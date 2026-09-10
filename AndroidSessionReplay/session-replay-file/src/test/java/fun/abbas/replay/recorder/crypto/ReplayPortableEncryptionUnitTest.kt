@@ -56,6 +56,7 @@ class ReplayPortableEncryptionUnitTest {
         val session = PreparedEncryptionSession.prepare(
             portableKey = pak,
             enableLocalRecoverySlot = false,
+            envelopeVersion = ReplayEnvelopeV1.VERSION,
         ).getOrThrow()
         assertFalse(session.localRecoveryAvailable)
 
@@ -75,6 +76,7 @@ class ReplayPortableEncryptionUnitTest {
             val session2 = PreparedEncryptionSession.prepare(
                 portableKey = pak2,
                 enableLocalRecoverySlot = false,
+                envelopeVersion = ReplayEnvelopeV1.VERSION,
             ).getOrThrow()
 
             // Write via low-level encrypt to avoid ReplayDocument dependency complexity in this test:

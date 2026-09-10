@@ -19,6 +19,9 @@
 
 ### Added
 
+- **ASRENC02 分块 AEAD envelope**：新录制默认写入 `ASRENC02`（64 KiB chunk、独立 AES-256-GCM tag）；每块认证通过后才交给 JSON / Protobuf 流式校验，完整性检查峰值明文为 `O(chunk)`。
+- 保持 **ASRENC01** 只读兼容；其单一 GCM tag 在部分 JCA Provider 下仍可能于 `doFinal()` 缓冲完整明文，因此不再宣称它具备固定内存的完整性校验。
+- 跨项目 ASRENC02 固定 fixture：Android Writer 产出的 JSON / Protobuf 内层 `.replay.enc` 由 Desktop Player 解密、`decodeDocument` 打开并作语义等价回归。
 - **ASRENC01 内层 Protobuf**：`startEncrypted()` 支持 `PROTOBUF_V1`；envelope header `payload.format=protobuf` + protobuf `contentType`。旧版无 `payload` 字段的 envelope 仍默认按 JSON 解析。
 - 跨项目 fixture `android-wire-protobuf.replay.enc`（Android Writer 产出，Desktop `decodeDocument` 打开）。
 - Instrumented / Host：Protobuf 加密录制闭环、`.payload.tmp` 忽略、加密 temp + PAK recovery。
@@ -27,13 +30,13 @@
 
 - **流式 Replay 完整性校验**：明文 finalize / recovery 的 `ReplayFileIntegrityChecker` 改为委托 `StreamingReplayIntegrityChecker`（顺序扫描 JSON，不构造完整 `ReplayDocument`）；原整文件 decode 路径保留为内部 `FullReplayIntegrityChecker`（测试对照 / 调试）。
 - `IntegrityReport` 增加可选 `fullSnapshotCount`、`durationMs`（默认兼容旧调用方）。
-- 加密 finalize：流式读取 staged plaintext；`PlaintextStagedCleanup` 删除失败在成功路径 fail-closed。
+- 加密 finalize：流式读取 staged plaintext；`PlaintextStagedCleanup` 删除失败在成功路径 fail-closed；`ReplayEnvelopeWriter` / `PendingReplayRecovery` 无需调用点改动即可按 envelope magic 分流校验。
 
 ### Performance baseline (ak30a5 / API 28)
 
 - `medium-normal-5m`：End heap Δ **+4.30 MiB**；Recording heap Δ **+0.66 MiB**；finalize **14.225s**（30s 设备预算内）；recovery **3/3**。
 - Host JVM finalize 分阶段 profiling（~5 MiB）：写出 ~141ms、单次 streaming integrity ~100ms、双次 promote-like ~197ms；设备 ~14s 主要由低端 I/O/CPU 主导。
-- **关闭 finalize 优化专项**；15m soak、真实设备性能/内存/丢帧专项按决策跳过。加密完整 decode→流式校验仍为独立 P2，尚未排期。
+- **关闭 finalize 优化专项**；15m soak、真实设备性能/内存/丢帧专项按决策跳过。ASRENC02 已完成加密内层的分块认证与流式校验；ASRENC01 保持兼容读取。
 
 ### Tests
 
@@ -46,7 +49,7 @@
 
 ### Not changed
 
-- Replay Format v1 与加密 envelope 协议：**ASRENC01 现支持 JSON / Protobuf 内层**（缺省 `payload` 仍兼容旧 JSON）；加密路径内层仍完整 decode（后续 `StreamingReplayEnvelopeWriter` / 流式内层校验为 P2）。
+- Replay Format v1 字段语义不变；加密封装新增版本化的 **ASRENC02**，并保留 ASRENC01 文件的 JSON / Protobuf 内层读取兼容（缺省 `payload` 仍兼容旧 JSON）。
 - Recorder 核心状态机未改；本轮补 Protobuf 加密与跨端 fixture。
 
 ## [0.1.2] — 2026-09-09

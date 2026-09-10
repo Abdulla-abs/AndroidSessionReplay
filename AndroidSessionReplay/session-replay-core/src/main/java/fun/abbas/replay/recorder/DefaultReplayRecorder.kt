@@ -1091,7 +1091,7 @@ internal class DefaultReplayRecorder(
         val projectedBytes = when (destination) {
             is RecordingDestination.Plaintext -> bytesWritten
             is RecordingDestination.Encrypted ->
-                destination.session.envelopeOverheadBytes + bytesWritten
+                destination.session.projectedEnvelopeBytes(bytesWritten)
         }
         // Low-disk emergency stop: still try to write if the file itself fits.
         // Other paths keep minFreeDiskBytes as a post-write reserve.

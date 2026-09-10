@@ -37,7 +37,12 @@ class ReplayPayloadEncryptionUnitTest {
     fun androidWriterFixedVectorProtobufEncryptedRoundTrip() {
         val dir = createTempDir(prefix = "android-wire-pb-enc-")
         try {
-            val encrypted = writeAndroidWireProtobufEncrypted(dir)
+            val encrypted = writeAndroidWireEncrypted(
+                dir = dir,
+                format = ReplayPayloadFormat.PROTOBUF_V1,
+                envelopeVersion = ReplayEnvelopeV1.VERSION,
+                fileName = "android-wire-protobuf.replay.enc",
+            )
             assertTrue(encrypted.exists())
             assertArrayEquals(
                 ReplayEnvelopeV1.MAGIC,
@@ -71,6 +76,54 @@ class ReplayPayloadEncryptionUnitTest {
         }
     }
 
+    @Test
+    fun androidWriterFixedVectorAsrenc02JsonAndProtobufRoundTrip() {
+        val dir = createTempDir(prefix = "android-wire-v2-")
+        try {
+            for (format in listOf(ReplayPayloadFormat.JSON_V1, ReplayPayloadFormat.PROTOBUF_V1)) {
+                val encrypted = writeAndroidWireEncrypted(
+                    dir = dir,
+                    format = format,
+                    envelopeVersion = ReplayEnvelopeV2.VERSION,
+                    fileName = "v2-${format.wireName}.replay.enc",
+                )
+                assertArrayEquals(
+                    ReplayEnvelopeV2.MAGIC,
+                    encrypted.readBytes().copyOfRange(0, 8),
+                )
+                val parsed = ReplayEnvelopeCodec
+                    .parse(encrypted.readBytes(), 2L * 1024L * 1024L)
+                    .getOrThrow()
+                assertEquals(ReplayEnvelopeV2.VERSION, parsed.envelopeVersion)
+                assertEquals(ReplayEnvelopeV2.CHUNK_BYTES, parsed.header.cipher.chunkBytes)
+
+                val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+                try {
+                    ReplayEnvelopeIntegrityChecker(2L * 1024L * 1024L)
+                        .checkWithPortableKey(encrypted, pak)
+                        .getOrThrow()
+                    val decrypted = ReplayEnvelopeDecryptor.decryptToBytes(
+                        file = encrypted,
+                        portableKey = pak,
+                        maxFileBytes = 2L * 1024L * 1024L,
+                    ).getOrThrow()
+                    try {
+                        assertEquals(format, decrypted.format)
+                        ReplayPayloadCodecs.forFormat(format)
+                            .validate(decrypted.bytes, decrypted.bytes.size.toLong())
+                            .getOrThrow()
+                    } finally {
+                        ReplaySecret.wipe(decrypted.bytes)
+                    }
+                } finally {
+                    pak.destroy()
+                }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     /**
      * Keeps the committed Android→Desktop protobuf-encrypted fixture in sync.
      * Same pattern as Player `regenerateEncryptionFixtures`.
@@ -80,23 +133,52 @@ class ReplayPayloadEncryptionUnitTest {
         val payload = ProtoReplayPayloadCodec.encode(validDocument()).getOrThrow()
         val dir = createTempDir(prefix = "write-android-wire-pb-enc-")
         try {
-            val encrypted = writeAndroidWireProtobufEncrypted(dir, payload)
+            val encrypted = writeAndroidWireEncrypted(
+                dir = dir,
+                format = ReplayPayloadFormat.PROTOBUF_V1,
+                envelopeVersion = ReplayEnvelopeV1.VERSION,
+                fileName = "android-wire-protobuf.replay.enc",
+                payload = payload,
+            )
             val bytes = encrypted.readBytes()
-            val outDirs = listOf(
-                File("../../fixtures/encryption/v1").canonicalFile,
-                File("../../../fixtures/encryption/v1").canonicalFile,
-                File("../../SessionReplayPlayer/shared/src/commonTest/resources/fixtures/encryption/v1")
-                    .canonicalFile,
-                File("../../SessionReplayPlayer/shared/src/jvmTest/resources/fixtures/encryption/v1")
-                    .canonicalFile,
-            ).filter { it.exists() || it.parentFile?.exists() == true }
-            if (outDirs.isEmpty()) return
-            for (outDir in outDirs) {
+            for (outDir in encryptionFixtureOutDirs(versionDir = "v1")) {
                 outDir.mkdirs()
                 File(outDir, "android-wire-protobuf.replay.enc").writeBytes(bytes)
             }
         } finally {
             ReplaySecret.wipe(payload)
+            dir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Commits Android Writer ASRENC02 fixtures (JSON + Protobuf inner) for Player decodeDocument.
+     */
+    @Test
+    fun writeCrossProjectAndroidWireAsrenc02EncFixtures() {
+        val dir = createTempDir(prefix = "write-android-wire-v2-")
+        try {
+            val specs = listOf(
+                ReplayPayloadFormat.JSON_V1 to "android-wire-json.replay.enc",
+                ReplayPayloadFormat.PROTOBUF_V1 to "android-wire-protobuf.replay.enc",
+            )
+            for ((format, fileName) in specs) {
+                val encrypted = writeAndroidWireEncrypted(
+                    dir = dir,
+                    format = format,
+                    envelopeVersion = ReplayEnvelopeV2.VERSION,
+                    fileName = fileName,
+                )
+                val bytes = encrypted.readBytes()
+                assertArrayEquals(ReplayEnvelopeV2.MAGIC, bytes.copyOfRange(0, 8))
+                for (outDir in encryptionFixtureOutDirs(versionDir = "v2")) {
+                    outDir.mkdirs()
+                    File(outDir, fileName).writeBytes(bytes)
+                    File(outDir, "vector.json").writeText(V2_VECTOR_JSON)
+                    File(outDir, "README.md").writeText(V2_README)
+                }
+            }
+        } finally {
             dir.deleteRecursively()
         }
     }
@@ -242,7 +324,7 @@ class ReplayPayloadEncryptionUnitTest {
                 portableKeyProvider = { error("unused") },
                 enableLocalRecoverySlot = false,
             )
-            val tinyMax = session.envelopeOverheadBytes + payload.size.toLong() - 1L
+            val tinyMax = session.projectedEnvelopeBytes(payload.size.toLong()) - 1L
             val result = ReplayEnvelopeWriter(tinyMax).write(payload, output, session)
             assertTrue(result.isFailure)
         } finally {
@@ -466,9 +548,12 @@ class ReplayPayloadEncryptionUnitTest {
         }
     }
 
-    private fun writeAndroidWireProtobufEncrypted(
+    private fun writeAndroidWireEncrypted(
         dir: File,
-        payload: ByteArray = ProtoReplayPayloadCodec.encode(validDocument()).getOrThrow(),
+        format: ReplayPayloadFormat,
+        envelopeVersion: Int,
+        fileName: String,
+        payload: ByteArray = ReplayPayloadCodecs.forFormat(format).encode(validDocument()).getOrThrow(),
     ): File {
         val session = PreparedEncryptionSession.prepareFixed(
             portableKeyBytes = FIXED_PAK,
@@ -476,12 +561,13 @@ class ReplayPayloadEncryptionUnitTest {
             fileId = FIXED_FILE_ID,
             contentNonce = FIXED_CONTENT_NONCE,
             portableNonce = FIXED_PORTABLE_NONCE,
-            payloadFormat = ReplayPayloadFormat.PROTOBUF_V1,
+            payloadFormat = format,
+            envelopeVersion = envelopeVersion,
         )
         return try {
             val output = EncryptedReplayOutput(
                 directory = dir,
-                fileName = "android-wire-protobuf.replay.enc",
+                fileName = fileName,
                 portableKeyProvider = { error("unused") },
                 enableLocalRecoverySlot = false,
             )
@@ -493,6 +579,16 @@ class ReplayPayloadEncryptionUnitTest {
         }
     }
 
+    private fun encryptionFixtureOutDirs(versionDir: String): List<File> =
+        listOf(
+            File("../../fixtures/encryption/$versionDir").canonicalFile,
+            File("../../../fixtures/encryption/$versionDir").canonicalFile,
+            File("../../SessionReplayPlayer/shared/src/commonTest/resources/fixtures/encryption/$versionDir")
+                .canonicalFile,
+            File("../../SessionReplayPlayer/shared/src/jvmTest/resources/fixtures/encryption/$versionDir")
+                .canonicalFile,
+        ).filter { it.exists() || it.parentFile?.exists() == true }
+
     companion object {
         // TEST ONLY — same material as fixtures/encryption/v1/vector.json
         private val FIXED_PAK = ByteArray(32) { (it + 1).toByte() }
@@ -500,6 +596,42 @@ class ReplayPayloadEncryptionUnitTest {
         private val FIXED_FILE_ID = ByteArray(16) { (it + 3).toByte() }
         private val FIXED_CONTENT_NONCE = ByteArray(12) { (it + 4).toByte() }
         private val FIXED_PORTABLE_NONCE = ByteArray(12) { (it + 5).toByte() }
+
+        private val V2_VECTOR_JSON = """
+            {
+              "notice": "TEST ONLY — do not reuse these keys for production recordings",
+              "envelope": "ASRENC02",
+              "pakBase64Url": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "dekBase64Url": "AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICE",
+              "fileIdBase64Url": "AwQFBgcICQoLDA0ODxAREg",
+              "contentNonceBase64Url": "BAUGBwgJCgsMDQ4P",
+              "portableNonceBase64Url": "BQYHCAkKCwwNDg8Q",
+              "chunkBytes": 65536,
+              "comment": "Same fixed material as encryption/v1/vector.json; V2 domain-separates DEK-wrap AAD with ASRENC02 magic and uses per-chunk content AAD."
+            }
+        """.trimIndent() + "\n"
+
+        private val V2_README = """
+            # Encryption fixtures v2 (TEST ONLY)
+
+            These vectors prove Android Writer and JVM Player share the same **ASRENC02** chunked AEAD layout
+            (nonce derivation, per-chunk AAD, key-slot AAD with `ASRENC02` magic).
+
+            **WARNING:** Keys in `vector.json` are for automated tests only. Never reuse them for real recordings.
+
+            ## Files
+
+            | File | Purpose |
+            |------|---------|
+            | `vector.json` | Fixed PAK/DEK/nonces (Base64URL) — TEST ONLY (same bytes as v1, V2 AAD domain) |
+            | `android-wire-json.replay.enc` | **Android Writer** ASRENC02 + JSON Format v1 inner |
+            | `android-wire-protobuf.replay.enc` | **Android Writer** ASRENC02 + ASRP Protobuf v1 inner |
+
+            Refresh via Android `:session-replay-file:testDebugUnitTest` —
+            `writeCrossProjectAndroidWireAsrenc02EncFixtures`.
+
+            Desktop opens them via `CrossProjectFixtureRunnerEncryptionTest.androidWireAsrenc02*`.
+        """.trimIndent() + "\n"
     }
 
     private fun validDocument(): ReplayDocument = ReplayDocument(

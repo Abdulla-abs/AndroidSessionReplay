@@ -4,6 +4,7 @@ import `fun`.abbas.replay.protocol.ProtocolConstants
 import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeError
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV1
+import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV2
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayPortableKey
 import `fun`.abbas.session_replay_player.replay.crypto.ReplaySecret
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
@@ -17,6 +18,7 @@ import java.nio.file.Path
 sealed class ReplayContainerKind {
     data object PlaintextJson : ReplayContainerKind()
     data object PlaintextProtobuf : ReplayContainerKind()
+    /** ASRENC01 or ASRENC02 encrypted envelope. */
     data object EncryptedEnvelopeV1 : ReplayContainerKind()
     data class Unknown(val reason: String) : ReplayContainerKind()
 }
@@ -36,7 +38,11 @@ object ReplayContainerDetector {
                 if (read < 4) {
                     return@use ReplayContainerKind.Unknown("too short")
                 }
-                if (read >= 8 && magic.contentEquals(ReplayEnvelopeV1.MAGIC)) {
+                if (
+                    read >= 8 &&
+                    (magic.contentEquals(ReplayEnvelopeV1.MAGIC) ||
+                        magic.contentEquals(ReplayEnvelopeV2.MAGIC))
+                ) {
                     ReplayContainerKind.EncryptedEnvelopeV1
                 } else if (
                     magic[0] == ProtocolConstants.MAGIC_BYTES[0] &&
@@ -64,7 +70,7 @@ object ReplayContainerDetector {
      * Opens a replay container as a text [ReplaySource] (JSON / decrypted JSON only).
      *
      * - Plaintext JSON (magic `{`) → bounded file read; [portableKey] ignored.
-     * - `ASRENC01` envelope → requires [portableKey]; never treated as plaintext.
+     * - `ASRENC01` / `ASRENC02` envelope → requires [portableKey]; never treated as plaintext.
      * - `ASRP` / `.replay.pb` → not text; use [decodeDocument] instead.
      * - Missing PAK for encrypted files → [ReplayEnvelopeError.PortableKeyRequired]
      *   (fixture / recovery wording: NeedsPortableKey).

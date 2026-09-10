@@ -1,6 +1,5 @@
 package `fun`.abbas.replay.recorder.crypto
 
-import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.replay.recorder.api.RecorderError
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.writer.AtomicFileMoves
@@ -13,7 +12,9 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Writes an already-encoded replay payload as an AES-GCM encrypted envelope.
- * Does not interpret JSON vs Protobuf — only encrypts bytes under [PreparedEncryptionSession.payloadFormat].
+ *
+ * - [ReplayEnvelopeV2.VERSION] / ASRENC02: chunked AEAD (true streaming integrity).
+ * - [ReplayEnvelopeV1.VERSION] / ASRENC01: single-blob GCM (legacy fixtures / compat).
  */
 class ReplayEnvelopeWriter(
     private val maxFileBytes: Long,
@@ -30,7 +31,7 @@ class ReplayEnvelopeWriter(
         dekForAuth: ByteArray? = null,
     ): Result<File> {
         val format = session.payloadFormat
-        ReplayEnvelopeCodec.parseHeader(session.headerUtf8)
+        ReplayEnvelopeCodec.parseHeader(session.headerUtf8, expectedVersion = session.envelopeVersion)
             .mapCatching { header ->
                 val headerFormat = ReplayEnvelopeCodec.resolvePayloadFormat(header).getOrThrow()
                 if (headerFormat != format) {
@@ -41,7 +42,7 @@ class ReplayEnvelopeWriter(
             }
             .getOrElse { return Result.failure(it) }
 
-        val plaintextBudget = maxFileBytes - session.envelopeOverheadBytes
+        val plaintextBudget = session.maxPlaintextBytes(maxFileBytes)
         if (plaintextBudget <= 0L) {
             return Result.failure(EnvelopeError.EnvelopeTooLarge(session.envelopeOverheadBytes, maxFileBytes))
         }
@@ -68,7 +69,7 @@ class ReplayEnvelopeWriter(
             )
         }
 
-        val projectedSize = session.envelopeOverheadBytes + payloadSize
+        val projectedSize = session.projectedEnvelopeBytes(payloadSize)
         if (projectedSize > maxFileBytes) {
             return Result.failure(
                 RecorderError.LimitExceeded("Encrypted envelope would exceed maxFileBytes"),
@@ -97,28 +98,12 @@ class ReplayEnvelopeWriter(
             }
 
             dekBytes = dekForAuth?.copyOf() ?: session.dek.copyBytes()
-            val key = SecretKeySpec(dekBytes, "AES")
-            val cipher = Cipher.getInstance(ReplayEnvelopeV1.CIPHER_TRANSFORMATION)
-            cipher.init(
-                Cipher.ENCRYPT_MODE,
-                key,
-                GCMParameterSpec(ReplayEnvelopeV1.TAG_BYTES * 8, session.contentNonce),
-            )
-            cipher.updateAAD(session.contentAad)
-
             FileInputStream(stagedPayload).use { input ->
                 FileOutputStream(temp).use { stream ->
-                    ReplayEnvelopeCodec.writePrefixAndHeader(stream, session.headerUtf8)
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count <= 0) break
-                        val part = cipher.update(buffer, 0, count)
-                        if (part != null && part.isNotEmpty()) {
-                            stream.write(part)
-                        }
+                    when (session.envelopeVersion) {
+                        ReplayEnvelopeV2.VERSION -> writeV2(input, stream, session, dekBytes!!)
+                        else -> writeV1(input, stream, session, dekBytes!!)
                     }
-                    stream.write(cipher.doFinal())
                     stream.flush()
                     stream.fd.sync()
                 }
@@ -161,6 +146,58 @@ class ReplayEnvelopeWriter(
         } finally {
             ReplaySecret.wipe(dekBytes)
         }
+    }
+
+    private fun writeV2(
+        input: FileInputStream,
+        stream: FileOutputStream,
+        session: PreparedEncryptionSession,
+        dek: ByteArray,
+    ) {
+        ReplayEnvelopeCodec.writePrefixAndHeader(stream, session.headerUtf8, session.magic)
+        val buffer = ByteArray(ReplayEnvelopeV2.CHUNK_BYTES)
+        var sequence = 0L
+        while (true) {
+            val count = input.read(buffer)
+            if (count <= 0) break
+            ReplayEnvelopeV2Crypto.writeChunk(
+                out = stream,
+                plaintext = buffer,
+                count = count,
+                baseNonce = session.contentNonce,
+                headerUtf8 = session.headerUtf8,
+                sequence = sequence++,
+                dek = dek,
+            )
+        }
+    }
+
+    private fun writeV1(
+        input: FileInputStream,
+        stream: FileOutputStream,
+        session: PreparedEncryptionSession,
+        dek: ByteArray,
+    ) {
+        val key = SecretKeySpec(dek, "AES")
+        val cipher = Cipher.getInstance(ReplayEnvelopeV1.CIPHER_TRANSFORMATION)
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            key,
+            GCMParameterSpec(ReplayEnvelopeV1.TAG_BYTES * 8, session.contentNonce),
+        )
+        cipher.updateAAD(session.contentAad)
+
+        ReplayEnvelopeCodec.writePrefixAndHeader(stream, session.headerUtf8, session.magic)
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count <= 0) break
+            val part = cipher.update(buffer, 0, count)
+            if (part != null && part.isNotEmpty()) {
+                stream.write(part)
+            }
+        }
+        stream.write(cipher.doFinal())
     }
 
     /** Test / small-payload helper that still streams through a temp file path. */

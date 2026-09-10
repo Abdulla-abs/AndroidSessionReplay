@@ -12,6 +12,7 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import `fun`.abbas.replay.recorder.writer.protobuf.ProtoFramedDocumentCodec
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 
 /**
  * Encodes a [ReplayDocument] to bytes and validates already-encoded payload bytes/files.
@@ -25,6 +26,12 @@ interface ReplayPayloadCodec {
     fun validate(bytes: ByteArray, maxBytes: Long): Result<IntegrityReport>
 
     fun validateFile(file: File, maxBytes: Long): Result<IntegrityReport>
+
+    /**
+     * Stream-validates an already-decoded plaintext payload.
+     * Implementations must not close [input] so callers can drain AES-GCM decrypting streams.
+     */
+    fun validateStream(input: InputStream, maxBytes: Long): Result<IntegrityReport>
 }
 
 object ReplayPayloadCodecs {
@@ -81,6 +88,9 @@ object JsonReplayPayloadCodec : ReplayPayloadCodec {
 
     override fun validateFile(file: File, maxBytes: Long): Result<IntegrityReport> =
         StreamingReplayIntegrityChecker(maxBytes).check(file)
+
+    override fun validateStream(input: InputStream, maxBytes: Long): Result<IntegrityReport> =
+        StreamingReplayIntegrityChecker(maxBytes).check(input)
 }
 
 object ProtoReplayPayloadCodec : ReplayPayloadCodec {
@@ -107,4 +117,7 @@ object ProtoReplayPayloadCodec : ReplayPayloadCodec {
 
     override fun validateFile(file: File, maxBytes: Long): Result<IntegrityReport> =
         ProtoReplayIntegrityChecker(maxBytes).check(file, requireStoppedEvent = true)
+
+    override fun validateStream(input: InputStream, maxBytes: Long): Result<IntegrityReport> =
+        ProtoReplayIntegrityChecker(maxBytes).check(input, requireStoppedEvent = true)
 }

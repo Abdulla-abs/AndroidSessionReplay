@@ -51,6 +51,20 @@ class ProtoReplayIntegrityChecker(
         }
     }
 
+    /**
+     * Stream-validates an ASRP protobuf payload.
+     * Does not close [input] — encrypted finalize must drain decrypting streams afterward.
+     */
+    fun check(
+        input: InputStream,
+        requireStoppedEvent: Boolean = false,
+    ): Result<IntegrityReport> =
+        checkStream(
+            input = NonClosingInputStream(input),
+            fileBytes = 0L,
+            requireStoppedEvent = requireStoppedEvent,
+        )
+
     private fun checkStream(
         input: InputStream,
         fileBytes: Long,

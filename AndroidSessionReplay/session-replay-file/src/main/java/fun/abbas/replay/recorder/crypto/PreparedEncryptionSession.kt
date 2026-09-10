@@ -6,22 +6,54 @@ import java.security.SecureRandom
 /**
  * Session material prepared at encrypted start: DEK + sealed header slots + [payloadFormat].
  *
+ * Production [prepare] writes **ASRENC02** (chunked AEAD).
+ * [prepareFixed] defaults to **ASRENC01** for cross-project fixture vectors.
+ *
  * [prepare] copies bytes from the provided [ReplayPortableKey] and does **not** destroy it.
  * Encrypted start wraps [acquire][ReplayPortableKeyProvider.acquire] in [withAcquiredPortableKey]
  * so the provider's recording-scoped copy is destroyed after prepare returns.
  */
 class PreparedEncryptionSession private constructor(
     val payloadFormat: ReplayPayloadFormat,
+    val envelopeVersion: Int,
     val dek: ReplaySecret,
     val fileId: ByteArray,
     val contentNonce: ByteArray,
     val headerUtf8: ByteArray,
     val localRecoveryAvailable: Boolean,
 ) : AutoCloseable {
-    val envelopeOverheadBytes: Long =
-        ReplayEnvelopeV1.envelopeOverheadBytes(headerUtf8.size)
+    val magic: ByteArray
+        get() = when (envelopeVersion) {
+            ReplayEnvelopeV2.VERSION -> ReplayEnvelopeV2.MAGIC
+            else -> ReplayEnvelopeV1.MAGIC
+        }
 
-    val contentAad: ByteArray = KeySlotAad.contentAad(headerUtf8)
+    /**
+     * Fixed-size overhead used for quick budgeting.
+     * For ASRENC02 prefer [projectedEnvelopeBytes] / [maxPlaintextBytes] — chunk framing
+     * grows with plaintext size.
+     */
+    val envelopeOverheadBytes: Long
+        get() = when (envelopeVersion) {
+            ReplayEnvelopeV2.VERSION ->
+                ReplayEnvelopeV2.PREFIX_BYTES.toLong() + headerUtf8.size.toLong()
+            else -> ReplayEnvelopeV1.envelopeOverheadBytes(headerUtf8.size)
+        }
+
+    /** V1 single-blob content AAD. Unused for ASRENC02 (per-chunk AAD). */
+    val contentAad: ByteArray = KeySlotAad.contentAad(headerUtf8, magic)
+
+    fun projectedEnvelopeBytes(plaintextBytes: Long): Long = when (envelopeVersion) {
+        ReplayEnvelopeV2.VERSION ->
+            ReplayEnvelopeV2.projectedEnvelopeBytes(headerUtf8.size, plaintextBytes)
+        else -> envelopeOverheadBytes + plaintextBytes
+    }
+
+    fun maxPlaintextBytes(maxFileBytes: Long): Long = when (envelopeVersion) {
+        ReplayEnvelopeV2.VERSION ->
+            ReplayEnvelopeV2.maxPlaintextBytes(headerUtf8.size, maxFileBytes)
+        else -> (maxFileBytes - envelopeOverheadBytes).coerceAtLeast(0L)
+    }
 
     override fun close() {
         destroy()
@@ -31,7 +63,6 @@ class PreparedEncryptionSession private constructor(
         dek.destroy()
         ReplaySecret.wipe(fileId)
         ReplaySecret.wipe(contentNonce)
-        // headerUtf8 is not secret beyond wrapped DEKs already sealed; still wipe for hygiene
         ReplaySecret.wipe(headerUtf8)
         ReplaySecret.wipe(contentAad)
     }
@@ -43,7 +74,16 @@ class PreparedEncryptionSession private constructor(
             payloadFormat: ReplayPayloadFormat = ReplayPayloadFormat.JSON_V1,
             random: SecureRandom = SecureRandom(),
             localKeyStore: AndroidLocalKeyStore = AndroidLocalKeyStore(),
+            envelopeVersion: Int = ReplayEnvelopeV2.VERSION,
         ): Result<PreparedEncryptionSession> {
+            require(envelopeVersion == ReplayEnvelopeV1.VERSION || envelopeVersion == ReplayEnvelopeV2.VERSION) {
+                "unsupported envelopeVersion=$envelopeVersion"
+            }
+            val magic = if (envelopeVersion == ReplayEnvelopeV2.VERSION) {
+                ReplayEnvelopeV2.MAGIC
+            } else {
+                ReplayEnvelopeV1.MAGIC
+            }
             val dek = ReplaySecret.random(ReplayEnvelopeV1.DEK_BYTES, random)
             val fileId = ByteArray(ReplayEnvelopeV1.FILE_ID_BYTES).also { random.nextBytes(it) }
             val contentNonce = ByteArray(ReplayEnvelopeV1.NONCE_BYTES).also { random.nextBytes(it) }
@@ -57,6 +97,7 @@ class PreparedEncryptionSession private constructor(
                         fileIdRaw = fileId,
                         slotId = ReplayEnvelopeV1.DEFAULT_PORTABLE_SLOT_ID,
                         slotType = ReplayEnvelopeV1.PORTABLE_SLOT_TYPE,
+                        magic = magic,
                     )
                     val wrappedPortable = ReplayKeyWrapper.wrapDek(
                         wrappingKey = pakBytes,
@@ -78,6 +119,7 @@ class PreparedEncryptionSession private constructor(
                             fileIdRaw = fileId,
                             slotId = ReplayEnvelopeV1.DEFAULT_LOCAL_SLOT_ID,
                             slotType = ReplayEnvelopeV1.LOCAL_SLOT_TYPE,
+                            magic = magic,
                         )
                         val wrapResult = localKeyStore.wrapDek(dekBytes, localAad)
                         if (wrapResult.isSuccess) {
@@ -100,13 +142,18 @@ class PreparedEncryptionSession private constructor(
 
                     val header = EnvelopeHeader(
                         envelope = ReplayEnvelopeV1.ENVELOPE_ID,
-                        version = ReplayEnvelopeV1.VERSION,
+                        version = envelopeVersion,
                         fileId = ReplayBase64Url.encode(fileId),
                         contentType = payloadFormat.contentType,
                         cipher = EnvelopeCipherSpec(
                             name = ReplayEnvelopeV1.CIPHER_NAME,
                             nonce = ReplayBase64Url.encode(contentNonce),
                             tagBytes = ReplayEnvelopeV1.TAG_BYTES,
+                            chunkBytes = if (envelopeVersion == ReplayEnvelopeV2.VERSION) {
+                                ReplayEnvelopeV2.CHUNK_BYTES
+                            } else {
+                                null
+                            },
                         ),
                         keySlots = slots,
                         payload = EnvelopePayloadSpec(
@@ -118,6 +165,7 @@ class PreparedEncryptionSession private constructor(
                     Result.success(
                         PreparedEncryptionSession(
                             payloadFormat = payloadFormat,
+                            envelopeVersion = envelopeVersion,
                             dek = dek,
                             fileId = fileId.copyOf(),
                             contentNonce = contentNonce.copyOf(),
@@ -154,11 +202,19 @@ class PreparedEncryptionSession private constructor(
             localNonce: ByteArray? = null,
             localWrappedDek: ByteArray? = null,
             payloadFormat: ReplayPayloadFormat = ReplayPayloadFormat.JSON_V1,
+            envelopeVersion: Int = ReplayEnvelopeV1.VERSION,
         ): PreparedEncryptionSession {
+            require(envelopeVersion == ReplayEnvelopeV1.VERSION || envelopeVersion == ReplayEnvelopeV2.VERSION)
+            val magic = if (envelopeVersion == ReplayEnvelopeV2.VERSION) {
+                ReplayEnvelopeV2.MAGIC
+            } else {
+                ReplayEnvelopeV1.MAGIC
+            }
             val portableAad = KeySlotAad.dekWrapAad(
                 fileIdRaw = fileId,
                 slotId = ReplayEnvelopeV1.DEFAULT_PORTABLE_SLOT_ID,
                 slotType = ReplayEnvelopeV1.PORTABLE_SLOT_TYPE,
+                magic = magic,
             )
             val wrappedPortable = ReplayKeyWrapper.wrapDek(
                 wrappingKey = portableKeyBytes,
@@ -185,13 +241,18 @@ class PreparedEncryptionSession private constructor(
             }
             val header = EnvelopeHeader(
                 envelope = ReplayEnvelopeV1.ENVELOPE_ID,
-                version = ReplayEnvelopeV1.VERSION,
+                version = envelopeVersion,
                 fileId = ReplayBase64Url.encode(fileId),
                 contentType = payloadFormat.contentType,
                 cipher = EnvelopeCipherSpec(
                     name = ReplayEnvelopeV1.CIPHER_NAME,
                     nonce = ReplayBase64Url.encode(contentNonce),
                     tagBytes = ReplayEnvelopeV1.TAG_BYTES,
+                    chunkBytes = if (envelopeVersion == ReplayEnvelopeV2.VERSION) {
+                        ReplayEnvelopeV2.CHUNK_BYTES
+                    } else {
+                        null
+                    },
                 ),
                 keySlots = slots,
                 payload = EnvelopePayloadSpec(
@@ -201,6 +262,7 @@ class PreparedEncryptionSession private constructor(
             )
             return PreparedEncryptionSession(
                 payloadFormat = payloadFormat,
+                envelopeVersion = envelopeVersion,
                 dek = ReplaySecret.wrap(dekBytes),
                 fileId = fileId.copyOf(),
                 contentNonce = contentNonce.copyOf(),

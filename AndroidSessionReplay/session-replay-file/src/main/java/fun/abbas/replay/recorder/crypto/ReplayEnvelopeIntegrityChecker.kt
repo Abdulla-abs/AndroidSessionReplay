@@ -2,138 +2,32 @@ package `fun`.abbas.replay.recorder.crypto
 
 import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.replay.recorder.writer.IntegrityReport
-import `fun`.abbas.replay.recorder.writer.ReplaySha256
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
  * Authenticates an encrypted envelope and validates the inner payload by declared format.
+ *
+ * Production path delegates to [StreamingReplayEnvelopeIntegrityChecker] (ASRENC01 + ASRENC02).
+ * Player decrypt still uses [ReplayEnvelopeDecryptor.decryptToBytes].
  */
 class ReplayEnvelopeIntegrityChecker(
-    private val maxFileBytes: Long,
+    maxFileBytes: Long,
 ) {
-    fun checkWithDek(file: File, dek: ByteArray): Result<IntegrityReport> {
-        val bytes = BoundedFileReads.readAll(file, maxFileBytes).getOrElse { return Result.failure(it) }
-        val parsed = ReplayEnvelopeCodec.parse(bytes, maxFileBytes).getOrElse { return Result.failure(it) }
-        val decrypted = try {
-            val contentNonce = ReplayBase64Url.decode(parsed.header.cipher.nonce)
-            ReplayKeyWrapper.decryptContent(
-                dek = dek,
-                nonce = contentNonce,
-                aad = KeySlotAad.contentAad(parsed.headerUtf8),
-                ciphertextAndTag = parsed.ciphertextAndTag,
-            )
-        } catch (error: EnvelopeError) {
-            return Result.failure(error)
-        } catch (_: Exception) {
-            return Result.failure(EnvelopeError.InvalidKeyOrCorruptEnvelope())
-        }
-        return try {
-            validatePlaintext(fileBytes = bytes, plaintext = decrypted, header = parsed.header)
-        } finally {
-            ReplaySecret.wipe(decrypted)
-        }
-    }
+    private val streaming = StreamingReplayEnvelopeIntegrityChecker(maxFileBytes)
 
-    fun checkWithPortableKey(file: File, portableKey: ReplayPortableKey): Result<IntegrityReport> {
-        val bytes = BoundedFileReads.readAll(file, maxFileBytes).getOrElse { return Result.failure(it) }
-        val parsed = ReplayEnvelopeCodec.parse(bytes, maxFileBytes).getOrElse { return Result.failure(it) }
-        val dek = ReplayEnvelopeDecryptor.unwrapDekFromBytes(bytes, portableKey).getOrElse {
-            return Result.failure(it)
-        }
-        return try {
-            val decrypted = try {
-                val contentNonce = ReplayBase64Url.decode(parsed.header.cipher.nonce)
-                ReplayKeyWrapper.decryptContent(
-                    dek = dek,
-                    nonce = contentNonce,
-                    aad = KeySlotAad.contentAad(parsed.headerUtf8),
-                    ciphertextAndTag = parsed.ciphertextAndTag,
-                )
-            } catch (error: EnvelopeError) {
-                return Result.failure(error)
-            } catch (_: Exception) {
-                return Result.failure(EnvelopeError.InvalidKeyOrCorruptEnvelope())
-            }
-            try {
-                validatePlaintext(fileBytes = bytes, plaintext = decrypted, header = parsed.header)
-            } finally {
-                ReplaySecret.wipe(decrypted)
-            }
-        } finally {
-            ReplaySecret.wipe(dek)
-        }
-    }
+    fun checkWithDek(file: File, dek: ByteArray): Result<IntegrityReport> =
+        streaming.checkWithDek(file, dek)
+
+    fun checkWithPortableKey(file: File, portableKey: ReplayPortableKey): Result<IntegrityReport> =
+        streaming.checkWithPortableKey(file, portableKey)
 
     fun checkWithLocalKeyStore(
         file: File,
         keyStore: AndroidLocalKeyStore = AndroidLocalKeyStore(),
-    ): Result<IntegrityReport> {
-        val bytes = BoundedFileReads.readAll(file, maxFileBytes).getOrElse { return Result.failure(it) }
-        val parsed = ReplayEnvelopeCodec.parse(bytes, maxFileBytes).getOrElse { return Result.failure(it) }
-        val dek = ReplayEnvelopeDecryptor.unwrapDekFromBytesWithLocalSlot(bytes, keyStore).getOrElse {
-            return Result.failure(it)
-        }
-        return try {
-            val decrypted = try {
-                val contentNonce = ReplayBase64Url.decode(parsed.header.cipher.nonce)
-                ReplayKeyWrapper.decryptContent(
-                    dek = dek,
-                    nonce = contentNonce,
-                    aad = KeySlotAad.contentAad(parsed.headerUtf8),
-                    ciphertextAndTag = parsed.ciphertextAndTag,
-                )
-            } catch (error: EnvelopeError) {
-                return Result.failure(error)
-            } catch (_: Exception) {
-                return Result.failure(EnvelopeError.InvalidKeyOrCorruptEnvelope())
-            }
-            try {
-                validatePlaintext(fileBytes = bytes, plaintext = decrypted, header = parsed.header)
-            } finally {
-                ReplaySecret.wipe(decrypted)
-            }
-        } finally {
-            ReplaySecret.wipe(dek)
-        }
-    }
-
-    private fun validatePlaintext(
-        fileBytes: ByteArray,
-        plaintext: ByteArray,
-        header: EnvelopeHeader,
-    ): Result<IntegrityReport> {
-        val format = ReplayEnvelopeCodec.resolvePayloadFormat(header).getOrElse {
-            return Result.failure(
-                EnvelopeError.EncryptedIntegrityFailed(
-                    it.message ?: "unsupported payload format",
-                    it,
-                ),
-            )
-        }
-        val overhead = fileBytes.size.toLong() - plaintext.size.toLong()
-        val plaintextBudget = (maxFileBytes - overhead).coerceAtLeast(1L)
-        val report = ReplayPayloadCodecs.forFormat(format)
-            .validate(plaintext, plaintextBudget)
-            .getOrElse { error ->
-                return Result.failure(
-                    EnvelopeError.EncryptedIntegrityFailed(
-                        error.message ?: "inner payload invalid",
-                        error,
-                    ),
-                )
-            }
-        return Result.success(
-            IntegrityReport(
-                fileBytes = fileBytes.size.toLong(),
-                fileSha256 = ReplaySha256.hex(fileBytes),
-                frameCount = report.frameCount,
-                eventCount = report.eventCount,
-                resourceCount = report.resourceCount,
-                fullSnapshotCount = report.fullSnapshotCount,
-                durationMs = report.durationMs,
-            ),
-        )
-    }
+    ): Result<IntegrityReport> =
+        streaming.checkWithLocalKeyStore(file, keyStore)
 }
 
 object ReplayEnvelopeDecryptor {
@@ -179,7 +73,7 @@ object ReplayEnvelopeDecryptor {
         val fileId = ReplayBase64Url.decode(parsed.header.fileId)
         val nonce = ReplayBase64Url.decode(slot.nonce)
         val wrapped = ReplayBase64Url.decode(slot.wrappedDek)
-        val aad = KeySlotAad.dekWrapAad(fileId, slot.id, slot.type)
+        val aad = KeySlotAad.dekWrapAad(fileId, slot.id, slot.type, parsed.magic)
         return keyStore.unwrapDek(
             wrappedDek = wrapped,
             nonce = nonce,
@@ -206,15 +100,25 @@ object ReplayEnvelopeDecryptor {
         }
         return try {
             val contentNonce = ReplayBase64Url.decode(parsed.header.cipher.nonce)
-            val plaintext = ReplayKeyWrapper.decryptContent(
-                dek = dek,
-                nonce = contentNonce,
-                aad = KeySlotAad.contentAad(parsed.headerUtf8),
-                ciphertextAndTag = parsed.ciphertextAndTag,
-            )
+            val plaintext = when (parsed.envelopeVersion) {
+                ReplayEnvelopeV2.VERSION -> decryptV2Body(
+                    body = parsed.ciphertextAndTag,
+                    dek = dek,
+                    baseNonce = contentNonce,
+                    headerUtf8 = parsed.headerUtf8,
+                )
+                else -> ReplayKeyWrapper.decryptContent(
+                    dek = dek,
+                    nonce = contentNonce,
+                    aad = KeySlotAad.contentAad(parsed.headerUtf8, parsed.magic),
+                    ciphertextAndTag = parsed.ciphertextAndTag,
+                )
+            }
             Result.success(DecryptedEnvelopePayload(format = format, bytes = plaintext))
         } catch (error: EnvelopeError) {
             Result.failure(error)
+        } catch (error: AuthFailedException) {
+            Result.failure(EnvelopeError.InvalidKeyOrCorruptEnvelope())
         } catch (_: Exception) {
             Result.failure(EnvelopeError.InvalidKeyOrCorruptEnvelope())
         } finally {
@@ -244,6 +148,29 @@ object ReplayEnvelopeDecryptor {
         }
     }
 
+    private fun decryptV2Body(
+        body: ByteArray,
+        dek: ByteArray,
+        baseNonce: ByteArray,
+        headerUtf8: ByteArray,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        ChunkDecryptingInputStream(
+            input = ByteArrayInputStream(body),
+            dek = dek,
+            baseNonce = baseNonce,
+            headerUtf8 = headerUtf8,
+        ).use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
+
     private fun unwrapPortable(
         parsed: ParsedEnvelope,
         portableKey: ReplayPortableKey,
@@ -257,7 +184,7 @@ object ReplayEnvelopeDecryptor {
             val fileId = ReplayBase64Url.decode(parsed.header.fileId)
             val nonce = ReplayBase64Url.decode(slot.nonce)
             val wrapped = ReplayBase64Url.decode(slot.wrappedDek)
-            val aad = KeySlotAad.dekWrapAad(fileId, slot.id, slot.type)
+            val aad = KeySlotAad.dekWrapAad(fileId, slot.id, slot.type, parsed.magic)
             Result.success(
                 ReplayKeyWrapper.unwrapDek(
                     wrappingKey = pak,

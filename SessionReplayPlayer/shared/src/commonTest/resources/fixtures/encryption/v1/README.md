@@ -30,3 +30,5 @@ Desktop opens all via `ReplayContainerDetector.decodeDocument` + PAK.
 Generate/refresh JSON vectors via Player JVM test helpers or the shared encoder with the fixed material in `vector.json`. `android-wire-protobuf.replay.enc` is refreshed by Android `:session-replay-file:testDebugUnitTest` (`writeCrossProjectAndroidWireProtobufEncFixture`).
 
 Desktop opens it via `CrossProjectFixtureRunnerEncryptionTest.androidWireProtobufEncryptedOpensViaDecodeDocument`.
+
+For **ASRENC02** (chunked AEAD) Android→Player vectors, see [`../v2/`](../v2/).

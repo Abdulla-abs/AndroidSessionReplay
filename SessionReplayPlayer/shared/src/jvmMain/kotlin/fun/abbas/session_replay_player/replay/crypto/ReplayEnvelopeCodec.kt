@@ -32,6 +32,7 @@ data class EnvelopeCipherSpec(
     val nonce: String,
     @SerialName("tagBytes")
     val tagBytes: Int,
+    val chunkBytes: Int? = null,
 )
 
 @Serializable
@@ -44,6 +45,8 @@ data class EnvelopeKeySlot(
 )
 
 data class ParsedEnvelope(
+    val envelopeVersion: Int = ReplayEnvelopeV1.VERSION,
+    val magic: ByteArray = ReplayEnvelopeV1.MAGIC,
     val headerUtf8: ByteArray,
     val header: EnvelopeHeader,
     val ciphertextAndTag: ByteArray,
@@ -119,27 +122,41 @@ object ReplayEnvelopeCodec {
         if (bytes.size < ReplayEnvelopeV1.PREFIX_BYTES + 1 + ReplayEnvelopeV1.TAG_BYTES) {
             return Result.failure(ReplayEnvelopeError.MalformedEnvelope("envelope too short"))
         }
-        for (i in 0 until 8) {
-            if (bytes[i] != ReplayEnvelopeV1.MAGIC[i]) {
-                return Result.failure(ReplayEnvelopeError.MalformedEnvelope("invalid magic"))
-            }
+        val magic = bytes.copyOfRange(0, 8)
+        val envelopeVersion = when {
+            magic.contentEquals(ReplayEnvelopeV1.MAGIC) -> ReplayEnvelopeV1.VERSION
+            magic.contentEquals(ReplayEnvelopeV2.MAGIC) -> ReplayEnvelopeV2.VERSION
+            else -> return Result.failure(ReplayEnvelopeError.MalformedEnvelope("unknown envelope magic"))
         }
         val headerLength = ByteBuffer.wrap(bytes, 8, 4).int
         if (headerLength !in 1..ReplayEnvelopeV1.MAX_HEADER_BYTES) {
             return Result.failure(ReplayEnvelopeError.HeaderTooLarge(headerLength, ReplayEnvelopeV1.MAX_HEADER_BYTES))
         }
         val headerEnd = ReplayEnvelopeV1.PREFIX_BYTES + headerLength
-        if (bytes.size < headerEnd + ReplayEnvelopeV1.TAG_BYTES) {
+        val minBody = when (envelopeVersion) {
+            ReplayEnvelopeV2.VERSION -> ReplayEnvelopeV2.CHUNK_FRAME_BYTES + 1 + ReplayEnvelopeV2.TAG_BYTES
+            else -> ReplayEnvelopeV1.TAG_BYTES
+        }
+        if (bytes.size < headerEnd + minBody) {
             return Result.failure(ReplayEnvelopeError.MalformedEnvelope("truncated envelope"))
         }
         val headerUtf8 = bytes.copyOfRange(ReplayEnvelopeV1.PREFIX_BYTES, headerEnd)
         val ciphertextAndTag = bytes.copyOfRange(headerEnd, bytes.size)
-        return parseHeader(headerUtf8).map { header ->
-            ParsedEnvelope(headerUtf8, header, ciphertextAndTag)
+        return parseHeader(headerUtf8, expectedVersion = envelopeVersion).map { header ->
+            ParsedEnvelope(
+                envelopeVersion = envelopeVersion,
+                magic = magic,
+                headerUtf8 = headerUtf8,
+                header = header,
+                ciphertextAndTag = ciphertextAndTag,
+            )
         }
     }
 
-    fun parseHeader(headerUtf8: ByteArray): Result<EnvelopeHeader> {
+    fun parseHeader(
+        headerUtf8: ByteArray,
+        expectedVersion: Int? = null,
+    ): Result<EnvelopeHeader> {
         val header = try {
             EnvelopeHeaderJson.format.decodeFromString(
                 EnvelopeHeader.serializer(),
@@ -148,6 +165,13 @@ object ReplayEnvelopeCodec {
         } catch (_: Exception) {
             return Result.failure(ReplayEnvelopeError.MalformedEnvelope("invalid header JSON"))
         }
+        if (expectedVersion != null && header.version != expectedVersion) {
+            return Result.failure(
+                ReplayEnvelopeError.MalformedEnvelope(
+                    "header version ${header.version} mismatches magic version $expectedVersion",
+                ),
+            )
+        }
         return validateHeader(header).map { header }
     }
 
@@ -155,9 +179,13 @@ object ReplayEnvelopeCodec {
         EnvelopeHeaderJson.format.encodeToString(EnvelopeHeader.serializer(), header)
             .toByteArray(Charsets.UTF_8)
 
-    fun encodeEnvelope(headerUtf8: ByteArray, ciphertextAndTag: ByteArray): ByteArray {
+    fun encodeEnvelope(
+        headerUtf8: ByteArray,
+        ciphertextAndTag: ByteArray,
+        magic: ByteArray = ReplayEnvelopeV1.MAGIC,
+    ): ByteArray {
         val out = ByteArray(ReplayEnvelopeV1.PREFIX_BYTES + headerUtf8.size + ciphertextAndTag.size)
-        System.arraycopy(ReplayEnvelopeV1.MAGIC, 0, out, 0, 8)
+        System.arraycopy(magic, 0, out, 0, 8)
         ByteBuffer.wrap(out, 8, 4).putInt(headerUtf8.size)
         System.arraycopy(headerUtf8, 0, out, 12, headerUtf8.size)
         System.arraycopy(ciphertextAndTag, 0, out, 12 + headerUtf8.size, ciphertextAndTag.size)
@@ -187,8 +215,18 @@ object ReplayEnvelopeCodec {
         if (header.envelope != ReplayEnvelopeV1.ENVELOPE_ID) {
             return Result.failure(ReplayEnvelopeError.MalformedEnvelope("unknown envelope id"))
         }
-        if (header.version != ReplayEnvelopeV1.VERSION) {
-            return Result.failure(ReplayEnvelopeError.UnsupportedEnvelopeVersion(header.version))
+        when (header.version) {
+            ReplayEnvelopeV1.VERSION -> {
+                if (header.cipher.chunkBytes != null) {
+                    return Result.failure(ReplayEnvelopeError.MalformedEnvelope("ASRENC01 must omit chunkBytes"))
+                }
+            }
+            ReplayEnvelopeV2.VERSION -> {
+                if (header.cipher.chunkBytes != ReplayEnvelopeV2.CHUNK_BYTES) {
+                    return Result.failure(ReplayEnvelopeError.MalformedEnvelope("invalid ASRENC02 chunkBytes"))
+                }
+            }
+            else -> return Result.failure(ReplayEnvelopeError.UnsupportedEnvelopeVersion(header.version))
         }
         resolvePayloadFormat(header).getOrElse { return Result.failure(it) }
         if (header.cipher.name != ReplayEnvelopeV1.CIPHER_NAME ||
@@ -211,9 +249,7 @@ object ReplayEnvelopeCodec {
         if (header.keySlots.isEmpty() || header.keySlots.size > ReplayEnvelopeV1.MAX_KEY_SLOTS) {
             return Result.failure(ReplayEnvelopeError.MalformedEnvelope("invalid keySlots count"))
         }
-        var hasPortable = false
         for (slot in header.keySlots) {
-            if (slot.type == ReplayEnvelopeV1.PORTABLE_SLOT_TYPE) hasPortable = true
             val nonce = ReplayBase64Url.tryDecode(slot.nonce).getOrElse {
                 return Result.failure(ReplayEnvelopeError.MalformedEnvelope("invalid slot nonce"))
             }
@@ -227,9 +263,57 @@ object ReplayEnvelopeCodec {
                 return Result.failure(ReplayEnvelopeError.MalformedEnvelope("invalid wrappedDek length"))
             }
         }
-        if (!hasPortable && header.keySlots.none { it.type == ReplayEnvelopeV1.PORTABLE_SLOT_TYPE }) {
-            // Unknown-only slots are allowed at parse; decrypt reports NoSupportedKeySlot.
-        }
         return Result.success(Unit)
+    }
+
+    fun decryptV2Body(
+        body: ByteArray,
+        dek: ByteArray,
+        baseNonce: ByteArray,
+        headerUtf8: ByteArray,
+    ): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        var offset = 0
+        var sequence = 0L
+        while (offset < body.size) {
+            if (body.size - offset < 8) {
+                throw ReplayEnvelopeError.InvalidKeyOrCorruptEnvelope()
+            }
+            val plaintextBytes = ByteBuffer.wrap(body, offset, 4).int
+            offset += 4
+            val ciphertextBytes = ByteBuffer.wrap(body, offset, 4).int
+            offset += 4
+            if (plaintextBytes !in 1..ReplayEnvelopeV2.CHUNK_BYTES ||
+                ciphertextBytes != plaintextBytes + ReplayEnvelopeV2.TAG_BYTES ||
+                body.size - offset < ciphertextBytes
+            ) {
+                throw ReplayEnvelopeError.InvalidKeyOrCorruptEnvelope()
+            }
+            val cipherBytes = body.copyOfRange(offset, offset + ciphertextBytes)
+            offset += ciphertextBytes
+            try {
+                val cipher = Cipher.getInstance(ReplayEnvelopeV2.CIPHER_TRANSFORMATION)
+                cipher.init(
+                    Cipher.DECRYPT_MODE,
+                    SecretKeySpec(dek, "AES"),
+                    GCMParameterSpec(
+                        ReplayEnvelopeV2.TAG_BYTES * 8,
+                        ReplayEnvelopeV2.nonceForChunk(baseNonce, sequence),
+                    ),
+                )
+                cipher.updateAAD(ReplayEnvelopeV2.chunkAad(headerUtf8, sequence, plaintextBytes))
+                val plaintext = cipher.doFinal(cipherBytes)
+                if (plaintext.size != plaintextBytes) {
+                    throw ReplayEnvelopeError.InvalidKeyOrCorruptEnvelope()
+                }
+                out.write(plaintext)
+            } catch (error: ReplayEnvelopeError) {
+                throw error
+            } catch (_: Exception) {
+                throw ReplayEnvelopeError.InvalidKeyOrCorruptEnvelope()
+            }
+            sequence++
+        }
+        return out.toByteArray()
     }
 }

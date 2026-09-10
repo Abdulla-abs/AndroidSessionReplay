@@ -10,6 +10,7 @@ import `fun`.abbas.session_replay_player.replay.crypto.ReplayBase64Url
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeCodec
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeError
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV1
+import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV2
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayKeyWrapper
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayPortableKey
 import `fun`.abbas.session_replay_player.replay.crypto.ReplaySecret
@@ -22,7 +23,7 @@ data class DecryptedReplayPayload(
 )
 
 /**
- * Decrypts a `.replay.enc` / ASRENC01 file to authenticated payload bytes.
+ * Decrypts a `.replay.enc` ASRENC01 / ASRENC02 file to authenticated payload bytes.
  * Format is taken from the envelope header (`payload` / `contentType`); legacy files are JSON.
  */
 class EncryptedReplaySource(
@@ -30,7 +31,10 @@ class EncryptedReplaySource(
     private val portableKey: ReplayPortableKey,
     private val maxPayloadBytes: Long = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
 ) : ReplaySource {
-    private val maxEnvelopeBytes: Long = ReplayEnvelopeV1.maxEnvelopeBytes(maxPayloadBytes)
+    private val maxEnvelopeBytes: Long = maxOf(
+        ReplayEnvelopeV1.maxEnvelopeBytes(maxPayloadBytes),
+        ReplayEnvelopeV2.maxEnvelopeBytes(maxPayloadBytes),
+    )
 
     /** JSON-only convenience; prefer [decrypt] when format may be Protobuf. */
     override fun readText(): String {
@@ -69,17 +73,24 @@ class EncryptedReplaySource(
             val fileId = ReplayBase64Url.decode(parsed.header.fileId)
             val slotNonce = ReplayBase64Url.decode(slot.nonce)
             val wrapped = ReplayBase64Url.decode(slot.wrappedDek)
-            val wrapAad = KeySlotAad.dekWrapAad(fileId, slot.id, slot.type)
+            val wrapAad = KeySlotAad.dekWrapAad(fileId, slot.id, slot.type, parsed.magic)
             dek = ReplayKeyWrapper.unwrapDek(pak, wrapped, slotNonce, wrapAad)
 
             val contentNonce = ReplayBase64Url.decode(parsed.header.cipher.nonce)
-            val contentAad = KeySlotAad.contentAad(parsed.headerUtf8)
-            val plaintext = ReplayKeyWrapper.decryptContent(
-                dek = dek,
-                nonce = contentNonce,
-                aad = contentAad,
-                ciphertextAndTag = parsed.ciphertextAndTag,
-            )
+            val plaintext = when (parsed.envelopeVersion) {
+                ReplayEnvelopeV2.VERSION -> ReplayEnvelopeCodec.decryptV2Body(
+                    body = parsed.ciphertextAndTag,
+                    dek = dek,
+                    baseNonce = contentNonce,
+                    headerUtf8 = parsed.headerUtf8,
+                )
+                else -> ReplayKeyWrapper.decryptContent(
+                    dek = dek,
+                    nonce = contentNonce,
+                    aad = KeySlotAad.contentAad(parsed.headerUtf8, parsed.magic),
+                    ciphertextAndTag = parsed.ciphertextAndTag,
+                )
+            }
             if (plaintext.size.toLong() > maxPayloadBytes) {
                 ReplaySecret.wipe(plaintext)
                 throw ReplayEnvelopeError.EnvelopeTooLarge(plaintext.size.toLong(), maxPayloadBytes)

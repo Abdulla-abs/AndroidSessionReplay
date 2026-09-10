@@ -1,6 +1,6 @@
 # Replay 跨设备加密与本地访问控制实施方案
 
-状态：**Demo 默认加密、接入文档与 release APK 人工跨设备闭环已完成，并随 `0.1.2` 发布；服务器上传暂不实施。加密链路当前冻结；API 24–25 Os.link 为非阻塞兼容性历史待办**
+状态：**Demo 默认加密、接入文档与 release APK 人工跨设备闭环已完成，并随 `0.1.2` 发布；ASRENC02 分块 AEAD 与跨项目 fixture 回归已完成。服务器上传暂不实施；API 24–25 Os.link 为非阻塞兼容性历史待办**
 
 优先级：**已完成（加密专项）；后续仅按独立 P2 立项修改**
 
@@ -130,9 +130,18 @@ P0 的 PAK 固定为 32 个随机字节，外部文本形式为无 padding 的 B
 - Player 解密结束或加载失败时同样销毁 PAK、DEK 和明文 byte buffer。
 - 禁止生成 `.key` 邻接文件；文件和密钥放在一起等同于没有加密。
 
-## 4. 加密封装 v1
+## 4. 加密封装版本与布局
 
-### 4.1 文件名与格式关系
+| Envelope | 状态 | 内容布局 | 内存语义 |
+| --- | --- | --- | --- |
+| ASRENC01 / version 1 | 兼容读取、固定 fixture | 单一 `ciphertext || tag` | 部分 JCA Provider 可在 `doFinal()` 缓冲完整明文；不承诺固定内存 |
+| ASRENC02 / version 2 | 新 Recorder 默认写入 | 重复的已认证 AES-GCM chunks | 每块最大 64 KiB；认证后才向 payload validator 暴露明文 |
+
+两种 envelope 都使用 `.replay.enc`，并独立于冻结的 Replay Format v1 版本化。
+
+### 4.1 ASRENC01（兼容）
+
+#### 文件名与格式关系
 
 - 加密文件扩展名：`.replay.enc`
 - 明文兼容文件扩展名：`.replay`
@@ -142,7 +151,7 @@ P0 的 PAK 固定为 32 个随机字节，外部文本形式为无 padding 的 B
 
 加密封装不是 Replay Format v2。成功解密后得到的字节必须是一个完整、合法的 Replay Format v1 JSON 文档，并继续由现有 `JsonReplayDecoder` 和 `ReplayValidator` 校验。
 
-### 4.2 二进制布局
+#### 二进制布局
 
 ```text
 offset  size       内容
@@ -159,7 +168,7 @@ offset  size       内容
 - Reader 先检查物理文件上限和 header 上限，再分配内存或调用密码学函数。
 - 不允许 magic、header length 或 header 后出现未认证的尾随数据。
 
-### 4.3 Header
+#### Header
 
 示例：
 
@@ -208,7 +217,7 @@ Protobuf 内层示例：`contentType` 为 `application/vnd.android-session-repla
 - Player 必须忽略未知 slot type，但如果没有可用 slot，应返回 `NoSupportedKeySlot`。
 - Header 不包含 Activity、包名、设备型号、录制时间、文件原名或任何业务元数据。
 
-### 4.4 AAD
+#### AAD
 
 Content encryption 的 AAD 必须是以下原始字节的精确拼接：
 
@@ -229,6 +238,18 @@ magic
 ```
 
 禁止依赖 JSON 对象字段顺序或把“重新序列化后的 JSON”作为 slot AAD。Writer/Reader 共用同一个 `KeySlotAad` 纯函数及固定 test vectors。
+
+### 4.2 ASRENC02（默认写入）
+
+ASRENC02 的 prefix 和 header length 编码与 ASRENC01 相同，但 magic 为 `ASRENC02`、header `version` 为 `2`，且 `cipher.chunkBytes = 65536`。body 由一个或多个 chunk 组成：
+
+```text
+u32be plaintextBytes
+u32be ciphertextBytes       // plaintextBytes + 16
+ciphertext || 16-byte tag
+```
+
+每块的 nonce 为 12-byte base nonce 的最后 8 bytes 与 chunk sequence XOR；AAD 为 `headerUtf8 || uint64BE(sequence) || uint32BE(plaintextBytes)`。Reader 必须先对该 chunk `doFinal()` 完成认证，才可将其明文交给 JSON / Protobuf validator；必须 drain 到 EOF 以认证所有 chunks。chunk framing、长度、截断或 tag 错误均归类为 `InvalidKeyOrCorruptEnvelope`。
 
 ## 5. 密码学参数
 
@@ -343,7 +364,7 @@ RecordingSessionBuffer.buildDocument
 
 ### 7.3 内存与流式边界
 
-当前 Recorder 在 finalize 时会构造完整 JSON `String` 和 `ByteArray`。本专项至少做到：
+ASRENC02 在 envelope 写入与完整性校验期间以 64 KiB chunk 工作。ASRENC01 是兼容路径，不能因单一 GCM tag 宣称固定明文内存。当前 Recorder 在 finalize 时仍可能构造完整 JSON `String` 和 `ByteArray`；本专项至少做到：
 
 - 磁盘上无明文；
 - GCM 通过 `CipherOutputStream` 或显式 chunk update 流式写密文；
@@ -381,7 +402,7 @@ Recorder start 时根据实际 header 计算固定 envelope overhead，并从现
 
 加密 temp 恢复：
 
-1. 严格解析 envelope header。
+1. 严格解析 ASRENC01 / ASRENC02 magic 与 envelope header。
 2. 优先用 Android local slot 解包 DEK。
 3. 认证 content 并校验内部 Replay v1。
 4. 成功后原子重命名为 `.replay.enc`。
@@ -410,7 +431,7 @@ DesktopReplayFilePicker
 
 ### 9.2 Player 交互
 
-- 打开 `ASRENC01` 文件时显示访问密钥输入 UI。
+- 打开 `ASRENC01` 或 `ASRENC02` 文件时显示访问密钥输入 UI。
 - 输入采用 masked field；不自动保存，不写历史，不显示在错误信息。
 - 支持粘贴 43-character Base64URL PAK，但不由 SDK主动读取或清空系统剪贴板。
 - 解锁成功后显示 `Encrypted / authenticated` 状态。
@@ -476,6 +497,8 @@ fixtures/encryption/v1/
 ├── truncated-tag.replay.enc
 └── unsupported-version.replay.enc
 ```
+
+另有 `fixtures/encryption/v2/`：包含 Android Writer 产出的 JSON-inner 与 Protobuf-inner ASRENC02 文件、固定测试 PAK/DEK vector 和刷新说明；它同步到 Player `commonTest` / `jvmTest` resources。Android 的 `writeCrossProjectAndroidWireAsrenc02EncFixtures` 生成 fixture；Player 必须用 `decodeDocument` 打开，并对两种内层做语义等价断言。
 
 `vector.json` 可提交固定 PAK、DEK、nonce 和预期密文，仅用于测试，文件中必须醒目标记 `TEST ONLY`。生产代码永远使用 `SecureRandom`。
 

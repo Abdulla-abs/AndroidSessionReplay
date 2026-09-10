@@ -4,8 +4,10 @@ import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayBase64Url
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeError
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV1
+import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV2
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayPortableKey
 import `fun`.abbas.session_replay_player.replay.decoder.ReplayDecodeError
+import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.source.ReplayContainerDetector
 import `fun`.abbas.session_replay_player.replay.source.ReplayContainerKind
 import `fun`.abbas.session_replay_player.replay.source.ReplayEnvelopeEncoder
@@ -39,9 +41,7 @@ class CrossProjectFixtureRunnerEncryptionTest {
             val document = runner.decodeReplay(
                 FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
             )
-            assertEquals("android-session-replay", document.format)
-            assertEquals(1, document.version)
-            assertTrue(document.frames.isNotEmpty())
+            assertMinimalWireDocument(document)
 
             // JSON text path must fail clearly for protobuf-inner envelopes.
             assertFailsWith<ReplayEnvelopeError.UnsupportedPayloadRepresentation> {
@@ -49,6 +49,84 @@ class CrossProjectFixtureRunnerEncryptionTest {
                     FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
                 )
             }
+        } finally {
+            pak.destroy()
+        }
+    }
+
+    @Test
+    fun androidWireAsrenc02JsonEncryptedOpensViaDecodeDocument() {
+        val file = requireResource("fixtures/encryption/v2/android-wire-json.replay.enc")
+        assertAsrenc02Magic(file)
+        val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+        try {
+            assertEquals(
+                ReplayContainerKind.EncryptedEnvelopeV1,
+                ReplayContainerDetector.detect(file),
+            )
+            val document = runner.decodeReplay(
+                FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
+            )
+            assertMinimalWireDocument(document)
+            // JSON-inner still exposes text path.
+            val text = runner.readReplayText(
+                FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
+            )
+            assertTrue(text.contains("\"format\":\"android-session-replay\""))
+        } finally {
+            pak.destroy()
+        }
+    }
+
+    @Test
+    fun androidWireAsrenc02ProtobufEncryptedOpensViaDecodeDocument() {
+        val file = requireResource("fixtures/encryption/v2/android-wire-protobuf.replay.enc")
+        assertAsrenc02Magic(file)
+        val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+        try {
+            val document = runner.decodeReplay(
+                FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
+            )
+            assertMinimalWireDocument(document)
+            assertFailsWith<ReplayEnvelopeError.UnsupportedPayloadRepresentation> {
+                runner.readReplayText(
+                    FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
+                )
+            }
+        } finally {
+            pak.destroy()
+        }
+    }
+
+    @Test
+    fun androidWireAsrenc02JsonAndProtobufAreSemanticallyEquivalent() {
+        val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+        try {
+            val jsonDoc = runner.decodeReplay(
+                FixtureReplayInput(
+                    replayFile = requireResource("fixtures/encryption/v2/android-wire-json.replay.enc").toPath(),
+                    portableKey = pak,
+                ),
+            )
+            val pbDoc = runner.decodeReplay(
+                FixtureReplayInput(
+                    replayFile = requireResource("fixtures/encryption/v2/android-wire-protobuf.replay.enc").toPath(),
+                    portableKey = pak,
+                ),
+            )
+            assertMinimalWireDocument(jsonDoc)
+            assertMinimalWireDocument(pbDoc)
+            assertEquals(jsonDoc.format, pbDoc.format)
+            assertEquals(jsonDoc.version, pbDoc.version)
+            assertEquals(jsonDoc.header.screenWidthPx, pbDoc.header.screenWidthPx)
+            assertEquals(jsonDoc.header.screenHeightPx, pbDoc.header.screenHeightPx)
+            assertEquals(jsonDoc.frames.size, pbDoc.frames.size)
+            assertEquals(jsonDoc.events.size, pbDoc.events.size)
+            assertEquals(jsonDoc.resources.size, pbDoc.resources.size)
+            assertEquals(
+                jsonDoc.frames.first().timestampMs,
+                pbDoc.frames.first().timestampMs,
+            )
         } finally {
             pak.destroy()
         }
@@ -311,6 +389,23 @@ class CrossProjectFixtureRunnerEncryptionTest {
         }
     }
 
+    private fun assertMinimalWireDocument(document: ReplayDocument) {
+        assertEquals("android-session-replay", document.format)
+        assertEquals(1, document.version)
+        assertTrue(document.frames.isNotEmpty())
+        assertEquals(1080, document.header.screenWidthPx)
+        assertEquals(2400, document.header.screenHeightPx)
+        assertTrue(document.events.any { it.type == "recordingStopped" })
+    }
+
+    private fun assertAsrenc02Magic(file: File) {
+        val magic = file.readBytes().copyOfRange(0, 8)
+        assertTrue(
+            magic.contentEquals(ReplayEnvelopeV2.MAGIC),
+            "expected ASRENC02 magic, got ${magic.toString(Charsets.US_ASCII)}",
+        )
+    }
+
     private fun loadFixturePak(): ReplayPortableKey =
         ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
 
@@ -322,7 +417,7 @@ class CrossProjectFixtureRunnerEncryptionTest {
     }
 
     companion object {
-        // TEST ONLY — same material as fixtures/encryption/v1/vector.json
+        // TEST ONLY — same material as fixtures/encryption/v1/vector.json (and v2/vector.json)
         private val FIXED_PAK = ByteArray(32) { (it + 1).toByte() }
         private val FIXED_DEK = ByteArray(32) { (it + 2).toByte() }
         private val FIXED_FILE_ID = ByteArray(16) { (it + 3).toByte() }
