@@ -1,15 +1,17 @@
 package `fun`.abbas.replay.recorder.crypto
 
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import java.security.SecureRandom
 
 /**
- * Session material prepared at encrypted start: DEK + sealed header slots.
+ * Session material prepared at encrypted start: DEK + sealed header slots + [payloadFormat].
  *
  * [prepare] copies bytes from the provided [ReplayPortableKey] and does **not** destroy it.
  * Encrypted start wraps [acquire][ReplayPortableKeyProvider.acquire] in [withAcquiredPortableKey]
  * so the provider's recording-scoped copy is destroyed after prepare returns.
  */
 class PreparedEncryptionSession private constructor(
+    val payloadFormat: ReplayPayloadFormat,
     val dek: ReplaySecret,
     val fileId: ByteArray,
     val contentNonce: ByteArray,
@@ -38,6 +40,7 @@ class PreparedEncryptionSession private constructor(
         fun prepare(
             portableKey: ReplayPortableKey,
             enableLocalRecoverySlot: Boolean,
+            payloadFormat: ReplayPayloadFormat = ReplayPayloadFormat.JSON_V1,
             random: SecureRandom = SecureRandom(),
             localKeyStore: AndroidLocalKeyStore = AndroidLocalKeyStore(),
         ): Result<PreparedEncryptionSession> {
@@ -99,17 +102,22 @@ class PreparedEncryptionSession private constructor(
                         envelope = ReplayEnvelopeV1.ENVELOPE_ID,
                         version = ReplayEnvelopeV1.VERSION,
                         fileId = ReplayBase64Url.encode(fileId),
-                        contentType = ReplayEnvelopeV1.CONTENT_TYPE,
+                        contentType = payloadFormat.contentType,
                         cipher = EnvelopeCipherSpec(
                             name = ReplayEnvelopeV1.CIPHER_NAME,
                             nonce = ReplayBase64Url.encode(contentNonce),
                             tagBytes = ReplayEnvelopeV1.TAG_BYTES,
                         ),
                         keySlots = slots,
+                        payload = EnvelopePayloadSpec(
+                            format = payloadFormat.wireName,
+                            version = payloadFormat.wireVersion,
+                        ),
                     )
                     val headerUtf8 = ReplayEnvelopeCodec.encodeHeader(header)
                     Result.success(
                         PreparedEncryptionSession(
+                            payloadFormat = payloadFormat,
                             dek = dek,
                             fileId = fileId.copyOf(),
                             contentNonce = contentNonce.copyOf(),
@@ -145,6 +153,7 @@ class PreparedEncryptionSession private constructor(
             portableNonce: ByteArray,
             localNonce: ByteArray? = null,
             localWrappedDek: ByteArray? = null,
+            payloadFormat: ReplayPayloadFormat = ReplayPayloadFormat.JSON_V1,
         ): PreparedEncryptionSession {
             val portableAad = KeySlotAad.dekWrapAad(
                 fileIdRaw = fileId,
@@ -178,15 +187,20 @@ class PreparedEncryptionSession private constructor(
                 envelope = ReplayEnvelopeV1.ENVELOPE_ID,
                 version = ReplayEnvelopeV1.VERSION,
                 fileId = ReplayBase64Url.encode(fileId),
-                contentType = ReplayEnvelopeV1.CONTENT_TYPE,
+                contentType = payloadFormat.contentType,
                 cipher = EnvelopeCipherSpec(
                     name = ReplayEnvelopeV1.CIPHER_NAME,
                     nonce = ReplayBase64Url.encode(contentNonce),
                     tagBytes = ReplayEnvelopeV1.TAG_BYTES,
                 ),
                 keySlots = slots,
+                payload = EnvelopePayloadSpec(
+                    format = payloadFormat.wireName,
+                    version = payloadFormat.wireVersion,
+                ),
             )
             return PreparedEncryptionSession(
+                payloadFormat = payloadFormat,
                 dek = ReplaySecret.wrap(dekBytes),
                 fileId = fileId.copyOf(),
                 contentNonce = contentNonce.copyOf(),

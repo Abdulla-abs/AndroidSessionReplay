@@ -5,9 +5,9 @@ package `fun`.abbas.replay.recorder.api
  * Default remains [JSON_V1] so existing Players and scripts keep working.
  */
 enum class ReplayEncoding {
-    /** Frozen Replay Format v1 JSON (`.replay`). */
+    /** Frozen Replay Format v1 JSON (`.replay`, or JSON inner `.replay.enc`). */
     JSON_V1,
 
-    /** ASRP framed Protobuf v1 (`.replay.pb`). Not used for `.replay.enc` yet. */
+    /** ASRP framed Protobuf v1 (`.replay.pb`, or Protobuf inner `.replay.enc`). */
     PROTOBUF_V1,
 }

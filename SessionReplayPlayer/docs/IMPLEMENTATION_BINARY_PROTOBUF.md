@@ -22,7 +22,7 @@
 
 ```text
 .replay       // 现有 JSON Format v1
-.replay.enc   // 现有加密封装；内层暂时仍为 JSON Format v1
+.replay.enc   // ASRENC01；内层可为 JSON 或 Protobuf（由 envelope header `payload` / `contentType` 声明）
 ```
 
 兼容原则：
@@ -50,10 +50,11 @@ protocol_version   = 1
 ### 非目标（M3 第一阶段不做）
 
 - 不把默认录制输出切到 Protobuf（默认必须仍为 `JSON_V1`，避免 `0.1.2` 升级破坏）；
-- 不修改 `.replay.enc` 内层格式；
 - 不一次性引入 Zstandard、资源字典、加密与压缩的组合；
 - 不重写 Recorder 状态机；只替换 / 增补 Sink；
 - 不动 `session-replay-*-legacy` / `session-replay-legacy-smoke`。
+
+> 说明：加密信封内层已支持 Protobuf（`payload.format=protobuf`）；旧 ASRENC01 文件无 `payload` 字段时仍按 JSON 解密。
 
 ### 第一阶段验收标准
 
@@ -604,7 +605,7 @@ assertEquals(
 | `ReplaySink` / `ReplayMessage` | `ProtoReplaySink` 实现同一接口 |
 | `SessionReplayConfig` 无 encoding | 新增 `encoding`，默认 `JSON_V1` |
 | Player `JsonReplayDecoder` | 旁路增加 `ProtoReplayDecoder` + `detectFormat` |
-| ASRENC01 `.replay.enc` | 不变；内层仍 JSON |
+| ASRENC01 `.replay.enc` | 内层可为 JSON 或 Protobuf；缺省 `payload` 时兼容旧 JSON |
 | Format v1 Frozen | 不改字段语义；pb 独立 `format`/`version` |
 | Legacy modules | 不改、不依赖 protocol |
 
@@ -623,7 +624,7 @@ assertEquals(
   - protocol：`ProtoChunkIoTest`（magic / header / length / Chunk CRC / Footer CRC / SHA-256 / truncate / oversized）；
   - Android file：`ProtoPendingRecoveryTest` / `ProtoAtomicPromoteTest` / `ProtoReplayIntegrityCheckerTest`（`.replay.pb.tmp`、缺 Footer、不覆盖有效 final、幂等恢复）；
   - Player：`ProtoCorruptionAndSizeTest`（损坏映射、文件/流/Chunk 超限、Android→Desktop 跨端回归）。
-- **默认输出**：仍为 `.replay` JSON v1，直至显式开启 `PROTOBUF_V1`。
+- **SDK 默认输出**：仍为 `.replay` JSON v1，避免外部接入者升级后改变默认文件形态；Demo 应用可显式将默认配置设为 `PROTOBUF_V1`，其加密录制仍生成 `.replay.enc`，由 envelope payload 元数据声明内层格式。
 - **已落地（M3 第二阶段）**：
   - JSON/Protobuf size baseline：`ReplaySizeBenchmarkTest` → `build/performance-summaries/replay-size-baseline.json`；
   - 可选 gzip Chunk payload（`Compression` / `uncompressed_size`；CRC 覆盖压缩后字节；启用压缩时 `protocol_version=2`）；

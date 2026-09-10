@@ -1,5 +1,7 @@
 package `fun`.abbas.replay.recorder.crypto
 
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
+
 /**
  * Frozen envelope v1 constants. Changing layout, AAD, or cipher requires a new envelope version.
  */
@@ -8,7 +10,12 @@ object ReplayEnvelopeV1 {
     const val MAGIC_ASCII = "ASRENC01"
     const val ENVELOPE_ID = "android-session-replay-encrypted"
     const val VERSION = 1
-    const val CONTENT_TYPE = "application/vnd.android-session-replay+json;version=1"
+    /** @deprecated Prefer [CONTENT_TYPE_JSON]; kept for call-site compatibility. */
+    val CONTENT_TYPE: String get() = ReplayPayloadFormat.CONTENT_TYPE_JSON
+    val CONTENT_TYPE_JSON: String get() = ReplayPayloadFormat.CONTENT_TYPE_JSON
+    val CONTENT_TYPE_PROTOBUF: String get() = ReplayPayloadFormat.CONTENT_TYPE_PROTOBUF
+    /** Plaintext payload staging for encrypted recordings (not scanned by pending recovery). */
+    const val PAYLOAD_STAGE_SUFFIX = ReplayStagingNames.PAYLOAD_SUFFIX
     const val CIPHER_NAME = "AES-256-GCM"
     const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
     const val TAG_BYTES = 16

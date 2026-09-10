@@ -136,7 +136,7 @@ internal interface ReplaySink {
 
 核心决策：
 
-- **新增** `.replay.pb`（`format = android-session-replay-pb`，独立版本号）；**保留** `.replay`（Format v1 JSON）与 `.replay.enc`（内层暂仍 JSON）。
+- **新增** `.replay.pb`（`format = android-session-replay-pb`，独立版本号）；**保留** `.replay`（Format v1 JSON）与 `.replay.enc`（内层可为 JSON 或 Protobuf）。
 - 新增模块 `:session-replay-protocol`（纯 JVM：`.proto` + 生成类 + framed chunk IO）；映射 / Sink 在 `:session-replay-file`；**不要**把 Protobuf 放进 `session-replay-core`；**不要**在 Player 另维护一份 `.proto`。
 - `ReplayDocument` 仍是 Player 内部统一模型；Protobuf 只负责传输/持久化。
 - 默认 `ReplayEncoding.JSON_V1`，避免 `0.1.2` 用户升级后无法读取。

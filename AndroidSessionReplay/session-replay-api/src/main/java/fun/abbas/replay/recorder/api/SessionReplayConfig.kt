@@ -25,7 +25,7 @@ data class SessionReplayConfig(
     val outputDirectory: File? = null,
     /**
      * On-disk encoding. Default [ReplayEncoding.JSON_V1] preserves 0.1.2 Player compatibility.
-     * [ReplayEncoding.PROTOBUF_V1] writes `.replay.pb` (plaintext only; encryption still uses JSON).
+     * [ReplayEncoding.PROTOBUF_V1] writes `.replay.pb` plaintext or Protobuf-inner `.replay.enc`.
      */
     val encoding: ReplayEncoding = ReplayEncoding.JSON_V1,
 ) {

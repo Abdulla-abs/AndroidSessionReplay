@@ -12,6 +12,17 @@ data class EnvelopeHeader(
     val contentType: String,
     val cipher: EnvelopeCipherSpec,
     val keySlots: List<EnvelopeKeySlot>,
+    /**
+     * Explicit inner payload format. Absent on legacy ASRENC01 files (treat as JSON v1).
+     */
+    val payload: EnvelopePayloadSpec? = null,
+)
+
+@Serializable
+data class EnvelopePayloadSpec(
+    /** Wire name: `json` or `protobuf`. */
+    val format: String,
+    val version: Int,
 )
 
 @Serializable

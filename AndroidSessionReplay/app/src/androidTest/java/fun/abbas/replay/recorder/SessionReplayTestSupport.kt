@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import `fun`.abbas.replay.recorder.api.RecorderState
+import `fun`.abbas.replay.recorder.api.ReplayEncoding
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import `fun`.abbas.replay.recorder.api.ReplayStartResult
@@ -31,8 +32,13 @@ internal object SessionReplayTestSupport {
             fullSnapshotIntervalMs = 1_000L,
             outputDirectory = outputDirectory
                 ?: File(app.cacheDir, "replays").also { it.mkdirs() },
+            encoding = ReplayEncoding.PROTOBUF_V1,
         )
     }
+
+    /** JSON Format v1 — fixtures / privacy tests that decode `.replay` as UTF-8 JSON. */
+    fun jsonDemoConfig(outputDirectory: File? = null): SessionReplayConfig =
+        demoConfig(outputDirectory).copy(encoding = ReplayEncoding.JSON_V1)
 
     fun install(
         config: SessionReplayConfig,

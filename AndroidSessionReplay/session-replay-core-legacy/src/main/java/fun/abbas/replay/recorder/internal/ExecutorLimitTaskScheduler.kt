@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.internal
 
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import java.util.concurrent.ConcurrentHashMap
@@ -24,7 +25,10 @@ class ExecutorLimitTaskScheduler(
             isDaemon = true
         }
     }.also { pool ->
-        pool.setRemoveOnCancelPolicy(true)
+        // setRemoveOnCancelPolicy is API 21+; legacy minSdk is 19.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            pool.setRemoveOnCancelPolicy(true)
+        }
     }
     private val futures = ConcurrentHashMap<Any, ScheduledFuture<*>>()
     private val shutDown = AtomicBoolean(false)

@@ -16,10 +16,8 @@ import java.nio.charset.StandardCharsets
 
 /**
  * Loads committed cross-project fixtures and asserts decoder/timeline/expected contracts.
- * Uses the formal [JsonReplayDecoder] and [FullSnapshotTimeline] — never raw JSON field poking.
- *
- * Encrypted `.replay.enc` / `ASRENC01` files go through [ReplayContainerDetector.open] with a
- * [ReplayPortableKey]; decrypted plaintext stays in memory (no long-lived cleartext on disk).
+ * Uses [ReplayContainerDetector.decodeDocument] so JSON, ASRP, and encrypted envelopes
+ * (JSON or Protobuf inner) share one path. Decrypted plaintext stays in memory.
  */
 class CrossProjectFixtureRunner(
     private val decoder: JsonReplayDecoder = JsonReplayDecoder(),
@@ -62,20 +60,25 @@ class CrossProjectFixtureRunner(
             maxJsonBytes = maxJsonBytes,
         )
 
-    /** Reads plaintext or authenticated decrypted Replay JSON text. */
+    /** Reads plaintext or authenticated decrypted Replay JSON text (JSON payloads only). */
     fun readReplayText(
         input: FixtureReplayInput,
         maxJsonBytes: Long = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
     ): String = openSource(input, maxJsonBytes).readText()
 
-    /** Decrypts (if needed) then runs [JsonReplayDecoder]. */
+    /**
+     * Opens any supported container (JSON / ASRP / encrypted JSON or Protobuf) into a
+     * Format v1 [ReplayDocument]. Prefer this over [readReplayText] for cross-format fixtures.
+     */
     fun decodeReplay(
         input: FixtureReplayInput,
-        maxJsonBytes: Long = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
-    ): ReplayDocument {
-        val text = readReplayText(input, maxJsonBytes)
-        return decoder.decode(text).getOrElse { throw it }
-    }
+        maxBytes: Long = JsonReplayDecoder.DEFAULT_MAX_FILE_BYTES,
+    ): ReplayDocument =
+        ReplayContainerDetector.decodeDocument(
+            file = input.replayFile,
+            portableKey = input.portableKey,
+            maxBytes = maxBytes,
+        ).getOrElse { throw it }
 
     fun runDirectory(
         fixtureDir: File,
@@ -126,8 +129,8 @@ class CrossProjectFixtureRunner(
             replayFile = replayFile.toPath(),
             portableKey = portableKey,
         )
-        val replayText = try {
-            readReplayText(input)
+        val document = try {
+            decodeReplay(input)
         } catch (error: ReplayEnvelopeError.PortableKeyRequired) {
             fail(
                 FixtureFailureKind.ContractFailed,
@@ -140,9 +143,7 @@ class CrossProjectFixtureRunner(
                 manifest,
                 detail = error.message ?: error.toString(),
             )
-        }
-
-        val document = decoder.decode(replayText).getOrElse { error ->
+        } catch (error: Exception) {
             fail(
                 FixtureFailureKind.DecodeFailed,
                 manifest,
@@ -159,7 +160,7 @@ class CrossProjectFixtureRunner(
         }
 
         assertRequirements(manifest, document)
-        assertForbiddenTexts(manifest, expected, document, replayFile, replayText)
+        assertForbiddenTexts(manifest, expected, document, replayFile)
 
         val timeline = FullSnapshotTimeline.create(document).getOrElse { error ->
             fail(
@@ -292,7 +293,6 @@ class CrossProjectFixtureRunner(
         expected: FixtureExpected,
         document: ReplayDocument,
         replayFile: File,
-        replayText: String,
     ) {
         if (expected.forbiddenPlainTexts.isEmpty()) return
         val texts = LinkedHashSet<String>()
@@ -304,14 +304,10 @@ class CrossProjectFixtureRunner(
         for (resource in document.resources) {
             resource.data?.let { texts.add(it) }
         }
-        // Authenticated plaintext from open(); also scan on-disk bytes so cleartext
-        // must not appear inside ciphertext files.
+        // Also scan on-disk bytes so cleartext must not appear inside ciphertext files.
         val onDisk = replayFile.readBytes().toString(StandardCharsets.ISO_8859_1)
         for (forbidden in expected.forbiddenPlainTexts) {
-            if (texts.any { it.contains(forbidden) } ||
-                replayText.contains(forbidden) ||
-                onDisk.contains(forbidden)
-            ) {
+            if (texts.any { it.contains(forbidden) } || onDisk.contains(forbidden)) {
                 fail(
                     FixtureFailureKind.PrivacyFailed,
                     manifest,

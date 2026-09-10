@@ -1,10 +1,15 @@
 package `fun`.abbas.session_replay_player.replay.crypto
 
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
+
 object ReplayEnvelopeV1 {
     val MAGIC: ByteArray = "ASRENC01".toByteArray(Charsets.US_ASCII)
     const val ENVELOPE_ID = "android-session-replay-encrypted"
     const val VERSION = 1
-    const val CONTENT_TYPE = "application/vnd.android-session-replay+json;version=1"
+    /** @deprecated Prefer [CONTENT_TYPE_JSON]. */
+    val CONTENT_TYPE: String get() = ReplayPayloadFormat.CONTENT_TYPE_JSON
+    val CONTENT_TYPE_JSON: String get() = ReplayPayloadFormat.CONTENT_TYPE_JSON
+    val CONTENT_TYPE_PROTOBUF: String get() = ReplayPayloadFormat.CONTENT_TYPE_PROTOBUF
     const val CIPHER_NAME = "AES-256-GCM"
     const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
     const val TAG_BYTES = 16

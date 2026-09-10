@@ -15,6 +15,7 @@ import `fun`.abbas.replay.ComposeControlsActivity
 import `fun`.abbas.replay.MainActivity
 import `fun`.abbas.replay.MixedViewComposeActivity
 import `fun`.abbas.replay.R
+import `fun`.abbas.replay.recorder.SessionReplayTestSupport
 import org.hamcrest.Matchers.containsString
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -31,6 +32,8 @@ object FixtureUiDriver {
         scenarioName: String,
         seedSecrets: Boolean = false,
     ): Intent {
+        // Fixtures remain JSON Format v1 even when the Demo app defaults to PROTOBUF_V1.
+        SessionReplayTestSupport.install(SessionReplayTestSupport.jsonDemoConfig())
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         return Intent(context, activityClass).apply {
             putExtra(MainActivity.EXTRA_USE_EXTERNAL_FILES, true)

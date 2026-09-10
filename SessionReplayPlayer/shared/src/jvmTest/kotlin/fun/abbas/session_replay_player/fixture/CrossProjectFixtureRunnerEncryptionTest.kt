@@ -1,5 +1,6 @@
 package `fun`.abbas.session_replay_player.fixture
 
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayBase64Url
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeError
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV1
@@ -24,6 +25,62 @@ import kotlin.test.fail
  */
 class CrossProjectFixtureRunnerEncryptionTest {
     private val runner = CrossProjectFixtureRunner()
+
+    @Test
+    fun androidWireProtobufEncryptedOpensViaDecodeDocument() {
+        // Committed bytes were produced by Android ReplayEnvelopeWriter (not Player encoder).
+        val file = requireResource("fixtures/encryption/v1/android-wire-protobuf.replay.enc")
+        val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+        try {
+            assertEquals(
+                ReplayContainerKind.EncryptedEnvelopeV1,
+                ReplayContainerDetector.detect(file),
+            )
+            val document = runner.decodeReplay(
+                FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
+            )
+            assertEquals("android-session-replay", document.format)
+            assertEquals(1, document.version)
+            assertTrue(document.frames.isNotEmpty())
+
+            // JSON text path must fail clearly for protobuf-inner envelopes.
+            assertFailsWith<ReplayEnvelopeError.UnsupportedPayloadRepresentation> {
+                runner.readReplayText(
+                    FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
+                )
+            }
+        } finally {
+            pak.destroy()
+        }
+    }
+
+    @Test
+    fun playerEncoderProtobufInnerStillOpensViaDecodeDocument() {
+        val pb = requireResource("fixtures/protobuf/v1/minimal.replay.pb").readBytes()
+        val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+        val dir = createTempDirectory("player-pb-enc-").toFile()
+        try {
+            val envelope = ReplayEnvelopeEncoder.encrypt(
+                plaintextUtf8 = pb,
+                portableKey = pak,
+                dek = FIXED_DEK,
+                fileId = FIXED_FILE_ID,
+                contentNonce = FIXED_CONTENT_NONCE,
+                portableNonce = FIXED_PORTABLE_NONCE,
+                payloadFormat = ReplayPayloadFormat.PROTOBUF_V1,
+            )
+            val file = File(dir, "player-pb.replay.enc")
+            file.writeBytes(envelope)
+            val document = runner.decodeReplay(
+                FixtureReplayInput(replayFile = file.toPath(), portableKey = pak),
+            )
+            assertEquals("android-session-replay", document.format)
+            assertTrue(document.frames.isNotEmpty())
+        } finally {
+            dir.deleteRecursively()
+            pak.destroy()
+        }
+    }
 
     @Test
     fun encryptedFixtureWithCorrectPakDecodes() {

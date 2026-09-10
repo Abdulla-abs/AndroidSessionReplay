@@ -17,10 +17,17 @@
 
 当前开发基线：`0.1.2` 已于 2026-09-09 发布。RC 冻结与稳定性观察均已结束；性能、soak、低端设备和丢帧专项按既定决策跳过，不作为当前待办。
 
+### Added
+
+- **ASRENC01 内层 Protobuf**：`startEncrypted()` 支持 `PROTOBUF_V1`；envelope header `payload.format=protobuf` + protobuf `contentType`。旧版无 `payload` 字段的 envelope 仍默认按 JSON 解析。
+- 跨项目 fixture `android-wire-protobuf.replay.enc`（Android Writer 产出，Desktop `decodeDocument` 打开）。
+- Instrumented / Host：Protobuf 加密录制闭环、`.payload.tmp` 忽略、加密 temp + PAK recovery。
+
 ### Changed
 
 - **流式 Replay 完整性校验**：明文 finalize / recovery 的 `ReplayFileIntegrityChecker` 改为委托 `StreamingReplayIntegrityChecker`（顺序扫描 JSON，不构造完整 `ReplayDocument`）；原整文件 decode 路径保留为内部 `FullReplayIntegrityChecker`（测试对照 / 调试）。
 - `IntegrityReport` 增加可选 `fullSnapshotCount`、`durationMs`（默认兼容旧调用方）。
+- 加密 finalize：流式读取 staged plaintext；`PlaintextStagedCleanup` 删除失败在成功路径 fail-closed。
 
 ### Performance baseline (ak30a5 / API 28)
 
@@ -39,8 +46,8 @@
 
 ### Not changed
 
-- Replay Format v1 与加密 envelope 协议不变；加密路径内层仍完整 decode（后续 `StreamingReplayEnvelopeWriter` / 流式内层校验为 P2）。
-- Recorder 核心状态机未改；本轮仅补验证矩阵。
+- Replay Format v1 与加密 envelope 协议：**ASRENC01 现支持 JSON / Protobuf 内层**（缺省 `payload` 仍兼容旧 JSON）；加密路径内层仍完整 decode（后续 `StreamingReplayEnvelopeWriter` / 流式内层校验为 P2）。
+- Recorder 核心状态机未改；本轮补 Protobuf 加密与跨端 fixture。
 
 ## [0.1.2] — 2026-09-09
 
@@ -82,3 +89,8 @@
 - Replay Format v1 字段语义与主版本未提升；加密封装单独版本化（ASRENC01）。
 
 [1.0.0-rc.1]: https://github.com/Abdulla-abs/AndroidSessionReplay/releases/tag/v1.0.0-rc.1
+## 0.1.3 — Protobuf encrypted payloads
+
+- Added encrypted `PROTOBUF_V1` recordings inside the ASRENC01 envelope.
+- Added shared payload format metadata and cross-project JSON/Protobuf dispatch.
+- Added staged payload cleanup, streaming encryption, recovery exclusions, and Android/Desktop fixture coverage.

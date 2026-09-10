@@ -19,7 +19,7 @@ version = 1
 file   = *.replay.pb
 ```
 
-`.replay.enc` 加密封装单独版本化；当前内层明文仍为 JSON Format v1。
+`.replay.enc` 加密封装单独版本化；内层明文可为 JSON Format v1 或 ASRP Protobuf v1（envelope header `payload.format` / `contentType`；旧文件无 `payload` 时按 JSON）。
 
 ## Reader policy
 

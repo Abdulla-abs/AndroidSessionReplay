@@ -39,7 +39,6 @@ import `fun`.abbas.session_replay_player.replay.crypto.ReplayPortableKey
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
 import `fun`.abbas.session_replay_player.replay.decoder.ReplayDecodeError
 import `fun`.abbas.session_replay_player.replay.resource.createJvmReplayResourceLoader
-import `fun`.abbas.session_replay_player.replay.source.EncryptedReplaySource
 import `fun`.abbas.session_replay_player.replay.source.ReplayContainerDetector
 import `fun`.abbas.session_replay_player.replay.source.ReplayContainerKind
 import `fun`.abbas.session_replay_player.replay.source.ReplaySource
@@ -160,27 +159,24 @@ fun ReplayPlayerScreen(
                         // "The coroutine scope left the composition" / cancellation noise).
                         scope.launch {
                             try {
-                                val contentResult = runCatching {
-                                    withContext(Dispatchers.IO) {
-                                        EncryptedReplaySource(
-                                            file = open.file,
-                                            portableKey = key,
-                                        ).readText()
-                                    }
+                                val documentResult = withContext(Dispatchers.IO) {
+                                    ReplayContainerDetector.decodeDocument(
+                                        file = open.file,
+                                        portableKey = key,
+                                    )
                                 }
-                                val failure = contentResult.exceptionOrNull()
-                                if (failure is CancellationException) throw failure
-                                contentResult.fold(
-                                    onSuccess = { content ->
+                                documentResult.fold(
+                                    onSuccess = { document ->
                                         viewModel.onAction(
-                                            PlayerAction.FileSelected(
+                                            PlayerAction.DocumentSelected(
                                                 sourceName = open.name,
-                                                content = content,
+                                                document = document,
                                                 protection = ReplayFileProtection.EncryptedAuthenticated,
                                             ),
                                         )
                                     },
                                     onFailure = { error ->
+                                        if (error is CancellationException) throw error
                                         viewModel.onAction(
                                             PlayerAction.LoadFailed(
                                                 message = ReplayEnvelopeErrorMapper.map(error),

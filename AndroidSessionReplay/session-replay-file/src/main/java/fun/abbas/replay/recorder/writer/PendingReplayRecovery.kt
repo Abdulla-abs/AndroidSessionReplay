@@ -8,7 +8,8 @@ import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
 import java.io.File
 
 /**
- * Scans a directory for leftover `*.replay.tmp` and `*.replay.enc.tmp` files.
+ * Scans a directory for leftover `*.replay.tmp`, `*.replay.pb.tmp`, and `*.replay.enc.tmp` files.
+ * Never recovers `*.payload.tmp` (encrypted-recording plaintext staging).
  * Never overwrites a valid final file. Encrypted temps prefer local Keystore recovery.
  */
 class PendingReplayRecovery(
@@ -35,12 +36,13 @@ class PendingReplayRecovery(
                 ),
             )
         val temps = listed
-            .filter {
-                it.isFile && (
-                    it.name.endsWith(".replay.tmp") ||
-                        it.name.endsWith(".replay.pb.tmp") ||
-                        it.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)
-                    )
+            .filter { file ->
+                if (!file.isFile) return@filter false
+                // Encrypted plaintext staging must never be recovered as a publishable replay.
+                if (file.name.endsWith(ReplayEnvelopeV1.PAYLOAD_STAGE_SUFFIX)) return@filter false
+                file.name.endsWith(".replay.tmp") ||
+                    file.name.endsWith(".replay.pb.tmp") ||
+                    file.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)
             }
             .sortedBy { it.name }
         if (temps.isEmpty()) return emptyList()

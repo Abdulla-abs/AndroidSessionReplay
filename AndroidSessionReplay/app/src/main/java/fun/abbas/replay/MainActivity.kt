@@ -265,7 +265,7 @@ class MainActivity : AppCompatActivity() {
             intent = intent,
             directory = resolveOutputDirectory(),
             defaultEncryptedFileName = "demo-session.replay.enc",
-            defaultPlaintextFileName = "demo-session.replay",
+            defaultPlaintextFileName = "demo-session.replay.pb",
             keySession = keySession,
             fileNameExtra = EXTRA_REPLAY_FILE_NAME,
         )

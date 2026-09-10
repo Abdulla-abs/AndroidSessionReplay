@@ -108,9 +108,9 @@ sealed class DemoReplayDestination {
 /**
  * Resolves Demo recording destination.
  *
- * Default: encrypted `.replay.enc` with a fresh PAK.
- * Plaintext [ReplayOutput] when [EXTRA_PLAINTEXT_RECORDING] is true, or when an explicit
- * `*.replay` (non-`.enc`) file name is supplied (fixture / instrumented-test compat).
+ * Default Demo path is encrypted `.replay.enc` (Protobuf or JSON inner based on
+ * [SessionReplay] encoding). Pass [EXTRA_PLAINTEXT_RECORDING] / [preferPlaintext] or an
+ * explicit `*.replay` / `*.replay.pb` name for plaintext.
  */
 object DemoReplayDestinations {
     const val EXTRA_PLAINTEXT_RECORDING = "plaintext_recording"
@@ -120,12 +120,20 @@ object DemoReplayDestinations {
         directory: File,
         defaultEncryptedFileName: String,
         defaultPlaintextFileName: String = defaultEncryptedFileName.removeSuffix(".enc")
-            .let { if (it.endsWith(".replay")) it else "$it.replay" },
+            .let {
+                when {
+                    it.endsWith(".replay.pb") -> it
+                    it.endsWith(".replay") -> it
+                    else -> "$it.replay"
+                }
+            },
         keySession: DemoPortableKeySession,
         fileNameExtra: String = "replay_file_name",
+        preferPlaintext: Boolean = false,
     ): DemoReplayDestination {
         val explicitName = intent.getStringExtra(fileNameExtra)
         val plaintext = intent.getBooleanExtra(EXTRA_PLAINTEXT_RECORDING, false) ||
+            preferPlaintext ||
             isPlaintextFileName(explicitName)
         return if (plaintext) {
             keySession.destroy()
@@ -152,6 +160,7 @@ object DemoReplayDestinations {
 
     private fun isPlaintextFileName(name: String?): Boolean {
         if (name.isNullOrBlank()) return false
-        return name.endsWith(".replay") && !name.endsWith(".replay.enc")
+        return name.endsWith(".replay.pb") ||
+            (name.endsWith(".replay") && !name.endsWith(".replay.enc"))
     }
 }

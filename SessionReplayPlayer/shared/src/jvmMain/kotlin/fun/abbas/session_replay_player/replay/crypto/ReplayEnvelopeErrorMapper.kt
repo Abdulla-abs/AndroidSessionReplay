@@ -9,6 +9,8 @@ object ReplayEnvelopeErrorMapper {
         is ReplayEnvelopeError.MalformedEnvelope,
         is ReplayEnvelopeError.NoSupportedKeySlot,
         -> "Invalid key or corrupt envelope"
+        is ReplayEnvelopeError.UnsupportedPayloadRepresentation ->
+            "Encrypted replay payload is ${error.actual.wireName}; open via decodeDocument"
         is ReplayEnvelopeError.UnsupportedEnvelopeVersion ->
             "Unsupported encrypted replay version"
         is ReplayEnvelopeError.EnvelopeTooLarge,

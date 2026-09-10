@@ -174,7 +174,7 @@ class MixedViewComposeActivity : AppCompatActivity() {
             intent = intent,
             directory = resolveOutputDirectory(),
             defaultEncryptedFileName = "mixed-view-compose.replay.enc",
-            defaultPlaintextFileName = "mixed-view-compose.replay",
+            defaultPlaintextFileName = "mixed-view-compose.replay.pb",
             keySession = keySession,
             fileNameExtra = EXTRA_REPLAY_FILE_NAME,
         )

@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.crypto
 
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -126,6 +127,26 @@ object ReplayEnvelopeCodec {
             .also { validateHeaderUtf8(it) }
     }
 
+    fun resolvePayloadFormat(header: EnvelopeHeader): Result<ReplayPayloadFormat> {
+        val fromContentType = ReplayPayloadFormat.fromContentType(header.contentType)
+            ?: return Result.failure(EnvelopeError.MalformedEnvelope("unsupported content type"))
+        val payload = header.payload
+        if (payload == null) {
+            // Legacy envelopes omit payload and always wrapped JSON.
+            return if (fromContentType == ReplayPayloadFormat.JSON_V1) {
+                Result.success(ReplayPayloadFormat.JSON_V1)
+            } else {
+                Result.failure(EnvelopeError.MalformedEnvelope("missing payload for non-JSON content type"))
+            }
+        }
+        val fromPayload = ReplayPayloadFormat.fromWire(payload.format, payload.version)
+            ?: return Result.failure(EnvelopeError.MalformedEnvelope("unsupported payload format"))
+        if (fromPayload != fromContentType) {
+            return Result.failure(EnvelopeError.MalformedEnvelope("payload format mismatches contentType"))
+        }
+        return Result.success(fromPayload)
+    }
+
     fun validateHeader(header: EnvelopeHeader): Result<Unit> {
         if (header.envelope != ReplayEnvelopeV1.ENVELOPE_ID) {
             return Result.failure(EnvelopeError.MalformedEnvelope("unknown envelope id"))
@@ -133,9 +154,7 @@ object ReplayEnvelopeCodec {
         if (header.version != ReplayEnvelopeV1.VERSION) {
             return Result.failure(EnvelopeError.UnsupportedEnvelopeVersion(header.version))
         }
-        if (header.contentType != ReplayEnvelopeV1.CONTENT_TYPE) {
-            return Result.failure(EnvelopeError.MalformedEnvelope("unsupported content type"))
-        }
+        resolvePayloadFormat(header).getOrElse { return Result.failure(it) }
         if (header.cipher.name != ReplayEnvelopeV1.CIPHER_NAME ||
             header.cipher.tagBytes != ReplayEnvelopeV1.TAG_BYTES
         ) {

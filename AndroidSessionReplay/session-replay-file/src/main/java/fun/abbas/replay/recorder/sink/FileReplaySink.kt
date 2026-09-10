@@ -224,6 +224,7 @@ class FileReplaySink(
                 onSuccess = { report ->
                     SinkResult.Success(
                         stagedFile = staged,
+                        format = `fun`.abbas.replay.protocol.ReplayPayloadFormat.JSON_V1,
                         frameCount = report.frameCount,
                         eventCount = report.eventCount,
                         estimatedDocumentBytes = estimatedDocumentBytes,

@@ -2,10 +2,11 @@ plugins {
     id("org.jetbrains.kotlin.jvm")
     id("java-library")
     id("com.google.protobuf")
+    `maven-publish`
 }
 
 group = "io.github.abdulla-abs"
-version = "0.1.2"
+version = "0.1.3"
 
 // This module is included from both AndroidSessionReplay and SessionReplayPlayer
 // via the same projectDir. Isolate build outputs so the two Gradle hosts do not
@@ -43,6 +44,23 @@ protobuf {
                     option("lite")
                 }
             }
+        }
+    }
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("release") {
+            from(components["java"])
+            groupId = project.group.toString()
+            artifactId = project.name
+            version = project.version.toString()
+        }
+    }
+    repositories {
+        maven {
+            name = "LocalBuild"
+            url = rootProject.layout.buildDirectory.dir("maven-local").get().asFile.toURI()
         }
     }
 }

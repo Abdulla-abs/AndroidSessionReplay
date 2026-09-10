@@ -5,6 +5,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import `fun`.abbas.replay.MainActivity
 import `fun`.abbas.replay.recorder.api.RecorderState
+import `fun`.abbas.replay.recorder.api.ReplayEncoding
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplayStartResult
@@ -13,23 +14,30 @@ import `fun`.abbas.replay.recorder.api.SessionReplay
 import `fun`.abbas.replay.recorder.api.SessionReplayConfig
 import `fun`.abbas.replay.recorder.crypto.AndroidLocalKeyStore
 import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
+import `fun`.abbas.replay.recorder.crypto.JsonReplayPayloadCodec
 import `fun`.abbas.replay.recorder.crypto.PreparedEncryptionSession
+import `fun`.abbas.replay.recorder.crypto.ProtoReplayPayloadCodec
 import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeDecryptor
 import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeIntegrityChecker
 import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeV1
 import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeWriter
 import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
+import `fun`.abbas.replay.recorder.crypto.ReplaySecret
+import `fun`.abbas.replay.recorder.crypto.ReplayStagingNames
 import `fun`.abbas.replay.recorder.crypto.withAcquiredPortableKey
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.replay.recorder.writer.AtomicFileMoves
 import `fun`.abbas.replay.recorder.writer.PendingReplayRecovery
 import `fun`.abbas.replay.recorder.writer.PendingReplayResult
+import `fun`.abbas.replay.recorder.writer.ProtoReplayIntegrityChecker
 import `fun`.abbas.replay.recorder.writer.ReplayFileIntegrityChecker
-import `fun`.abbas.replay.recorder.writer.ReplayJson
 import `fun`.abbas.replay.recorder.writer.model.FullSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import `fun`.abbas.replay.recorder.writer.model.ReplayEvent
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
+import `fun`.abbas.replay.recorder.writer.protobuf.ProtoFramedDocumentCodec
+import java.io.ByteArrayInputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,6 +137,157 @@ class ReplayPortableEncryptionInstrumentedTest {
             pak.destroy()
             SessionReplayTestSupport.restoreDemo()
         }
+    }
+
+    @Test
+    fun encryptedProtobufRecording_roundTripWithPortableKey_noPlaintextStagingLeft() {
+        val outputRef = AtomicReference<EncryptedReplayOutput>()
+        val pak = ReplayPortableKey.generate()
+        val encoded = pak.encodeBase64Url()
+
+        SessionReplayTestSupport.install(
+            SessionReplayConfig(
+                sampleIntervalMs = 100L,
+                fullSnapshotIntervalMs = 500L,
+                maxFileBytes = 2L * 1024L * 1024L,
+                minFreeDiskBytes = 1L,
+                encoding = ReplayEncoding.PROTOBUF_V1,
+            ),
+        )
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val dir = File(activity.cacheDir, "enc-pb-roundtrip").also {
+                        SessionReplayTestSupport.cleanDir(it)
+                    }
+                    outputRef.set(
+                        EncryptedReplayOutput(
+                            directory = dir,
+                            fileName = "session.replay.enc",
+                            portableKeyProvider = { pak.copyForUse() },
+                            enableLocalRecoverySlot = true,
+                        ),
+                    )
+                }
+
+                assertTrue(
+                    startEncryptedSessionReplayBlocking(outputRef.get()) is ReplayStartResult.Success,
+                )
+                assertEquals(encoded, pak.encodeBase64Url())
+
+                Thread.sleep(600L)
+
+                val latch = CountDownLatch(1)
+                val stopResult = AtomicReference<ReplayStopResult>()
+                scenario.onActivity {
+                    assertEquals(RecorderState.Recording, SessionReplay.state())
+                    SessionReplay.stop { result ->
+                        stopResult.set(result)
+                        latch.countDown()
+                    }
+                }
+                assertTrue(latch.await(20, TimeUnit.SECONDS))
+                assertTrue(stopResult.get() is ReplayStopResult.Success)
+
+                val replayFile = (stopResult.get() as ReplayStopResult.Success).file
+                assertEquals(ReplayProtection.EncryptedPortable, replayFile.protection)
+                assertTrue(replayFile.file.exists())
+                assertTrue(replayFile.file.name.endsWith(ReplayEnvelopeV1.ENC_EXTENSION))
+                assertFalse(outputRef.get().tempFile.exists())
+
+                val dir = outputRef.get().directory
+                val leftoverPayload = dir.listFiles()?.filter {
+                    it.name.endsWith(ReplayStagingNames.PAYLOAD_SUFFIX)
+                }.orEmpty()
+                assertTrue(
+                    "plaintext payload staging must be deleted after encrypt: $leftoverPayload",
+                    leftoverPayload.isEmpty(),
+                )
+
+                val bytes = replayFile.file.readBytes()
+                assertArrayEquals(ReplayEnvelopeV1.MAGIC, bytes.copyOfRange(0, 8))
+                assertFalse(String(bytes, Charsets.ISO_8859_1).contains("ASRP"))
+
+                assertTrue(
+                    ReplayEnvelopeIntegrityChecker(2L * 1024L * 1024L)
+                        .checkWithPortableKey(replayFile.file, pak)
+                        .isSuccess,
+                )
+
+                val decrypted = ReplayEnvelopeDecryptor.decryptToBytes(
+                    file = replayFile.file,
+                    portableKey = pak,
+                    maxFileBytes = 2L * 1024L * 1024L,
+                ).getOrThrow()
+                try {
+                    assertEquals(ReplayPayloadFormat.PROTOBUF_V1, decrypted.format)
+                    assertTrue(
+                        ProtoReplayIntegrityChecker(2L * 1024L * 1024L)
+                            .checkBytes(decrypted.bytes, requireStoppedEvent = true)
+                            .isSuccess,
+                    )
+                    val document = ByteArrayInputStream(decrypted.bytes).use {
+                        ProtoFramedDocumentCodec.decode(it)
+                    }
+                    assertTrue(document.frames.isNotEmpty())
+                    assertTrue(document.events.any { it.type == "recordingStopped" })
+                } finally {
+                    ReplaySecret.wipe(decrypted.bytes)
+                }
+
+                assertTrue(
+                    ReplayEnvelopeDecryptor.decryptToUtf8(
+                        file = replayFile.file,
+                        portableKey = pak,
+                        maxFileBytes = 2L * 1024L * 1024L,
+                    ).isFailure,
+                )
+            }
+
+            assertEquals(encoded, pak.encodeBase64Url())
+        } finally {
+            pak.destroy()
+            SessionReplayTestSupport.restoreDemo()
+        }
+    }
+
+    @Test
+    fun recoverPending_protobufEncryptedTemp_withPortableKey() {
+        val pak = ReplayPortableKey.generate()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val dir = File(activity.cacheDir, "enc-pb-need-pak").also {
+                    SessionReplayTestSupport.cleanDir(it)
+                }
+                writeInterruptedEncryptedTemp(
+                    directory = dir,
+                    fileName = "need-pak-pb.replay.enc",
+                    portableKey = pak,
+                    enableLocalRecoverySlot = false,
+                    payloadFormat = ReplayPayloadFormat.PROTOBUF_V1,
+                )
+                // Plaintext payload staging must never be treated as recoverables.
+                File(dir, "session.replay.pb${ReplayStagingNames.PAYLOAD_SUFFIX}").writeBytes(
+                    ProtoReplayPayloadCodec.encode(minimalDocumentWithStopped()).getOrThrow(),
+                )
+
+                val auto = recovery().recover(dir)
+                assertEquals(1, auto.size)
+                assertTrue(auto.single() is PendingReplayResult.NeedsPortableKey)
+
+                val withKey = recovery().recoverEncryptedWithPortableKey(dir, pak)
+                assertEquals(1, withKey.size)
+                assertTrue(withKey.single() is PendingReplayResult.Recovered)
+                val finalFile = File(dir, "need-pak-pb.replay.enc")
+                assertTrue(finalFile.exists())
+                assertTrue(
+                    ReplayEnvelopeIntegrityChecker(2L * 1024L * 1024L)
+                        .checkWithPortableKey(finalFile, pak)
+                        .isSuccess,
+                )
+            }
+        }
+        pak.destroy()
     }
 
     @Test
@@ -444,8 +603,15 @@ class ReplayPortableEncryptionInstrumentedTest {
         portableKey: ReplayPortableKey,
         enableLocalRecoverySlot: Boolean,
         leaveAsTempOnly: Boolean = true,
+        payloadFormat: ReplayPayloadFormat = ReplayPayloadFormat.JSON_V1,
     ) {
-        writeEncryptedFinal(directory, fileName, portableKey, enableLocalRecoverySlot)
+        writeEncryptedFinal(
+            directory = directory,
+            fileName = fileName,
+            portableKey = portableKey,
+            enableLocalRecoverySlot = enableLocalRecoverySlot,
+            payloadFormat = payloadFormat,
+        )
         if (!leaveAsTempOnly) return
         val finalFile = File(directory, fileName)
         val tempFile = File(directory, "$fileName.tmp")
@@ -460,6 +626,7 @@ class ReplayPortableEncryptionInstrumentedTest {
         fileName: String,
         portableKey: ReplayPortableKey,
         enableLocalRecoverySlot: Boolean,
+        payloadFormat: ReplayPayloadFormat = ReplayPayloadFormat.JSON_V1,
     ) {
         val output = EncryptedReplayOutput(
             directory = directory,
@@ -470,6 +637,7 @@ class ReplayPortableEncryptionInstrumentedTest {
         val session = PreparedEncryptionSession.prepare(
             portableKey = portableKey.copyForUse(),
             enableLocalRecoverySlot = enableLocalRecoverySlot,
+            payloadFormat = payloadFormat,
         ).getOrThrow()
         try {
             if (enableLocalRecoverySlot) {
@@ -478,10 +646,22 @@ class ReplayPortableEncryptionInstrumentedTest {
                     session.localRecoveryAvailable,
                 )
             }
-            val write = ReplayEnvelopeWriter(2L * 1024L * 1024L)
-                .write(minimalDocument(), output, session)
-            assertTrue(write.isSuccess)
-            assertTrue(output.finalFile.exists())
+            val document = when (payloadFormat) {
+                ReplayPayloadFormat.JSON_V1 -> minimalDocument()
+                ReplayPayloadFormat.PROTOBUF_V1 -> minimalDocumentWithStopped()
+            }
+            val payload = when (payloadFormat) {
+                ReplayPayloadFormat.JSON_V1 -> JsonReplayPayloadCodec.encode(document).getOrThrow()
+                ReplayPayloadFormat.PROTOBUF_V1 -> ProtoReplayPayloadCodec.encode(document).getOrThrow()
+            }
+            try {
+                val write = ReplayEnvelopeWriter(2L * 1024L * 1024L)
+                    .write(payload, output, session)
+                assertTrue(write.isSuccess)
+                assertTrue(output.finalFile.exists())
+            } finally {
+                ReplaySecret.wipe(payload)
+            }
         } finally {
             session.destroy()
         }
@@ -508,6 +688,11 @@ class ReplayPortableEncryptionInstrumentedTest {
                 ),
             ),
         ),
-        events = listOf(ReplayEvent(type = "recordingStarted", timestampMs = 0)),
+        events = listOf(
+            ReplayEvent(type = "recordingStarted", timestampMs = 0),
+            ReplayEvent(type = "recordingStopped", timestampMs = 10),
+        ),
     )
+
+    private fun minimalDocumentWithStopped(): ReplayDocument = minimalDocument()
 }

@@ -234,7 +234,7 @@ class ComposeControlsActivity : AppCompatActivity() {
             intent = intent,
             directory = resolveOutputDirectory(),
             defaultEncryptedFileName = "compose-controls.replay.enc",
-            defaultPlaintextFileName = "compose-controls.replay",
+            defaultPlaintextFileName = "compose-controls.replay.pb",
             keySession = keySession,
             fileNameExtra = EXTRA_REPLAY_FILE_NAME,
         )

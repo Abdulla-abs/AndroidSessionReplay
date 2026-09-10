@@ -43,6 +43,7 @@ class ReplayComposePrivacyInstrumentedTest {
 
     @Test
     fun recording_composePrivacyModes_produceSafeReplayFile() {
+        SessionReplayTestSupport.install(SessionReplayTestSupport.jsonDemoConfig())
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val outDir = File(context.getExternalFilesDir(null), "fixtures/compose-privacy-test").also {
             it.mkdirs()
@@ -57,6 +58,7 @@ class ReplayComposePrivacyInstrumentedTest {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
 
+        try {
         ActivityScenario.launch<ComposeControlsActivity>(intent).use {
             clickStart()
             awaitMs(400)
@@ -112,10 +114,14 @@ class ReplayComposePrivacyInstrumentedTest {
         assertTrue(
             frames.any { frame -> frame.nodes.any { it.text == "ComposeDynamic: 1" } },
         )
+        } finally {
+            SessionReplayTestSupport.restoreDemo()
+        }
     }
 
     @Test
     fun recording_mixedViewCompose_hangsComposeUnderComposeView() {
+        SessionReplayTestSupport.install(SessionReplayTestSupport.jsonDemoConfig())
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val outDir = File(context.getExternalFilesDir(null), "fixtures/mixed-privacy-test").also {
             it.mkdirs()
@@ -129,33 +135,37 @@ class ReplayComposePrivacyInstrumentedTest {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
 
-        ActivityScenario.launch<MixedViewComposeActivity>(intent).use {
-            clickStart()
-            awaitMs(700)
-            clickStopAndAwait()
+        try {
+            ActivityScenario.launch<MixedViewComposeActivity>(intent).use {
+                clickStart()
+                awaitMs(700)
+                clickStopAndAwait()
+            }
+
+            val replayFile = File(outDir, "mixed-view-compose.replay")
+            assertTrue(replayFile.exists() && replayFile.length() > 0L)
+            val bytes = replayFile.readText(Charsets.UTF_8)
+            assertFalse(bytes.contains("MixedBlockedSecret"))
+            assertTrue(bytes.contains("ViewSidePublic"))
+            assertTrue(bytes.contains("ComposeUnderView"))
+
+            val document = ReplayJson.format.decodeFromString(
+                ReplayDocument.serializer(),
+                bytes,
+            )
+            assertNull(ReplayWriterValidator.validate(document))
+            val frame = document.frames.filterIsInstance<FullSnapshotFrame>().last()
+            val byId = frame.nodes.associateBy { it.id }
+            val composeLabel = frame.nodes.first { it.text == "ComposeUnderView" }
+            val parentId = composeLabel.parentId
+            assertNotNull(parentId)
+            val parent = byId[parentId]
+            assertNotNull(parent)
+            assertNotNull(parent!!.parentId)
+            assertTrue(frame.nodes.any { it.type == "blocked" })
+        } finally {
+            SessionReplayTestSupport.restoreDemo()
         }
-
-        val replayFile = File(outDir, "mixed-view-compose.replay")
-        assertTrue(replayFile.exists() && replayFile.length() > 0L)
-        val bytes = replayFile.readText(Charsets.UTF_8)
-        assertFalse(bytes.contains("MixedBlockedSecret"))
-        assertTrue(bytes.contains("ViewSidePublic"))
-        assertTrue(bytes.contains("ComposeUnderView"))
-
-        val document = ReplayJson.format.decodeFromString(
-            ReplayDocument.serializer(),
-            bytes,
-        )
-        assertNull(ReplayWriterValidator.validate(document))
-        val frame = document.frames.filterIsInstance<FullSnapshotFrame>().last()
-        val byId = frame.nodes.associateBy { it.id }
-        val composeLabel = frame.nodes.first { it.text == "ComposeUnderView" }
-        val parentId = composeLabel.parentId
-        assertNotNull(parentId)
-        val parent = byId[parentId]
-        assertNotNull(parent)
-        assertNotNull(parent!!.parentId)
-        assertTrue(frame.nodes.any { it.type == "blocked" })
     }
 
     private fun clickStart() {

@@ -19,13 +19,16 @@ import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
 import `fun`.abbas.replay.recorder.crypto.EnvelopeError
+import `fun`.abbas.replay.recorder.crypto.PlaintextStagedCleanup
 import `fun`.abbas.replay.recorder.crypto.PreparedEncryptionSession
 import `fun`.abbas.replay.recorder.crypto.RecordingDestination
 import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeWriter
 import `fun`.abbas.replay.recorder.crypto.ReplayFileNames
 import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
+import `fun`.abbas.replay.recorder.crypto.fromEncoding
 import `fun`.abbas.replay.recorder.crypto.mapEnvelopeError
 import `fun`.abbas.replay.recorder.crypto.withAcquiredPortableKey
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
 import `fun`.abbas.replay.recorder.capture.TextPrivacyPolicy
 import `fun`.abbas.replay.recorder.capture.ViewIdentityMap
@@ -51,8 +54,6 @@ import `fun`.abbas.replay.recorder.writer.BudgetAppendResult
 import `fun`.abbas.replay.recorder.writer.PendingReplayRecovery
 import `fun`.abbas.replay.recorder.writer.PendingReplayResult
 import `fun`.abbas.replay.recorder.writer.ReplayFileIntegrityChecker
-import `fun`.abbas.replay.recorder.writer.ReplayJson
-import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.safeRecoverPending
 import kotlinx.serialization.json.JsonElement
@@ -200,13 +201,6 @@ internal class DefaultReplayRecorder(
         if (released.get()) {
             return Result.failure(RecorderError.InvalidState(stateValue, "start"))
         }
-        if (config.encoding == ReplayEncoding.PROTOBUF_V1) {
-            return Result.failure(
-                RecorderError.WriteFailed(
-                    "PROTOBUF_V1 encoding does not support encrypted .replay.enc yet; use JSON_V1",
-                ),
-            )
-        }
         val token = claimStartPrepare()
             ?: return Result.failure(RecorderError.AlreadyStarted())
         val destination = prepareEncryptedDestination(output).getOrElse { error ->
@@ -228,18 +222,6 @@ internal class DefaultReplayRecorder(
     }
 
     override fun startEncrypted(output: EncryptedReplayOutput, onComplete: (Result<Unit>) -> Unit) {
-        if (config.encoding == ReplayEncoding.PROTOBUF_V1) {
-            mainHandler.post {
-                onComplete(
-                    Result.failure(
-                        RecorderError.WriteFailed(
-                            "PROTOBUF_V1 encoding does not support encrypted .replay.enc yet; use JSON_V1",
-                        ),
-                    ),
-                )
-            }
-            return
-        }
         if (released.get()) {
             mainHandler.post {
                 onComplete(Result.failure(RecorderError.InvalidState(stateValue, "start")))
@@ -349,6 +331,7 @@ internal class DefaultReplayRecorder(
                 val session = PreparedEncryptionSession.prepare(
                     portableKey = acquired,
                     enableLocalRecoverySlot = output.enableLocalRecoverySlot,
+                    payloadFormat = ReplayPayloadFormat.fromEncoding(config.encoding),
                 ).getOrElse { return@withAcquiredPortableKey Result.failure(it) }
                 val isPrivate = activityRef.get()
                     ?.let { ReplayFileNames.isAppPrivateStorage(it, output.directory) }
@@ -1131,22 +1114,34 @@ internal class DefaultReplayRecorder(
                 AtomicReplayFileWriter(config.maxFileBytes)
                     .promoteStaged(staged, destination.output)
             is RecordingDestination.Encrypted -> {
-                // Envelope writer still needs a document model; decode staged JSON once.
-                val document = try {
-                    ReplayJson.format.decodeFromString(
-                        ReplayDocument.serializer(),
-                        staged.readText(Charsets.UTF_8),
-                    )
-                } catch (error: Exception) {
-                    return Result.failure(
-                        RecorderError.WriteFailed("Failed to decode staged replay for encryption", error),
-                    )
-                }
+                // Stream encrypt staged payload (JSON or Protobuf) — no full-file ByteArray load.
                 ReplayEnvelopeWriter(config.maxFileBytes)
-                    .write(document, destination.output, destination.session)
+                    .write(
+                        stagedPayload = staged,
+                        output = destination.output,
+                        session = destination.session,
+                    )
                     .fold(
-                        onSuccess = { Result.success(it) },
-                        onFailure = { Result.failure(mapEnvelopeError(it)) },
+                        onSuccess = { encrypted ->
+                            PlaintextStagedCleanup.deleteOrFail(staged).fold(
+                                onSuccess = { Result.success(encrypted) },
+                                onFailure = { Result.failure(it) },
+                            )
+                        },
+                        onFailure = { encryptError ->
+                            val mapped = mapEnvelopeError(encryptError)
+                            PlaintextStagedCleanup.deleteOrFail(staged).fold(
+                                onSuccess = { Result.failure(mapped) },
+                                onFailure = { deleteError ->
+                                    Result.failure(
+                                        RecorderError.IntegrityFailed(
+                                            "Encryption failed and plaintext staged could not be deleted: ${staged.absolutePath}",
+                                            deleteError,
+                                        ),
+                                    )
+                                },
+                            )
+                        },
                     )
             }
         }
@@ -1184,8 +1179,7 @@ internal class DefaultReplayRecorder(
             ReplayEncoding.JSON_V1 -> segmentScratchOutput(destination)
             ReplayEncoding.PROTOBUF_V1 -> when (destination) {
                 is RecordingDestination.Plaintext -> destination.output
-                is RecordingDestination.Encrypted ->
-                    error("PROTOBUF_V1 encrypted sink is not supported")
+                is RecordingDestination.Encrypted -> protobufScratchOutput(destination)
             }
         }
     }
@@ -1288,9 +1282,34 @@ internal class DefaultReplayRecorder(
                     encName.endsWith(".replay.enc") -> encName.removeSuffix(".enc")
                     else -> "session.replay"
                 }
-                ReplayOutput(destination.directory, plainName)
+                ReplayOutput(
+                    directory = destination.directory,
+                    fileName = plainName,
+                    stagingSuffix = ReplayOutput.PAYLOAD_STAGE_SUFFIX,
+                )
             }
         }
+    }
+
+    private fun protobufScratchOutput(destination: RecordingDestination.Encrypted): ReplayOutput {
+        val encName = destination.output.fileName
+        val plainName = when {
+            encName.endsWith(".replay.pb.enc") -> encName.removeSuffix(".enc")
+            encName.endsWith(".replay.enc") -> {
+                val base = encName.removeSuffix(".enc")
+                when {
+                    base.endsWith(".replay.pb") -> base
+                    base.endsWith(".replay") -> base.removeSuffix(".replay") + ".replay.pb"
+                    else -> "session.replay.pb"
+                }
+            }
+            else -> "session.replay.pb"
+        }
+        return ReplayOutput(
+            directory = destination.directory,
+            fileName = plainName,
+            stagingSuffix = ReplayOutput.PAYLOAD_STAGE_SUFFIX,
+        )
     }
 
     private data class PendingFinalize(

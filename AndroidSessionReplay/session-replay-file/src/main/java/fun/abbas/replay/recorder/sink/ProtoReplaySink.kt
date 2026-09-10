@@ -238,6 +238,7 @@ class ProtoReplaySink(
             bytesWritten = size
             SinkResult.Success(
                 stagedFile = staged,
+                format = `fun`.abbas.replay.protocol.ReplayPayloadFormat.PROTOBUF_V1,
                 frameCount = frameCount,
                 eventCount = eventCount,
                 estimatedDocumentBytes = estimatedDocumentBytes,

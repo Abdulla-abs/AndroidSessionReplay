@@ -1,5 +1,6 @@
 package `fun`.abbas.session_replay_player.replay.crypto
 
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -16,6 +17,13 @@ data class EnvelopeHeader(
     val contentType: String,
     val cipher: EnvelopeCipherSpec,
     val keySlots: List<EnvelopeKeySlot>,
+    val payload: EnvelopePayloadSpec? = null,
+)
+
+@Serializable
+data class EnvelopePayloadSpec(
+    val format: String,
+    val version: Int,
 )
 
 @Serializable
@@ -156,6 +164,25 @@ object ReplayEnvelopeCodec {
         return out
     }
 
+    fun resolvePayloadFormat(header: EnvelopeHeader): Result<ReplayPayloadFormat> {
+        val fromContentType = ReplayPayloadFormat.fromContentType(header.contentType)
+            ?: return Result.failure(ReplayEnvelopeError.MalformedEnvelope("unsupported content type"))
+        val payload = header.payload
+        if (payload == null) {
+            return if (fromContentType == ReplayPayloadFormat.JSON_V1) {
+                Result.success(ReplayPayloadFormat.JSON_V1)
+            } else {
+                Result.failure(ReplayEnvelopeError.MalformedEnvelope("missing payload for non-JSON content type"))
+            }
+        }
+        val fromPayload = ReplayPayloadFormat.fromWire(payload.format, payload.version)
+            ?: return Result.failure(ReplayEnvelopeError.MalformedEnvelope("unsupported payload format"))
+        if (fromPayload != fromContentType) {
+            return Result.failure(ReplayEnvelopeError.MalformedEnvelope("payload format mismatches contentType"))
+        }
+        return Result.success(fromPayload)
+    }
+
     fun validateHeader(header: EnvelopeHeader): Result<Unit> {
         if (header.envelope != ReplayEnvelopeV1.ENVELOPE_ID) {
             return Result.failure(ReplayEnvelopeError.MalformedEnvelope("unknown envelope id"))
@@ -163,9 +190,7 @@ object ReplayEnvelopeCodec {
         if (header.version != ReplayEnvelopeV1.VERSION) {
             return Result.failure(ReplayEnvelopeError.UnsupportedEnvelopeVersion(header.version))
         }
-        if (header.contentType != ReplayEnvelopeV1.CONTENT_TYPE) {
-            return Result.failure(ReplayEnvelopeError.MalformedEnvelope("unsupported content type"))
-        }
+        resolvePayloadFormat(header).getOrElse { return Result.failure(it) }
         if (header.cipher.name != ReplayEnvelopeV1.CIPHER_NAME ||
             header.cipher.tagBytes != ReplayEnvelopeV1.TAG_BYTES
         ) {

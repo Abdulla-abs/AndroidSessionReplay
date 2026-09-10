@@ -13,6 +13,7 @@ import `fun`.abbas.replay.R
 import `fun`.abbas.replay.demoPortableKeySession
 import `fun`.abbas.replay.recorder.DemoReplayDestination
 import `fun`.abbas.replay.recorder.DemoReplayDestinations
+import `fun`.abbas.replay.recorder.api.ReplayEncoding
 import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import `fun`.abbas.replay.recorder.api.ReplayStartResult
@@ -23,7 +24,8 @@ import java.io.File
 
 /**
  * Performance-only Activity with seeded, configurable View load and churn.
- * Default recording is encrypted; instrumented perf profiles pass `*.replay` for plaintext.
+ * Default Demo recording is encrypted `.replay.enc` (PROTOBUF_V1 inner). Instrumented
+ * profiles that pass `*.replay` keep JSON_V1 for existing JSON decode assertions.
  *
  * Uses process-scoped [SessionReplay]; intent extras re-initialize config in [onCreate]
  * (before [onResume] so lifecycle attach still runs).
@@ -178,6 +180,14 @@ class PerformanceActivity : AppCompatActivity() {
     }
 
     private fun resolveRecorderConfig(): SessionReplayConfig {
+        val fileName = intent.getStringExtra(EXTRA_REPLAY_FILE_NAME)
+        val encoding = when {
+            fileName != null && fileName.endsWith(".replay.pb") -> ReplayEncoding.PROTOBUF_V1
+            fileName != null &&
+                fileName.endsWith(".replay") &&
+                !fileName.endsWith(".replay.enc") -> ReplayEncoding.JSON_V1
+            else -> ReplayEncoding.PROTOBUF_V1
+        }
         return SessionReplayConfig(
             sampleIntervalMs = intent.getLongExtra(EXTRA_SAMPLE_INTERVAL_MS, 100L),
             fullSnapshotIntervalMs = intent.getLongExtra(EXTRA_FULL_SNAPSHOT_INTERVAL_MS, 1_000L),
@@ -185,6 +195,7 @@ class PerformanceActivity : AppCompatActivity() {
             maxFileBytes = intent.getLongExtra(EXTRA_MAX_FILE_BYTES, 32L * 1024L * 1024L),
             queueCapacity = intent.getIntExtra(EXTRA_QUEUE_CAPACITY, 32),
             minFreeDiskBytes = 1L,
+            encoding = encoding,
         )
     }
 
@@ -203,7 +214,7 @@ class PerformanceActivity : AppCompatActivity() {
             intent = intent,
             directory = resolveOutputDirectory(),
             defaultEncryptedFileName = "perf-session.replay.enc",
-            defaultPlaintextFileName = "perf-session.replay",
+            defaultPlaintextFileName = "perf-session.replay.pb",
             keySession = keySession,
             fileNameExtra = EXTRA_REPLAY_FILE_NAME,
         )

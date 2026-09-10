@@ -1,5 +1,6 @@
 package `fun`.abbas.session_replay_player.replay.crypto
 
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.session_replay_player.replay.source.EncryptedReplaySource
 import `fun`.abbas.session_replay_player.replay.source.ReplayContainerDetector
 import `fun`.abbas.session_replay_player.replay.source.ReplayContainerKind
@@ -93,6 +94,67 @@ class ReplayEnvelopeCryptoTest {
     }
 
     @Test
+    fun protobufEncryptedRoundTripViaDecodeDocument() {
+        val pb = javaClass.classLoader
+            .getResource("fixtures/protobuf/v1/minimal.replay.pb")
+            ?.readBytes()
+            ?: return
+        val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+        val dir = createTempDirectory("replay-pb-enc-").toFile()
+        try {
+            val envelope = ReplayEnvelopeEncoder.encrypt(
+                plaintextUtf8 = pb,
+                portableKey = pak,
+                dek = FIXED_DEK,
+                fileId = FIXED_FILE_ID,
+                contentNonce = FIXED_CONTENT_NONCE,
+                portableNonce = FIXED_PORTABLE_NONCE,
+                payloadFormat = ReplayPayloadFormat.PROTOBUF_V1,
+            )
+            val file = File(dir, "minimal.replay.enc")
+            file.writeBytes(envelope)
+            assertEquals(ReplayContainerKind.EncryptedEnvelopeV1, ReplayContainerDetector.detect(file))
+
+            val document = ReplayContainerDetector.decodeDocument(file, portableKey = pak).getOrThrow()
+            assertTrue(document.frames.isNotEmpty())
+
+            // JSON-only readText must reject protobuf payloads.
+            val textFailed = runCatching { EncryptedReplaySource(file, pak).readText() }
+            assertTrue(textFailed.exceptionOrNull() is ReplayEnvelopeError.UnsupportedPayloadRepresentation)
+        } finally {
+            dir.deleteRecursively()
+            pak.destroy()
+        }
+    }
+
+    @Test
+    fun legacyJsonWithoutPayloadFieldStillDecodes() {
+        val pak = ReplayPortableKey.fromBytes(FIXED_PAK).getOrThrow()
+        val dir = createTempDirectory("replay-legacy-enc-").toFile()
+        try {
+            val envelope = ReplayEnvelopeEncoder.encrypt(
+                plaintextUtf8 = PLAINTEXT.toByteArray(Charsets.UTF_8),
+                portableKey = pak,
+                dek = FIXED_DEK,
+                fileId = FIXED_FILE_ID,
+                contentNonce = FIXED_CONTENT_NONCE,
+                portableNonce = FIXED_PORTABLE_NONCE,
+                payloadFormat = ReplayPayloadFormat.JSON_V1,
+                includePayloadField = false,
+            )
+            val file = File(dir, "legacy.replay.enc")
+            file.writeBytes(envelope)
+            val header = ReplayEnvelopeCodec.parse(envelope, envelope.size.toLong()).getOrThrow().header
+            assertEquals(null, header.payload)
+            assertEquals(PLAINTEXT, EncryptedReplaySource(file, pak).readText())
+            assertTrue(ReplayContainerDetector.decodeDocument(file, portableKey = pak).isSuccess)
+        } finally {
+            dir.deleteRecursively()
+            pak.destroy()
+        }
+    }
+
+    @Test
     fun writeSharedFixturesIfRequested() {
         val roots = listOf(
             File("../../fixtures/encryption/v1").canonicalFile,
@@ -111,6 +173,8 @@ class ReplayEnvelopeCryptoTest {
                 fileId = FIXED_FILE_ID,
                 contentNonce = FIXED_CONTENT_NONCE,
                 portableNonce = FIXED_PORTABLE_NONCE,
+                // Keep v1 shared fixtures on the legacy header shape (no payload field).
+                includePayloadField = false,
             )
             val tampered = valid.copyOf().also {
                 it[it.lastIndex - 20] = (it[it.lastIndex - 20].toInt() xor 1).toByte()

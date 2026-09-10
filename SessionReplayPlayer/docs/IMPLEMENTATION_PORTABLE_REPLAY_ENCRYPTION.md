@@ -16,7 +16,9 @@
 - Player：`ReplayContainerDetector`、`EncryptedReplaySource`、Desktop 密钥输入与加密/明文状态
 - JVM 单元测试：Android crypto + Player crypto
 - `ReplayPortableEncryptionInstrumentedTest`：API 28 真机 **10/10 PASSED**（NIO no-replace、final 不覆盖、recovery 竞态、PAK 长期持有、正常/中断/缺 PAK 恢复）
-- CrossProjectFixtureRunner 解密路径：`ReplayContainerDetector.open` + `FixtureReplayInput` + `CrossProjectFixtureRunnerEncryptionTest`
+- CrossProjectFixtureRunner 解密路径：`ReplayContainerDetector.open` / `decodeDocument` + `FixtureReplayInput` + `CrossProjectFixtureRunnerEncryptionTest`
+- **ASRENC01 内层双格式**：JSON Format v1 与 ASRP Protobuf v1（`payload` / `contentType`）；旧 envelope 无 `payload` 时按 JSON
+- 跨项目 fixture：`android-wire-protobuf.replay.enc`（Android Writer → Desktop 打开）
 - Demo 默认 `startEncrypted` + Export PAK / Export replay file；fixture/instrumented 明文入口通过 `EXTRA_PLAINTEXT_RECORDING` / `*.replay` 保留
 - 生产接入章节（本文 §17）
 - Demo release：`FileProvider` + Save as… / Share… 导出私有目录中的 `.replay.enc`（无需 `run-as`）
@@ -167,6 +169,10 @@ offset  size       内容
   "version": 1,
   "fileId": "Base64URL-16-random-bytes",
   "contentType": "application/vnd.android-session-replay+json;version=1",
+  "payload": {
+    "format": "json",
+    "version": 1
+  },
   "cipher": {
     "name": "AES-256-GCM",
     "nonce": "Base64URL-12-random-bytes",
@@ -189,6 +195,8 @@ offset  size       内容
   ]
 }
 ```
+
+Protobuf 内层示例：`contentType` 为 `application/vnd.android-session-replay+protobuf;version=1`，且 `payload.format` 为 `protobuf`。旧文件可省略 `payload`，此时按 JSON 解密。
 
 规则：
 

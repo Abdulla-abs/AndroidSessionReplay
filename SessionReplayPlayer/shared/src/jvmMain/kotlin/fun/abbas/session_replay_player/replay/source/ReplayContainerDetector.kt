@@ -1,9 +1,11 @@
 package `fun`.abbas.session_replay_player.replay.source
 
 import `fun`.abbas.replay.protocol.ProtocolConstants
+import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeError
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayEnvelopeV1
 import `fun`.abbas.session_replay_player.replay.crypto.ReplayPortableKey
+import `fun`.abbas.session_replay_player.replay.crypto.ReplaySecret
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
 import `fun`.abbas.session_replay_player.replay.decoder.ProtoReplayDecoder
 import `fun`.abbas.session_replay_player.replay.decoder.ReplayDecodeError
@@ -82,7 +84,7 @@ object ReplayContainerDetector {
                 EncryptedReplaySource(
                     file = file,
                     portableKey = key,
-                    maxJsonBytes = maxJsonBytes,
+                    maxPayloadBytes = maxJsonBytes,
                 )
             }
             ReplayContainerKind.PlaintextJson ->
@@ -104,8 +106,8 @@ object ReplayContainerDetector {
     /**
      * Opens any supported container and returns a Format v1 [ReplayDocument].
      *
-     * JSON and encrypted envelopes go through [JsonReplayDecoder]; ASRP goes through
-     * [ProtoReplayDecoder]. Both paths share the same Player model + validator.
+     * JSON and encrypted-JSON envelopes go through [JsonReplayDecoder]; ASRP and
+     * encrypted-Protobuf envelopes go through [ProtoReplayDecoder].
      */
     fun decodeDocument(
         file: File,
@@ -134,12 +136,25 @@ object ReplayContainerDetector {
                 val key = portableKey
                     ?: return Result.failure(ReplayEnvelopeError.PortableKeyRequired())
                 try {
-                    val text = EncryptedReplaySource(
+                    val decrypted = EncryptedReplaySource(
                         file = file,
                         portableKey = key,
-                        maxJsonBytes = maxBytes,
-                    ).readText()
-                    JsonReplayDecoder(maxFileBytes = maxBytes).decode(text)
+                        maxPayloadBytes = maxBytes,
+                    ).decrypt()
+                    try {
+                        when (decrypted.format) {
+                            ReplayPayloadFormat.JSON_V1 ->
+                                JsonReplayDecoder(maxFileBytes = maxBytes)
+                                    .decode(String(decrypted.bytes, Charsets.UTF_8))
+                            ReplayPayloadFormat.PROTOBUF_V1 ->
+                                ProtoReplayDecoder.decode(
+                                    bytes = decrypted.bytes,
+                                    maxFileBytes = maxBytes,
+                                )
+                        }
+                    } finally {
+                        ReplaySecret.wipe(decrypted.bytes)
+                    }
                 } catch (error: ReplayEnvelopeError) {
                     Result.failure(error)
                 } catch (error: ReplayDecodeError) {
