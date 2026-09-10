@@ -13,6 +13,11 @@
 - Host JVM finalize 分阶段 profiling（~5 MiB）：写出 ~141ms、单次 streaming integrity ~100ms、双次 promote-like ~197ms；设备 ~14s 主要由低端 I/O/CPU 主导。
 - **关闭 finalize 优化专项**；进入稳定性观察。不跑 15m soak；加密完整 decode→流式校验为独立 P2。
 
+### Tests
+
+- **P1 抗打断覆盖**：Activity background 后录制不崩且 pending 可恢复；`start → stop → release` 时 stop callback 仅一次；Host JVM 明文 recovery 竞态与 atomic promote；API 24–25 `ReplayApi24AtomicPromoteInstrumentedTest`（`@SdkSuppress(maxSdkVersion = 25)`，待低版本设备）。
+- Host `StreamingIntegrityMemoryTest`：相对 heap 对照改为 `fullΔ >= streamingΔ`，避免 GC 回收后双 Δ=0 的误报。
+
 ### Fixed
 
 - Instrumented `ReplayPendingRecoveryInstrumentedTest`：避免在 `onActivity` 主线程 `await` 与主线程 recovery 回调死锁。
@@ -20,6 +25,7 @@
 ### Not changed
 
 - Replay Format v1 与加密 envelope 协议不变；加密路径内层仍完整 decode（后续 `StreamingReplayEnvelopeWriter` / 流式内层校验为 P2）。
+- Recorder 核心状态机未改；本轮仅补验证矩阵。
 
 ## [0.1.2] — 2026-09-09
 

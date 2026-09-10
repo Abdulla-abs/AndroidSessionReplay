@@ -205,6 +205,19 @@ internal interface ReplaySink {
 
 待续：
 
-- **M2 + StreamingV1JsonWriter（已落地）**：录制期 heap 门禁 `<20MiB`；1m streaming finalize ≈3.8s。End heap 仍受 integrity 整文件 decode 影响。
-- 流式完整性校验 / 分段崩溃恢复。
+- **M2 + StreamingV1JsonWriter（已落地）**：录制期 heap 门禁 `<20MiB`；1m streaming finalize ≈3.8s。End heap 已改流式 integrity；finalize 优化专项已关闭。
 - 15 分钟 soak / 10–50 MiB 容量 / 多设备对比。
+- 加密路径完整 decode → 流式内层校验（独立 P2）。
+
+### P1 抗打断验证（2026-09-10）
+
+已补测试矩阵（**未改核心状态机**）：
+
+| 场景 | 覆盖 |
+|------|------|
+| Activity stop / background | `SessionReplayLifecycleInstrumentedTest.backgroundWhileRecording_doesNotCrash_andPendingTempRecovers`（API 28） |
+| `stop → release` 单次 callback | `ReplayRecorderReleaseInstrumentedTest.stopThenRelease_invokesStopCallbackExactlyOnce`（API 28） |
+| 明文 recovery 竞态 / atomic promote | Host JVM `PlaintextRecoveryConcurrencyTest` |
+| API 24–25 Os rename / promote | `ReplayApi24AtomicPromoteInstrumentedTest`（`@SdkSuppress(maxSdkVersion = 25)`；设备可用时再跑） |
+
+既有 recreate / 跨页 / release-while-recording|finalizing / pending recovery instrumented 仍作为回归门槛。

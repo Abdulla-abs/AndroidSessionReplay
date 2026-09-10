@@ -25,13 +25,14 @@
 - 已完成：文件大小、录制时长和磁盘空间限制（见 [IMPLEMENTATION_RECORDING_LIMITS.md](IMPLEMENTATION_RECORDING_LIMITS.md)）。
 - 已完成并真机验证：传统 View 与 Compose 隐私（见 [IMPLEMENTATION_VIEW_PRIVACY.md](IMPLEMENTATION_VIEW_PRIVACY.md)、[IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md](IMPLEMENTATION_COMPOSE_CAPTURE_PRIVACY.md)）。
 - 已完成：ASRENC01 跨设备加密、Player 解密、Demo 默认加密、release APK 人工闭环（见 [IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md](IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)、[IMPLEMENTATION_R8_RELEASE.md](IMPLEMENTATION_R8_RELEASE.md)、根目录 [CHANGELOG.md](../../CHANGELOG.md)）。
-- **非阻塞待办**：API 24–25 `Os.link`/`Os.remove` 的 `moveIfAbsent` 路径补测（当前真机为 API 28）。
+- **非阻塞待办**：API 24–25 `Os.link`/`Os.remove` 的 `moveIfAbsent` / plaintext promote 真机补测（当前真机为 API 28；已用 `@SdkSuppress(maxSdkVersion = 25)` 预留 `ReplayApi24AtomicPromoteInstrumentedTest`，Host JVM 覆盖 NIO 竞态与 recovery）。
 - 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block；阶段 D 性能/内存/丢帧；服务器上传与数据生命周期。
 - **稳定性观察期间**：仅修阻塞缺陷与文档；不扩展加密链路、不提升 Format 主版本、不开新功能专项。
 - **观察结束后优先候选**：真实设备性能/内存/丢帧专项；或（产品需要时）服务器上传与数据生命周期设计。
 - **新增优先级决策（2026-09-09）**：后续特性按 P0 SDK 化、P1 抗打断、P2 二进制格式、P3 Dialog/Popup、多 Window、P4 实时流媒体执行。详细实施方案见 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md)。
 - **M1 已收尾并发布（2026-09-09）**：Demo/`PerformanceActivity` 切 `SessionReplay`；instrumented 迁公开 API；`DefaultReplayRecorder` `internal`；生命周期 recreate/跨页测试；consumer R8 修正为 `ReplayComposeModifiersKt`；Dokka 2.2.0 与 GPG 签名完成；SDK `0.1.2` 已发布到 Maven Central。见 SDK 文档 §11。下一步为稳定性观察后的真实性能专项。
-- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过。
+- **P1 抗打断测试矩阵（2026-09-10）**：Activity background + pending recovery；`stop → release` 单次 callback；明文 recovery 竞态 / atomic promote（JVM）；API 24–25 instrumented 预留。未改核心状态机。见 SDK 文档 §11。
+- 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过；抗打断 lifecycle/release instrumented（API 28）已通过。
 
 ## 3. 产品边界
 
