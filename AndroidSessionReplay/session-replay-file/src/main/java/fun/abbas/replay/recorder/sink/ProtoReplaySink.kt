@@ -15,6 +15,7 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
 import `fun`.abbas.replay.recorder.writer.protobuf.ProtoDocumentMapper
+import `fun`.abbas.replay.recorder.writer.protobuf.ProtoResourceDeduper
 import `fun`.abbas.replay.recorder.writer.protobuf.toProto
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -54,6 +55,8 @@ class ProtoReplaySink(
     private var hasFullSnapshotFlag = false
     private var hasRecordingStoppedFlag = false
     private var bytesWritten = 0L
+    private val resourceBytesByHash = HashMap<String, ByteArray>()
+    private val writtenResourceIds = HashSet<String>()
 
     override val frameCount: Int get() = committedFrameCount
     override val eventCount: Int get() = committedEventCount
@@ -82,7 +85,11 @@ class ProtoReplaySink(
 
         val fos = FileOutputStream(temp)
         val bos = BufferedOutputStream(fos, 64 * 1024)
-        val chunkWriter = ProtoChunkWriter(bos)
+        val chunkWriter = ProtoChunkWriter(
+            output = bos,
+            compressPayloads = true,
+            writeFooterTrailer = true,
+        )
         chunkWriter.writeHeader(header.toProto(runId = runId))
         bos.flush()
 
@@ -292,13 +299,35 @@ class ProtoReplaySink(
 
     private fun appendResource(resource: ReplayResource, reserveHeadroom: Boolean): BudgetAppendResult {
         val activeBudget = budget ?: return BudgetAppendResult.WouldExceed(0, 0, maxFileBytes)
-        val result = activeBudget.tryAppendResource(resource, reserveHeadroom = reserveHeadroom)
-        if (result !is BudgetAppendResult.Accepted) return result
+        val plan = ProtoResourceDeduper.planWrite(
+            resource,
+            resourceBytesByHash,
+            writtenResourceIds,
+        )
+        if (plan is ProtoResourceDeduper.WritePlan.Skip) {
+            return BudgetAppendResult.Accepted(estimatedDocumentBytes)
+        }
+        val toWrite = when (plan) {
+            is ProtoResourceDeduper.WritePlan.Full -> plan.resource
+            is ProtoResourceDeduper.WritePlan.Alias -> plan.resource
+            ProtoResourceDeduper.WritePlan.Skip -> return BudgetAppendResult.Accepted(estimatedDocumentBytes)
+        }
+        val result = activeBudget.tryAppendResource(toWrite, reserveHeadroom = reserveHeadroom)
+        if (result !is BudgetAppendResult.Accepted) {
+            // Roll back dedupe bookkeeping when budget rejects the append.
+            writtenResourceIds.remove(resource.id)
+            if (plan is ProtoResourceDeduper.WritePlan.Full) {
+                toWrite.sha256?.let { resourceBytesByHash.remove(it.lowercase()) }
+            }
+            return result
+        }
         writeChunk(
             type = ChunkType.RESOURCE,
-            payload = resource.toProto().toByteArray(),
+            payload = toWrite.toProto().toByteArray(),
             firstTs = 0L,
             lastTs = 0L,
+            resourceKey = toWrite.sha256
+                ?: ProtoResourceDeduper.contentSha256Hex(toWrite),
         )
         return BudgetAppendResult.Accepted(estimatedDocumentBytes)
     }
@@ -308,6 +337,7 @@ class ProtoReplaySink(
         payload: ByteArray,
         firstTs: Long,
         lastTs: Long,
+        resourceKey: String? = null,
     ): Boolean {
         val chunkWriter = writer
         if (chunkWriter == null) {
@@ -315,7 +345,7 @@ class ProtoReplaySink(
             return false
         }
         return try {
-            chunkWriter.writeChunk(type, payload, firstTs, lastTs)
+            chunkWriter.writeChunk(type, payload, firstTs, lastTs, resourceKey = resourceKey)
             bytesWritten = output.tempFile.length()
             true
         } catch (error: Exception) {

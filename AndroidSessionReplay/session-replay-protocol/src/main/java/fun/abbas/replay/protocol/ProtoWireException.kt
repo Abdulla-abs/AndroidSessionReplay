@@ -21,6 +21,11 @@ sealed class ProtoWireException(
         val maxBytes: Int,
     ) : ProtoWireException("record length $length exceeds max $maxBytes")
 
+    class OversizedPayload(
+        val length: Int,
+        val maxBytes: Int,
+    ) : ProtoWireException("uncompressed payload length $length exceeds max $maxBytes")
+
     class InvalidLength(
         val length: Int,
     ) : ProtoWireException("invalid record length $length")

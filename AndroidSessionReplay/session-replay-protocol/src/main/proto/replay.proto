@@ -33,6 +33,11 @@ enum ChunkType {
   FOOTER = 7;
 }
 
+enum Compression {
+  COMPRESSION_NONE = 0;
+  GZIP = 1;
+}
+
 // Length-prefixed on the wire; crc32 covers payload bytes as stored (compressed if enabled).
 message ReplayChunk {
   ChunkType type = 1;
@@ -41,6 +46,12 @@ message ReplayChunk {
   uint64 last_timestamp_ms = 4;
   bytes payload = 5;
   uint32 crc32 = 6;
+  // Optional; absent / NONE means payload is stored uncompressed (protocol v1 compatible).
+  Compression compression = 7;
+  // Required when compression != NONE; logical uncompressed payload size in bytes.
+  uint32 uncompressed_size = 8;
+  // Optional content key for RESOURCE chunks (e.g. sha256 hex); unused by v1 readers.
+  string resource_key = 9;
 }
 
 message ReplayFooter {

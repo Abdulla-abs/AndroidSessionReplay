@@ -624,4 +624,9 @@ assertEquals(
   - Android file：`ProtoPendingRecoveryTest` / `ProtoAtomicPromoteTest` / `ProtoReplayIntegrityCheckerTest`（`.replay.pb.tmp`、缺 Footer、不覆盖有效 final、幂等恢复）；
   - Player：`ProtoCorruptionAndSizeTest`（损坏映射、文件/流/Chunk 超限、Android→Desktop 跨端回归）。
 - **默认输出**：仍为 `.replay` JSON v1，直至显式开启 `PROTOBUF_V1`。
-- **下一步**：第二阶段 — Chunk gzip、资源 SHA 去重、随机定位优化（验收通过后再做）。
+- **已落地（M3 第二阶段）**：
+  - JSON/Protobuf size baseline：`ReplaySizeBenchmarkTest` → `build/performance-summaries/replay-size-baseline.json`；
+  - 可选 gzip Chunk payload（`Compression` / `uncompressed_size`；CRC 覆盖压缩后字节；启用压缩时 `protocol_version=2`）；
+  - 资源 SHA-256 文件级去重（Full + Alias 元数据块，Reader 按 hash 回填；`data=null` 且 `byteSize=0` 仍合法）；
+  - Footer 尾部 `ASRF` trailer + `ProtoRandomAccessReader.seekTo`；
+  - 测试：`ChunkPayloadCodecTest` / `ProtoResourceDeduplicationTest` / `ProtoRandomAccessReaderTest`。

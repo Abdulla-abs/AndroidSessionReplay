@@ -236,6 +236,17 @@ class ProtoCorruptionAndSizeTest {
 
         val bodies = ArrayList<ByteArray>()
         while (true) {
+            if (input.available() <= 0) break
+            // Optional ASRF trailer is not a content/footer chunk record.
+            if (input.available() == ProtocolConstants.FOOTER_TRAILER_BYTES) {
+                val trailer = ByteArray(ProtocolConstants.FOOTER_TRAILER_BYTES)
+                input.readFully(trailer)
+                val trailerMagic = trailer.copyOfRange(4, 8)
+                if (trailerMagic.contentEquals(ProtocolConstants.FOOTER_TRAILER_MAGIC_BYTES)) {
+                    break
+                }
+                error("expected ASRF trailer, got unexpected trailing 8 bytes")
+            }
             val len = try {
                 input.readInt()
             } catch (_: java.io.EOFException) {

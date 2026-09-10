@@ -27,10 +27,19 @@ object ProtoFramedDocumentCodec {
         output: OutputStream,
         runId: String = "",
         maxChunkBytes: Int = ProtocolConstants.MAX_CHUNK_BYTES,
+        compressPayloads: Boolean = true,
+        writeFooterTrailer: Boolean = true,
     ) {
         val parts = ProtoDocumentMapper.toProtoParts(document, runId = runId)
-        ProtoChunkWriter(output, maxChunkBytes = maxChunkBytes).use { writer ->
+        ProtoChunkWriter(
+            output = output,
+            maxChunkBytes = maxChunkBytes,
+            compressPayloads = compressPayloads,
+            writeFooterTrailer = writeFooterTrailer,
+        ).use { writer ->
             writer.writeHeader(parts.header)
+            val seenResourceHashes = HashMap<String, ByteArray>()
+            val writtenResourceIds = HashSet<String>()
             for (frame in document.frames) {
                 writer.writeChunk(
                     type = ProtoDocumentMapper.chunkTypeFor(frame),
@@ -48,12 +57,32 @@ object ProtoFramedDocumentCodec {
                 )
             }
             for (resource in document.resources) {
-                writer.writeChunk(
-                    type = ChunkType.RESOURCE,
-                    payload = resource.toProto().toByteArray(),
-                    firstTimestampMs = 0L,
-                    lastTimestampMs = 0L,
-                )
+                when (
+                    val plan = ProtoResourceDeduper.planWrite(
+                        resource,
+                        seenResourceHashes,
+                        writtenResourceIds,
+                    )
+                ) {
+                    is ProtoResourceDeduper.WritePlan.Skip -> Unit
+                    is ProtoResourceDeduper.WritePlan.Full,
+                    is ProtoResourceDeduper.WritePlan.Alias,
+                    -> {
+                        val toWrite = when (plan) {
+                            is ProtoResourceDeduper.WritePlan.Full -> plan.resource
+                            is ProtoResourceDeduper.WritePlan.Alias -> plan.resource
+                            ProtoResourceDeduper.WritePlan.Skip -> error("unreachable")
+                        }
+                        writer.writeChunk(
+                            type = ChunkType.RESOURCE,
+                            payload = toWrite.toProto().toByteArray(),
+                            firstTimestampMs = 0L,
+                            lastTimestampMs = 0L,
+                            resourceKey = toWrite.sha256
+                                ?: ProtoResourceDeduper.contentSha256Hex(toWrite),
+                        )
+                    }
+                }
             }
             writer.finish()
         }
@@ -78,16 +107,22 @@ object ProtoFramedDocumentCodec {
             val frames = ArrayList<ReplayFrame>()
             val events = ArrayList<ReplayEvent>()
             val resources = ArrayList<ReplayResource>()
+            val resourcesByHash = HashMap<String, ReplayResource>()
             for (chunk in container.chunks) {
+                val payload = reader.decodePayload(chunk)
                 when (chunk.type) {
                     ChunkType.FULL_SNAPSHOT,
                     ChunkType.DIFF_FRAME,
                     ChunkType.SCREENSHOT_FRAME,
-                    -> frames.add(ReplayFramePayload.parseFrom(chunk.payload).toModel())
+                    -> frames.add(ReplayFramePayload.parseFrom(payload).toModel())
                     ChunkType.EVENT ->
-                        events.add(ReplayEventPayload.parseFrom(chunk.payload).toModel())
-                    ChunkType.RESOURCE ->
-                        resources.add(ReplayResourcePayload.parseFrom(chunk.payload).toModel())
+                        events.add(ReplayEventPayload.parseFrom(payload).toModel())
+                    ChunkType.RESOURCE -> {
+                        val resource = ReplayResourcePayload.parseFrom(payload).toModel()
+                        resources.add(
+                            ProtoResourceDeduper.verifyAndIndex(resource, resourcesByHash),
+                        )
+                    }
                     ChunkType.METADATA,
                     ChunkType.FOOTER,
                     ChunkType.CHUNK_TYPE_UNSPECIFIED,

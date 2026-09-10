@@ -1,6 +1,7 @@
 package `fun`.abbas.replay.protocol
 
 import `fun`.abbas.replay.protocol.v1.ChunkType
+import `fun`.abbas.replay.protocol.v1.Compression
 import `fun`.abbas.replay.protocol.v1.ReplayChunk
 import `fun`.abbas.replay.protocol.v1.ReplayContainerHeader
 import `fun`.abbas.replay.protocol.v1.ReplayFooter
@@ -16,6 +17,7 @@ import java.util.zip.CRC32
  *
  * ```
  * magic | headerLen | header | (chunkLen | ReplayChunk)* | (footer as ChunkType.FOOTER)
+ * [| footerRecordLen | ASRF]   // optional trailer when [writeFooterTrailer] is true
  * ```
  *
  * Does not close the underlying [output]; call [finish] then [close] (flush only).
@@ -23,6 +25,8 @@ import java.util.zip.CRC32
 class ProtoChunkWriter(
     output: OutputStream,
     private val maxChunkBytes: Int = ProtocolConstants.MAX_CHUNK_BYTES,
+    private val compressPayloads: Boolean = false,
+    private val writeFooterTrailer: Boolean = false,
 ) : Closeable, Flushable {
     private val data = DataOutputStream(output)
     private var sequence = 0L
@@ -55,8 +59,21 @@ class ProtoChunkWriter(
             "header version must be ${ProtocolConstants.VERSION}"
         }
 
+        val effective = if (compressPayloads &&
+            header.protocolVersion < ProtocolConstants.PROTOCOL_VERSION_WITH_COMPRESSION
+        ) {
+            header.toBuilder()
+                .setProtocolVersion(ProtocolConstants.PROTOCOL_VERSION_WITH_COMPRESSION)
+                .build()
+        } else {
+            header
+        }
+        require(effective.protocolVersion in 1..ProtocolConstants.MAX_PROTOCOL_VERSION) {
+            "unsupported protocol_version ${effective.protocolVersion}"
+        }
+
         data.write(ProtocolConstants.MAGIC_BYTES)
-        val bytes = header.toByteArray()
+        val bytes = effective.toByteArray()
         writeLengthPrefixed(bytes)
         digest.update(ProtocolConstants.MAGIC_BYTES)
         digest.update(ProtoWireFraming.intToBytes(bytes.size))
@@ -65,13 +82,15 @@ class ProtoChunkWriter(
     }
 
     /**
-     * Appends a content chunk. [payload] CRC is computed over these bytes as stored.
+     * Appends a content chunk. Logical [payload] may be gzip-compressed when enabled;
+     * CRC is always over the stored bytes.
      */
     fun writeChunk(
         type: ChunkType,
         payload: ByteArray,
         firstTimestampMs: Long,
         lastTimestampMs: Long,
+        resourceKey: String? = null,
     ): ReplayChunk {
         checkWritable()
         check(headerWritten) { "header must be written first" }
@@ -82,37 +101,21 @@ class ProtoChunkWriter(
             "invalid timestamp range"
         }
 
-        val crc = crc32(payload)
-        val chunk = ReplayChunk.newBuilder()
+        val encodedPayload = ChunkPayloadCodec.encode(payload, compress = compressPayloads)
+        val chunkBuilder = ReplayChunk.newBuilder()
             .setType(type)
             .setSequence(sequence++)
             .setFirstTimestampMs(firstTimestampMs)
             .setLastTimestampMs(lastTimestampMs)
-            .setPayload(ByteString.copyFrom(payload))
-            .setCrc32(crc)
-            .build()
-
-        val fileOffset = data.size().toLong()
-        val encoded = chunk.toByteArray()
-        writeLengthPrefixed(encoded)
-        digest.update(ProtoWireFraming.intToBytes(encoded.size))
-        digest.update(encoded)
-
-        chunkCount++
-        if (type == ChunkType.FULL_SNAPSHOT) {
-            fullSnapshotCount++
+            .setPayload(ByteString.copyFrom(encodedPayload.bytes))
+            .setCompression(encodedPayload.compression)
+            .setUncompressedSize(encodedPayload.uncompressedSize)
+            .setCrc32(crc32(encodedPayload.bytes))
+        if (!resourceKey.isNullOrEmpty()) {
+            chunkBuilder.setResourceKey(resourceKey)
         }
-        this.firstTimestampMs = this.firstTimestampMs ?: firstTimestampMs
-        this.lastTimestampMs = lastTimestampMs
-        index.add(
-            IndexedChunk(
-                sequence = chunk.sequence,
-                type = type,
-                timestampMs = firstTimestampMs,
-                fileOffset = fileOffset,
-                encodedLength = encoded.size.toLong() + 4L,
-            ),
-        )
+        val chunk = chunkBuilder.build()
+        appendEncodedChunk(chunk, type, firstTimestampMs)
         return chunk
     }
 
@@ -125,27 +128,8 @@ class ProtoChunkWriter(
         require(chunk.crc32 == expectedCrc) {
             "chunk CRC mismatch for sequence=${chunk.sequence}"
         }
-        val fileOffset = data.size().toLong()
-        val encoded = chunk.toByteArray()
-        writeLengthPrefixed(encoded)
-        digest.update(ProtoWireFraming.intToBytes(encoded.size))
-        digest.update(encoded)
+        appendEncodedChunk(chunk, chunk.type, chunk.firstTimestampMs)
         sequence = maxOf(sequence, chunk.sequence + 1L)
-        chunkCount++
-        if (chunk.type == ChunkType.FULL_SNAPSHOT) {
-            fullSnapshotCount++
-        }
-        firstTimestampMs = firstTimestampMs ?: chunk.firstTimestampMs
-        lastTimestampMs = chunk.lastTimestampMs
-        index.add(
-            IndexedChunk(
-                sequence = chunk.sequence,
-                type = chunk.type,
-                timestampMs = chunk.firstTimestampMs,
-                fileOffset = fileOffset,
-                encodedLength = encoded.size.toLong() + 4L,
-            ),
-        )
     }
 
     /**
@@ -179,16 +163,27 @@ class ProtoChunkWriter(
             .setSha256(ByteString.copyFrom(digest.digest()))
             .build()
 
+        val footerPayload = footer.toByteArray()
         val footerChunk = ReplayChunk.newBuilder()
             .setType(ChunkType.FOOTER)
             .setSequence(sequence++)
             .setFirstTimestampMs(lastTimestampMs ?: 0L)
             .setLastTimestampMs(lastTimestampMs ?: 0L)
-            .setPayload(footer.toByteString())
-            .setCrc32(crc32(footer.toByteArray()))
+            .setPayload(ByteString.copyFrom(footerPayload))
+            .setCompression(Compression.COMPRESSION_NONE)
+            .setUncompressedSize(footerPayload.size)
+            .setCrc32(crc32(footerPayload))
             .build()
 
-        writeLengthPrefixed(footerChunk.toByteArray())
+        val encodedFooter = footerChunk.toByteArray()
+        writeLengthPrefixed(encodedFooter)
+
+        if (writeFooterTrailer) {
+            val footerRecordLength = encodedFooter.size + 4
+            data.writeInt(footerRecordLength)
+            data.write(ProtocolConstants.FOOTER_TRAILER_MAGIC_BYTES)
+        }
+
         finished = true
         data.flush()
         return footer
@@ -205,6 +200,34 @@ class ProtoChunkWriter(
             data.flush()
             closed = true
         }
+    }
+
+    private fun appendEncodedChunk(
+        chunk: ReplayChunk,
+        type: ChunkType,
+        firstTimestampMs: Long,
+    ) {
+        val fileOffset = data.size().toLong()
+        val encoded = chunk.toByteArray()
+        writeLengthPrefixed(encoded)
+        digest.update(ProtoWireFraming.intToBytes(encoded.size))
+        digest.update(encoded)
+
+        chunkCount++
+        if (type == ChunkType.FULL_SNAPSHOT) {
+            fullSnapshotCount++
+        }
+        this.firstTimestampMs = this.firstTimestampMs ?: firstTimestampMs
+        this.lastTimestampMs = chunk.lastTimestampMs
+        index.add(
+            IndexedChunk(
+                sequence = chunk.sequence,
+                type = type,
+                timestampMs = firstTimestampMs,
+                fileOffset = fileOffset,
+                encodedLength = encoded.size.toLong() + 4L,
+            ),
+        )
     }
 
     private fun checkWritable() {

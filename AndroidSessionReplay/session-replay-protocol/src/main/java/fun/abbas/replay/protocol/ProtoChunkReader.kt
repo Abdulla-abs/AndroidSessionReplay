@@ -9,7 +9,6 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.security.MessageDigest
-import java.util.zip.CRC32
 
 /**
  * Streaming reader for ASRP length-prefixed containers.
@@ -18,12 +17,15 @@ import java.util.zip.CRC32
  * Corrupt CRC: throws [ProtoWireException.CorruptCrc] (reject the file).
  * Oversized length prefix: throws [ProtoWireException.OversizedRecord].
  * When a FOOTER is present, container SHA-256 (magic+header+content chunks) is verified.
+ *
+ * Optional footer trailer (`footerRecordLen` + `ASRF`) is ignored by sequential reads.
  */
 class ProtoChunkReader(
     input: InputStream,
     private val maxChunkBytes: Int = ProtocolConstants.MAX_CHUNK_BYTES,
     private val verifyCrc: Boolean = true,
     private val verifyContainerSha256: Boolean = true,
+    private val maxUncompressedBytes: Int = ProtocolConstants.MAX_UNCOMPRESSED_CHUNK_BYTES,
 ) : Closeable {
     private val data = DataInputStream(input)
     private var header: ReplayContainerHeader? = null
@@ -66,6 +68,11 @@ class ProtoChunkReader(
         if (parsed.getVersion() != ProtocolConstants.VERSION) {
             throw ProtoWireException.InvalidHeader(
                 "unsupported version ${parsed.getVersion()}",
+            )
+        }
+        if (parsed.protocolVersion !in 1..ProtocolConstants.MAX_PROTOCOL_VERSION) {
+            throw ProtoWireException.InvalidHeader(
+                "unsupported protocol_version ${parsed.protocolVersion}",
             )
         }
         header = parsed
@@ -128,6 +135,23 @@ class ProtoChunkReader(
         return ProtoContainer(header = header, chunks = chunks, footer = footer)
     }
 
+    /**
+     * Verifies CRC (optional) and returns the logical (decompressed) payload.
+     */
+    fun decodePayload(chunk: ReplayChunk): ByteArray =
+        ChunkPayloadCodec.decodePayload(
+            chunk = chunk,
+            verifyCrc = verifyCrc,
+            maxUncompressedBytes = maxUncompressedBytes,
+        )
+
+    fun decode(chunk: ReplayChunk): ChunkPayloadCodec.DecodedReplayChunk =
+        ChunkPayloadCodec.decode(
+            chunk = chunk,
+            verifyCrc = verifyCrc,
+            maxUncompressedBytes = maxUncompressedBytes,
+        )
+
     override fun close() {
         if (!closed) {
             closed = true
@@ -140,16 +164,21 @@ class ProtoChunkReader(
         digest.update(ProtoWireFraming.intToBytes(body.size))
         digest.update(body)
         if (verifyCrc) {
-            verifyChunkCrc(chunk)
+            ChunkPayloadCodec.verifyCrc(chunk)
         }
     }
 
     private fun acceptFooter(chunk: ReplayChunk): ReplayFooter {
         if (verifyCrc) {
-            verifyChunkCrc(chunk)
+            ChunkPayloadCodec.verifyCrc(chunk)
         }
+        val footerBytes = ChunkPayloadCodec.decodePayload(
+            chunk = chunk,
+            verifyCrc = false,
+            maxUncompressedBytes = maxUncompressedBytes,
+        )
         val footer = try {
-            ReplayFooter.parseFrom(chunk.payload)
+            ReplayFooter.parseFrom(footerBytes)
         } catch (error: Exception) {
             throw ProtoWireException.InvalidChunk("failed to parse footer payload", error)
         }
@@ -185,17 +214,6 @@ class ProtoChunkReader(
             throw ProtoWireException.InvalidChunk("failed to parse ReplayChunk", error)
         }
 
-    private fun verifyChunkCrc(chunk: ReplayChunk) {
-        val actual = CRC32().apply { update(chunk.payload.toByteArray()) }.value.toInt()
-        if (actual != chunk.crc32) {
-            throw ProtoWireException.CorruptCrc(
-                sequence = chunk.sequence,
-                expected = chunk.crc32,
-                actual = actual,
-            )
-        }
-    }
-
     /**
      * @return null on clean EOF before the next record (including after a partial length that
      * cannot be completed — treated as truncated trailing chunk and dropped).
@@ -211,6 +229,8 @@ class ProtoChunkReader(
             throw ProtoWireException.InvalidLength(length)
         }
         if (length > maxChunkBytes) {
+            // Trailer's trailing magic can look like a length if we over-read; treat
+            // oversized as corrupt unless this is clearly past content (caller stops at FOOTER).
             throw ProtoWireException.OversizedRecord(length, maxChunkBytes)
         }
 

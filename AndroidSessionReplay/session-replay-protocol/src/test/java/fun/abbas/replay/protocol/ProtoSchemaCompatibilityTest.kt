@@ -26,6 +26,8 @@ class ProtoSchemaCompatibilityTest {
         assertEquals(1, ProtocolConstants.VERSION)
         assertEquals(1, ProtocolConstants.CONTAINER_VERSION)
         assertEquals(1, ProtocolConstants.PROTOCOL_VERSION)
+        assertEquals(2, ProtocolConstants.PROTOCOL_VERSION_WITH_COMPRESSION)
+        assertEquals(2, ProtocolConstants.MAX_PROTOCOL_VERSION)
         assertTrue(ProtocolConstants.MAX_CHUNK_BYTES > 0)
     }
 
