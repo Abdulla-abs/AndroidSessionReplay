@@ -629,4 +629,6 @@ assertEquals(
   - 可选 gzip Chunk payload（`Compression` / `uncompressed_size`；CRC 覆盖压缩后字节；启用压缩时 `protocol_version=2`）；
   - 资源 SHA-256 文件级去重（Full + Alias 元数据块，Reader 按 hash 回填；`data=null` 且 `byteSize=0` 仍合法）；
   - Footer 尾部 `ASRF` trailer + `ProtoRandomAccessReader.seekTo`；
+  - 随机定位完整性：首次 `readFooterIndex`/`seekTo` 校验 container SHA-256，并核对 index↔Chunk（offset / encodedLength / sequence / type / timestamp）；
   - 测试：`ChunkPayloadCodecTest` / `ProtoResourceDeduplicationTest` / `ProtoRandomAccessReaderTest`。
+- **状态**：M3 第二阶段完成（gzip / 去重 / 随机定位含完整性校验）。

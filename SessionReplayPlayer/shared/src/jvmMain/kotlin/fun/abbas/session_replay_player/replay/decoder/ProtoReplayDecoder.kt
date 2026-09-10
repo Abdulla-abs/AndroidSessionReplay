@@ -89,6 +89,10 @@ object ProtoReplayDecoder {
         )
     }
 
+    /**
+     * Decodes an ASRP stream. Cumulative reads are bounded by [maxFileBytes] via an
+     * internal counting stream (same limit as the File / ByteArray overloads).
+     */
     fun decode(
         input: InputStream,
         maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
