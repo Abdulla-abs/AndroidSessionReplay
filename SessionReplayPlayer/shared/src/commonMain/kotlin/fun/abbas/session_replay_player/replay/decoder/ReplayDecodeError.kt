@@ -8,6 +8,13 @@ sealed class ReplayDecodeError(message: String) : Exception(message) {
         }
     }
 
+    class InvalidProtobuf(message: String, cause: Throwable? = null) :
+        ReplayDecodeError(message) {
+        init {
+            if (cause != null) initCause(cause)
+        }
+    }
+
     class UnsupportedFormat(val format: String) :
         ReplayDecodeError("Unsupported format: $format")
 

@@ -111,11 +111,11 @@ SessionReplayPlayer :shared/jvmMain ──> 同一 :session-replay-protocol（pr
 在实现 `ProtoReplayDecoder` / UI 接入之前，必须先具备 §3.1 的依赖路径。推荐顺序：
 
 1. 抽取跨端 protocol artifact（已完成：纯 JVM `:session-replay-protocol`）；
-2. Player `shared/jvmMain` 依赖该 artifact（已接线；decoder 尚未落地）；
-3. 实现 `jvmMain/.../replay/decoder/ProtoReplayDecoder.kt`；
-4. `ReplayContainerDetector` 识别 `ASRP`；
-5. JSON / Protobuf 语义等价测试；
-6. 最后接入 Desktop 文件选择器与 UI。
+2. Player `shared/jvmMain` 依赖该 artifact（已接线）；
+3. 实现 `jvmMain/.../replay/decoder/ProtoReplayDecoder.kt`（已完成）；
+4. `ReplayContainerDetector` 识别 `ASRP`（已完成）；
+5. JSON / Protobuf 语义等价测试（已完成）；
+6. Desktop 文件选择器与 UI（已完成：`.replay.pb` + `DocumentSelected`）。
 
 `ReplayDecoder` 若在 `commonMain`，不要把 Protobuf 解码塞进 common；在 JVM 文件源层解码后，把 `ReplayDocument` 交给 commonMain。
 ## 4. 文件布局
@@ -610,9 +610,14 @@ assertEquals(
 
 ## 16. 状态
 
-- **状态**：实施中。
+- **状态**：实施中（Player decoder 已接入）。
 - **已落地（提交 1–4）**：protocol schema、Document↔Proto 映射、framed chunk IO、`ProtoReplaySink`（默认仍 `JSON_V1`）。
 - **完整性补强（审查 P1）**：container SHA-256；Footer CRC 统一校验；decode 走 `ReplayWriterValidator`。
-- **已落地（提交 5 前置）**：`:session-replay-protocol` 改为纯 JVM；Player `settings` `projectDir` 共用同一目录；`:shared` `jvmMain` 已依赖 protocol。**尚未**实现 `ProtoReplayDecoder` / `ASRP` 检测 / Desktop UI。
-- **默认输出**：仍为 `.replay` JSON v1，直至显式开启 `PROTOBUF_V1` 且 Player 已合并解码器。
-- **下一步**：§3.2 步骤 3–6 — `ProtoReplayDecoder`、`ReplayContainerDetector` 识别 `ASRP`、语义等价测试，最后接 UI。
+- **已落地（提交 5 前置）**：`:session-replay-protocol` 改为纯 JVM；Player `settings` `projectDir` 共用同一目录；`:shared` `jvmMain` 已依赖 protocol。
+- **已落地（§3.2 步骤 3–6）**：
+  - `ProtoReplayDecoder` / `ProtoReplayMapper`（`shared/jvmMain`）；
+  - `ReplayContainerDetector` 识别 `ASRP` → `PlaintextProtobuf`，并提供 `decodeDocument`；
+  - Desktop 文件选择器支持 `.replay.pb`，UI 经 `PlayerAction.DocumentSelected` 加载；
+  - JSON/Protobuf 语义等价测试 + Android `ProtoFramedDocumentCodec` 跨工程 fixture（`android-codec-sample.replay.pb`）。
+- **默认输出**：仍为 `.replay` JSON v1，直至显式开启 `PROTOBUF_V1`。
+- **下一步**：M3 提交 7 — migration / corruption / recovery / size 测试补强；第二阶段再做 Chunk gzip、资源去重、随机定位优化。

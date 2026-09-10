@@ -104,6 +104,30 @@ fun ReplayPlayerScreen(
                                 },
                             )
                         }
+                        ReplayContainerKind.PlaintextProtobuf -> {
+                            val documentResult = withContext(Dispatchers.IO) {
+                                ReplayContainerDetector.decodeDocument(picked.file)
+                            }
+                            documentResult.fold(
+                                onSuccess = { document ->
+                                    viewModel.onAction(
+                                        PlayerAction.DocumentSelected(
+                                            sourceName = picked.name,
+                                            document = document,
+                                            protection = ReplayFileProtection.Unencrypted,
+                                        ),
+                                    )
+                                },
+                                onFailure = { error ->
+                                    if (error is CancellationException) throw error
+                                    val message = when (error) {
+                                        is ReplayDecodeError -> ReplayCore.mapErrorMessage(error)
+                                        else -> "Failed to read protobuf replay: ${error.message ?: "unknown error"}"
+                                    }
+                                    viewModel.onAction(PlayerAction.LoadFailed(message = message))
+                                },
+                            )
+                        }
                         is ReplayContainerKind.Unknown -> {
                             viewModel.onAction(
                                 PlayerAction.LoadFailed(

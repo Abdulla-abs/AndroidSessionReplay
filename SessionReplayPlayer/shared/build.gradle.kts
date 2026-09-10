@@ -65,7 +65,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         jvmMain.dependencies {
-            // Shared ASRP protocol (pure JVM). Decoder wiring is M3 step 5+.
+            // Shared ASRP protocol (pure JVM); ProtoReplayDecoder lives in jvmMain.
             api(project(":session-replay-protocol"))
         }
     }

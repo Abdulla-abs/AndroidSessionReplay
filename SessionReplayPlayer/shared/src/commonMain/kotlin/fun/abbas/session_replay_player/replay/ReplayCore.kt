@@ -2,6 +2,7 @@ package `fun`.abbas.session_replay_player.replay
 
 import `fun`.abbas.session_replay_player.replay.decoder.JsonReplayDecoder
 import `fun`.abbas.session_replay_player.replay.decoder.ReplayDecodeError
+import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.source.ReplaySource
 import `fun`.abbas.session_replay_player.replay.timeline.FullSnapshotTimeline
 
@@ -30,8 +31,12 @@ object ReplayCore {
             onFailure = { Result.failure(it) },
         )
 
+    fun timelineOf(document: ReplayDocument): Result<FullSnapshotTimeline> =
+        FullSnapshotTimeline.create(document)
+
     fun mapErrorMessage(error: Throwable): String = when (error) {
         is ReplayDecodeError.InvalidJson -> "Invalid replay JSON"
+        is ReplayDecodeError.InvalidProtobuf -> "Invalid protobuf replay"
         is ReplayDecodeError.UnsupportedFormat -> "Unsupported replay format: ${error.format}"
         is ReplayDecodeError.UnsupportedVersion -> "Unsupported replay version: ${error.version}"
         is ReplayDecodeError.InvalidHeader -> "Invalid replay header: ${error.reason}"

@@ -14,9 +14,11 @@ import `fun`.abbas.replay.recorder.writer.model.UpdateNode
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 class ProtoFramedDocumentCodecTest {
 
@@ -29,6 +31,27 @@ class ProtoFramedDocumentCodecTest {
         }
         val restored = ProtoFramedDocumentCodec.decode(ByteArrayInputStream(bytes))
         assertEquals(original, restored)
+    }
+
+    /**
+     * Regenerates the committed Player fixture when explicitly requested:
+     * `-Dwrite.cross.project.pb=true`
+     */
+    @Test
+    fun writeCrossProjectPlayerFixture() {
+        org.junit.Assume.assumeTrue(
+            System.getProperty("write.cross.project.pb") == "true",
+        )
+        val original = sampleDocument()
+        val out = File(
+            "../../SessionReplayPlayer/shared/src/jvmTest/resources/fixtures/protobuf/v1/android-codec-sample.replay.pb",
+        ).canonicalFile
+        out.parentFile?.mkdirs()
+        out.outputStream().use { stream ->
+            ProtoFramedDocumentCodec.encode(original, stream, runId = "android-cross-project")
+        }
+        assertTrue(out.length() > 4L)
+        assertEquals('A'.code.toByte(), out.readBytes()[0])
     }
 
     @Test

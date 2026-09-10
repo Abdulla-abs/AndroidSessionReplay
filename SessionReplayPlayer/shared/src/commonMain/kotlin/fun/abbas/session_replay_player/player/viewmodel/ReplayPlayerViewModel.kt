@@ -15,6 +15,7 @@ import `fun`.abbas.session_replay_player.player.timeline.PlaybackClock
 import `fun`.abbas.session_replay_player.player.unreachableNodeIds
 import `fun`.abbas.session_replay_player.replay.ReplayCore
 import `fun`.abbas.session_replay_player.replay.export.toPrettyJson
+import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 import `fun`.abbas.session_replay_player.replay.model.ReplayResource
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
@@ -64,6 +65,8 @@ class ReplayPlayerViewModel(
                 eventsChannel.send(PlayerEvent.RequestOpenFile)
             }
             is PlayerAction.FileSelected -> loadFile(action.sourceName, action.content, action.protection)
+            is PlayerAction.DocumentSelected ->
+                loadDocument(action.sourceName, action.document, action.protection)
             is PlayerAction.LoadFailed -> failLoad(action.message)
             PlayerAction.Play -> play()
             PlayerAction.Pause -> pause()
@@ -158,6 +161,34 @@ class ReplayPlayerViewModel(
         content: String,
         protection: ReplayFileProtection = ReplayFileProtection.Unencrypted,
     ) {
+        beginLoad(sourceName) { generation ->
+            val result = withContext(loadDispatcher) {
+                when {
+                    content.isBlank() -> Result.failure(IllegalArgumentException("Replay file is empty"))
+                    else -> ReplayCore.timelineOf(content)
+                }
+            }
+            applyTimelineResult(generation, sourceName, protection, result)
+        }
+    }
+
+    private fun loadDocument(
+        sourceName: String,
+        document: ReplayDocument,
+        protection: ReplayFileProtection = ReplayFileProtection.Unencrypted,
+    ) {
+        beginLoad(sourceName) { generation ->
+            val result = withContext(loadDispatcher) {
+                ReplayCore.timelineOf(document)
+            }
+            applyTimelineResult(generation, sourceName, protection, result)
+        }
+    }
+
+    private fun beginLoad(
+        sourceName: String,
+        block: suspend (generation: Long) -> Unit,
+    ) {
         loadJob?.cancel()
         playbackJob?.cancel()
         cancelAllResourceJobs()
@@ -176,87 +207,88 @@ class ReplayPlayerViewModel(
                 showStructuredOverlay = it.showStructuredOverlay,
             )
         }
-
         loadJob = viewModelScope.launch {
-            val result = withContext(loadDispatcher) {
-                when {
-                    content.isBlank() -> Result.failure(IllegalArgumentException("Replay file is empty"))
-                    else -> ReplayCore.timelineOf(content)
-                }
-            }
-            if (generation != loadGeneration) return@launch
-
-            result.fold(
-                onSuccess = { loaded ->
-                    if (generation != loadGeneration) return@fold
-                    timeline = loaded
-                    resourcesById = loaded.resources.associateBy { it.id }
-                    clock.reset(loaded.durationMs)
-                    originMark = monotonic.markNow()
-                    val resolved = loaded.resolveAt(0).getOrNull()
-                    lastStructureRevision = resolved?.structureRevisionMs
-                    val analysis = loaded.buildTimelineAnalysis()
-                    _state.update {
-                        it.copy(
-                            loadState = PlayerLoadState.Ready(
-                                durationMs = loaded.durationMs,
-                                sourceName = sourceName,
-                                screenWidthPx = loaded.header.screenWidthPx,
-                                screenHeightPx = loaded.header.screenHeightPx,
-                                protection = protection,
-                            ),
-                            positionMs = 0,
-                            isPlaying = false,
-                            isCompleted = false,
-                            currentState = resolved?.state,
-                            frameKind = resolved?.frameKind ?: ReplayFrameKind.None,
-                            activeFullSnapshotTimestampMs = resolved?.activeFullSnapshotTimestampMs,
-                            structureRevisionMs = resolved?.structureRevisionMs,
-                            canGoPreviousFrame = loaded.previousFrameTimestamp(0) != null,
-                            canGoNextFrame = loaded.nextFrameTimestamp(0) != null,
-                            events = loaded.events,
-                            timelineMarkers = analysis.markers,
-                            nodeAppearances = analysis.nodeAppearances,
-                            selectedEventIndex = null,
-                            selectedNodeId = null,
-                            unreachableNodeIds = resolved?.state?.unreachableNodeIds().orEmpty(),
-                            resourceStates = emptyMap(),
-                            recoveryWarning = resolved?.recoveryWarning,
-                        )
-                    }
-                    ensureResourcesFor(resolved?.state)
-                },
-                onFailure = { error ->
-                    if (generation != loadGeneration) return@fold
-                    timeline = null
-                    resourcesById = emptyMap()
-                    lastStructureRevision = null
-                    clock.reset(0)
-                    _state.update {
-                        it.copy(
-                            loadState = PlayerLoadState.Failed(mapLoadError(error)),
-                            positionMs = 0,
-                            isPlaying = false,
-                            isCompleted = false,
-                            currentState = null,
-                            frameKind = ReplayFrameKind.None,
-                            activeFullSnapshotTimestampMs = null,
-                            structureRevisionMs = null,
-                            canGoPreviousFrame = false,
-                            canGoNextFrame = false,
-                            events = emptyList(),
-                            timelineMarkers = emptyList(),
-                            nodeAppearances = emptyMap(),
-                            selectedEventIndex = null,
-                            selectedNodeId = null,
-                            unreachableNodeIds = emptyList(),
-                            resourceStates = emptyMap(),
-                            recoveryWarning = null,
-                        )
-                    }
-                },
-            )
+            block(generation)
         }
+    }
+
+    private fun applyTimelineResult(
+        generation: Long,
+        sourceName: String,
+        protection: ReplayFileProtection,
+        result: Result<FullSnapshotTimeline>,
+    ) {
+        if (generation != loadGeneration) return
+        result.fold(
+            onSuccess = { loaded ->
+                if (generation != loadGeneration) return@fold
+                timeline = loaded
+                resourcesById = loaded.resources.associateBy { it.id }
+                clock.reset(loaded.durationMs)
+                originMark = monotonic.markNow()
+                val resolved = loaded.resolveAt(0).getOrNull()
+                lastStructureRevision = resolved?.structureRevisionMs
+                val analysis = loaded.buildTimelineAnalysis()
+                _state.update {
+                    it.copy(
+                        loadState = PlayerLoadState.Ready(
+                            durationMs = loaded.durationMs,
+                            sourceName = sourceName,
+                            screenWidthPx = loaded.header.screenWidthPx,
+                            screenHeightPx = loaded.header.screenHeightPx,
+                            protection = protection,
+                        ),
+                        positionMs = 0,
+                        isPlaying = false,
+                        isCompleted = false,
+                        currentState = resolved?.state,
+                        frameKind = resolved?.frameKind ?: ReplayFrameKind.None,
+                        activeFullSnapshotTimestampMs = resolved?.activeFullSnapshotTimestampMs,
+                        structureRevisionMs = resolved?.structureRevisionMs,
+                        canGoPreviousFrame = loaded.previousFrameTimestamp(0) != null,
+                        canGoNextFrame = loaded.nextFrameTimestamp(0) != null,
+                        events = loaded.events,
+                        timelineMarkers = analysis.markers,
+                        nodeAppearances = analysis.nodeAppearances,
+                        selectedEventIndex = null,
+                        selectedNodeId = null,
+                        unreachableNodeIds = resolved?.state?.unreachableNodeIds().orEmpty(),
+                        resourceStates = emptyMap(),
+                        recoveryWarning = resolved?.recoveryWarning,
+                    )
+                }
+                ensureResourcesFor(resolved?.state)
+            },
+            onFailure = { error ->
+                if (generation != loadGeneration) return@fold
+                timeline = null
+                resourcesById = emptyMap()
+                lastStructureRevision = null
+                clock.reset(0)
+                _state.update {
+                    it.copy(
+                        loadState = PlayerLoadState.Failed(mapLoadError(error)),
+                        positionMs = 0,
+                        isPlaying = false,
+                        isCompleted = false,
+                        currentState = null,
+                        frameKind = ReplayFrameKind.None,
+                        activeFullSnapshotTimestampMs = null,
+                        structureRevisionMs = null,
+                        canGoPreviousFrame = false,
+                        canGoNextFrame = false,
+                        events = emptyList(),
+                        timelineMarkers = emptyList(),
+                        nodeAppearances = emptyMap(),
+                        selectedEventIndex = null,
+                        selectedNodeId = null,
+                        unreachableNodeIds = emptyList(),
+                        resourceStates = emptyMap(),
+                        recoveryWarning = null,
+                    )
+                }
+            },
+        )
     }
 
     private fun play() {

@@ -1,6 +1,7 @@
 package `fun`.abbas.session_replay_player.player.model
 
 import `fun`.abbas.session_replay_player.replay.model.DiffRecoveryWarning
+import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
@@ -90,6 +91,12 @@ sealed interface PlayerAction {
     data class FileSelected(
         val sourceName: String,
         val content: String,
+        val protection: ReplayFileProtection = ReplayFileProtection.Unencrypted,
+    ) : PlayerAction
+    /** Pre-decoded Format v1 document (e.g. from ASRP / `.replay.pb`). */
+    data class DocumentSelected(
+        val sourceName: String,
+        val document: ReplayDocument,
         val protection: ReplayFileProtection = ReplayFileProtection.Unencrypted,
     ) : PlayerAction
     data class LoadFailed(val message: String) : PlayerAction

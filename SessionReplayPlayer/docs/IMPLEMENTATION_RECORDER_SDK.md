@@ -209,7 +209,7 @@ internal interface ReplaySink {
 
 待续：
 
-- **M3 二进制格式（进行中）**：提交 1–4 + protocol 纯 JVM 跨工程共享已落地；Player `ProtoReplayDecoder` 尚未实现（须先具备 `jvmMain`→protocol 依赖，见 BINARY_PROTOBUF §3.2）。默认仍 JSON v1。
+- **M3 二进制格式（进行中）**：提交 1–5 + Player `ProtoReplayDecoder` / `ASRP` 检测 / Desktop `.replay.pb` 打开已落地；默认仍 JSON v1。跨工程 fixture 见 `fixtures/protobuf/v1/`。
 - 15 分钟 soak / 10–50 MiB 容量 / 多设备对比（已明确跳过，不作为默认下一步）。
 - 加密路径完整 decode → 流式内层校验（独立 P2）。
 
