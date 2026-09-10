@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2 — API 19 legacy artifacts
+
+- Added `session-replay-api-legacy`, `session-replay-file-legacy`, and
+  `session-replay-core-legacy` for API 19.
+- Added the View-only `session-replay-legacy-smoke` app and device automation.
+- Legacy recording is plaintext-only. `startEncrypted` returns `Unsupported`
+  and never falls back to plaintext.
+- Added API 19-safe file publication and recovery with `.bak` and
+  `.bak.previous` handling.
+- Validated on Android 4.4.2 / Hi3798MV300H, including force-stop recovery,
+  corrupt temp retention, backup recovery, and idempotent recovery.
+- Modern `session-replay-*` artifacts remain minSdk 24 and unchanged.
+
 ## Unreleased
 
 ### Changed

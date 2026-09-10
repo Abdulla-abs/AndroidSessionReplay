@@ -778,3 +778,19 @@ Full Snapshot + Diff Frame + Events
 - 文件格式：第一版 JSON，稳定后迁移 Protobuf 或自定义二进制
 
 具体阶段、业务特性和验收标准见 [BUSINESS_PLAN.md](BUSINESS_PLAN.md)。
+## API 19 legacy artifacts
+
+The project publishes a separate API 19 legacy line. It supports View capture,
+plaintext replay, integrity checks, and process-death recovery. It does not
+support Compose capture, RecyclerView integration, Android Keystore encryption,
+or portable encrypted replay.
+
+Artifacts for version `0.1.2`:
+
+- `io.github.abdulla-abs:session-replay-api-legacy:0.1.2`
+- `io.github.abdulla-abs:session-replay-file-legacy:0.1.2`
+- `io.github.abdulla-abs:session-replay-core-legacy:0.1.2`
+
+The legacy line was validated on Android 4.4.2 / Hi3798MV300H. See
+`AndroidSessionReplay/docs/API19_COMPATIBILITY.md` for the compatibility and
+recovery contract.

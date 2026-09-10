@@ -1,0 +1,120 @@
+package `fun`.abbas.replay.recorder.capture
+
+import android.view.View
+import android.view.ViewGroup
+import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
+import `fun`.abbas.replay.recorder.writer.model.ReplayNode
+
+/**
+ * Captures a Window decorView hierarchy into v1 Full Snapshot nodes.
+ * Must be called on the main thread.
+ *
+ * Privacy is applied before any node enters the output list: Block emits a
+ * placeholder with empty children; Mask/password never write raw text.
+ */
+class ViewTreeCapture(
+    private val identityMap: ViewIdentityMap,
+    private val privacy: PrivacySanitizer,
+) {
+    fun capture(root: View, screenId: String? = null): CapturedTree {
+        identityMap.pruneDetached(root)
+        val nodes = ArrayList<ReplayNode>()
+        val decorLocation = IntArray(2)
+        root.getLocationOnScreen(decorLocation)
+        walk(
+            view = root,
+            parentId = null,
+            inherited = ReplayPrivacyMode.Default,
+            nodes = nodes,
+            decorOriginX = decorLocation[0].toDouble(),
+            decorOriginY = decorLocation[1].toDouble(),
+        )
+        return CapturedTree(screenId = screenId, nodes = nodes)
+    }
+
+    private fun walk(
+        view: View,
+        parentId: Long?,
+        inherited: ReplayPrivacyMode,
+        nodes: MutableList<ReplayNode>,
+        decorOriginX: Double,
+        decorOriginY: Double,
+    ) {
+        val resolved = privacy.resolve(view, inherited)
+        val content = privacy.sanitize(view, resolved)
+        val id = identityMap.idOf(view)
+
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val left = location[0].toDouble()
+        val top = location[1].toDouble()
+        val right = left + view.width
+        val bottom = top + view.height
+
+        if (!content.traverseChildren) {
+            nodes += ReplayNode(
+                id = id,
+                parentId = parentId,
+                type = content.type,
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+                visibility = visibilityName(view.visibility),
+                alpha = view.alpha.toDouble().coerceIn(0.0, 1.0),
+                text = null,
+                children = emptyList(),
+                resourceId = null,
+            )
+            return
+        }
+
+        val childIds = ArrayList<Long>()
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                childIds += identityMap.idOf(view.getChildAt(i))
+            }
+        }
+
+        nodes += ReplayNode(
+            id = id,
+            parentId = parentId,
+            type = content.type,
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            visibility = visibilityName(view.visibility),
+            alpha = view.alpha.toDouble().coerceIn(0.0, 1.0),
+            text = content.text,
+            children = childIds,
+            resourceId = content.resourceId,
+        )
+
+        if (view is ViewGroup) {
+            val childInherited = PrivacyPolicyResolver.childInherited(resolved)
+            for (i in 0 until view.childCount) {
+                walk(
+                    view = view.getChildAt(i),
+                    parentId = id,
+                    inherited = childInherited,
+                    nodes = nodes,
+                    decorOriginX = decorOriginX,
+                    decorOriginY = decorOriginY,
+                )
+            }
+        }
+    }
+
+    private fun visibilityName(visibility: Int): String = when (visibility) {
+        View.VISIBLE -> "visible"
+        View.INVISIBLE -> "invisible"
+        View.GONE -> "gone"
+        else -> "visible"
+    }
+}
+
+data class CapturedTree(
+    val screenId: String?,
+    val nodes: List<ReplayNode>,
+)
