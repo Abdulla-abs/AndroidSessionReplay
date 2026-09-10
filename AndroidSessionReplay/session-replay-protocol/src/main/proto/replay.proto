@@ -1,0 +1,170 @@
+syntax = "proto3";
+
+package fun.abbas.replay.protocol.v1;
+
+option java_package = "fun.abbas.replay.protocol.v1";
+option java_multiple_files = true;
+
+// Container header for .replay.pb (magic "ASRP" is outside protobuf).
+// format must be "android-session-replay-pb"; version is independent of JSON Format v1.
+message ReplayContainerHeader {
+  string format = 1;
+  uint32 version = 2;
+  uint64 created_at_ms = 3;
+  uint32 screen_width_px = 4;
+  uint32 screen_height_px = 5;
+  double density = 6;
+  string orientation = 7;
+  string recorder_version = 8;
+  string run_id = 9;
+  uint32 container_version = 10;
+  uint32 protocol_version = 11;
+}
+
+enum ChunkType {
+  CHUNK_TYPE_UNSPECIFIED = 0;
+  FULL_SNAPSHOT = 1;
+  DIFF_FRAME = 2;
+  EVENT = 3;
+  RESOURCE = 4;
+  METADATA = 5;
+  SCREENSHOT_FRAME = 6;
+  // Finalize-only: payload is a serialized ReplayFooter. Not written during append.
+  FOOTER = 7;
+}
+
+// Length-prefixed on the wire; crc32 covers payload bytes as stored (compressed if enabled).
+message ReplayChunk {
+  ChunkType type = 1;
+  uint64 sequence = 2;
+  uint64 first_timestamp_ms = 3;
+  uint64 last_timestamp_ms = 4;
+  bytes payload = 5;
+  uint32 crc32 = 6;
+}
+
+message ReplayFooter {
+  uint64 chunk_count = 1;
+  uint64 duration_ms = 2;
+  uint64 full_snapshot_count = 3;
+  repeated ChunkIndexEntry index = 4;
+  bytes sha256 = 5;
+}
+
+message ChunkIndexEntry {
+  uint64 sequence = 1;
+  ChunkType type = 2;
+  uint64 timestamp_ms = 3;
+  uint64 file_offset = 4;
+  uint64 encoded_length = 5;
+}
+
+// Payload messages (serialized into ReplayChunk.payload).
+
+message ReplayFramePayload {
+  oneof kind {
+    FullFrame full = 1;
+    DiffFrame diff = 2;
+    ScreenshotFrame screenshot = 3;
+  }
+  uint64 timestamp_ms = 4;
+  optional string screen_id = 5;
+}
+
+message FullFrame {
+  repeated ReplayNode nodes = 1;
+}
+
+message DiffFrame {
+  repeated DiffOperation operations = 1;
+}
+
+message ScreenshotFrame {
+  string resource_id = 1;
+  uint32 source_width_px = 2;
+  uint32 source_height_px = 3;
+}
+
+message DiffOperation {
+  oneof op {
+    AddNode add = 1;
+    RemoveNode remove = 2;
+    UpdateNode update = 3;
+    SetChildren set_children = 4;
+    SetRootIds set_root_ids = 5;
+  }
+}
+
+message AddNode {
+  ReplayNode node = 1;
+}
+
+message RemoveNode {
+  uint64 node_id = 1;
+}
+
+message UpdateNode {
+  uint64 node_id = 1;
+  NodeChanges changes = 2;
+}
+
+message SetChildren {
+  uint64 node_id = 1;
+  repeated uint64 children = 2;
+}
+
+message SetRootIds {
+  repeated uint64 root_ids = 1;
+}
+
+message NodeChanges {
+  optional uint64 parent_id = 1;
+  optional string type = 2;
+  optional double left = 3;
+  optional double top = 4;
+  optional double right = 5;
+  optional double bottom = 6;
+  optional string visibility = 7;
+  optional double alpha = 8;
+  optional string text = 9;
+  repeated uint64 children = 10;
+  optional string resource_id = 11;
+  bool has_children = 12;
+  bool clear_parent_id = 20;
+  bool clear_text = 21;
+  bool clear_resource_id = 22;
+}
+
+message ReplayNode {
+  uint64 id = 1;
+  optional uint64 parent_id = 2;
+  string type = 3;
+  double left = 4;
+  double top = 5;
+  double right = 6;
+  double bottom = 7;
+  string visibility = 8;
+  double alpha = 9;
+  optional string text = 10;
+  repeated uint64 children = 11;
+  optional string resource_id = 12;
+}
+
+message ReplayEventPayload {
+  string type = 1;
+  uint64 timestamp_ms = 2;
+  // UTF-8 JSON matching Format v1 event.payload when present.
+  optional string payload_json = 3;
+}
+
+message ReplayResourcePayload {
+  string id = 1;
+  string type = 2;
+  string mime_type = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+  uint64 byte_size = 6;
+  optional string sha256 = 7;
+  // Base64 payload identical to Format v1 resource.data when present.
+  optional string data = 8;
+}

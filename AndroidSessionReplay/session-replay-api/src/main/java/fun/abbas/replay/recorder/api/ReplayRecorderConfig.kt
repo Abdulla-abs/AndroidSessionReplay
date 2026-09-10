@@ -19,6 +19,7 @@ data class ReplayRecorderConfig(
      * new frames or events during recording.
      */
     val finalizationHeadroomBytes: Long = 8L * 1024L,
+    val encoding: ReplayEncoding = ReplayEncoding.JSON_V1,
 ) {
     init {
         require(sampleIntervalMs > 0) { "sampleIntervalMs must be > 0" }

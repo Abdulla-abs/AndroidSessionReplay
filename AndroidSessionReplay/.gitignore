@@ -2,6 +2,7 @@
 .gradle/
 .kotlin/
 **/build/
+**/build-*/
 /local.properties
 local.properties
 .idea/

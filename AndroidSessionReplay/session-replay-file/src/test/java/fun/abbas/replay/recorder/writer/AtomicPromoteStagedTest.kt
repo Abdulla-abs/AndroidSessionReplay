@@ -99,10 +99,10 @@ class AtomicPromoteStagedTest {
         val closed = sink.close(RecordingStopReason.UserRequested)
         assertTrue(closed is SinkResult.Success)
         val success = closed as SinkResult.Success
-        assertEquals(output.tempFile.canonicalFile, success.stagedJsonFile.canonicalFile)
+        assertEquals(output.tempFile.canonicalFile, success.stagedFile.canonicalFile)
 
         val promote = AtomicReplayFileWriter(maxFileBytes = 8L * 1024L * 1024L)
-            .promoteStagedJson(success.stagedJsonFile, output)
+            .promoteStagedJson(success.stagedFile, output)
         assertTrue(promote.isSuccess)
         assertTrue(output.finalFile.isFile && output.finalFile.length() > 0L)
         assertFalse("temp should be consumed by atomic replace", output.tempFile.exists())
@@ -197,7 +197,7 @@ class FastFiveMinuteVolumeSinkTest {
         assertTrue(success.bytesWritten > 0L)
 
         val promote = AtomicReplayFileWriter(maxFileBytes = 32L * 1024L * 1024L)
-            .promoteStagedJson(success.stagedJsonFile, output)
+            .promoteStagedJson(success.stagedFile, output)
         assertTrue(promote.isSuccess)
         val document = ReplayJson.format.decodeFromString(
             `fun`.abbas.replay.recorder.writer.model.ReplayDocument.serializer(),

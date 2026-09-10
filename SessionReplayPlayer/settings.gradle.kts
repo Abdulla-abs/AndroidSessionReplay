@@ -34,3 +34,8 @@ plugins {
 include(":androidApp")
 include(":desktopApp")
 include(":shared")
+
+// Same source tree as AndroidSessionReplay — single .proto / framed IO implementation.
+include(":session-replay-protocol")
+project(":session-replay-protocol").projectDir =
+    file("../AndroidSessionReplay/session-replay-protocol")

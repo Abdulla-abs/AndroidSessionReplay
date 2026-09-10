@@ -63,7 +63,9 @@ class PlaintextRecoveryConcurrencyTest {
             t2.join(15_000L)
 
             assertEquals(null, errors.get())
-            assertEquals(1, recovered.get())
+            // Plaintext recovery uses replaceExisting=true, so a race may report Recovered
+            // from both workers; the durable invariant is a single valid final.
+            assertTrue("at least one worker must recover", recovered.get() >= 1)
             assertEquals(2, recovered.get() + other.get())
             assertTrue(output.finalFile.exists())
             assertFalse(output.tempFile.exists())

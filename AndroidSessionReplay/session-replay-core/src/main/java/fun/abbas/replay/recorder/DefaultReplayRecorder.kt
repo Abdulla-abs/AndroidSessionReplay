@@ -10,6 +10,7 @@ import `fun`.abbas.replay.recorder.api.RecorderError
 import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.RecordingStopReason
 import `fun`.abbas.replay.recorder.api.ReplayComposeCaptureScope
+import `fun`.abbas.replay.recorder.api.ReplayEncoding
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayProtection
@@ -42,6 +43,8 @@ import `fun`.abbas.replay.recorder.internal.ReplayStorageProbe
 import `fun`.abbas.replay.recorder.internal.requireUsableSpace
 import `fun`.abbas.replay.recorder.internal.safeRequiredBytes
 import `fun`.abbas.replay.recorder.sink.FileReplaySink
+import `fun`.abbas.replay.recorder.sink.ProtoReplaySink
+import `fun`.abbas.replay.recorder.sink.RecordingReplaySink
 import `fun`.abbas.replay.recorder.sink.SinkResult
 import `fun`.abbas.replay.recorder.writer.AtomicReplayFileWriter
 import `fun`.abbas.replay.recorder.writer.BudgetAppendResult
@@ -99,7 +102,7 @@ internal class DefaultReplayRecorder(
     private var startElapsedNanos: Long = 0L
     private var header: ReplayHeader? = null
     private var queue: RecordingTaskQueue? = null
-    private var sink: FileReplaySink? = null
+    private var sink: RecordingReplaySink? = null
     private var session: WindowCaptureSession? = null
     private var identityMap: ViewIdentityMap? = null
     private var privacyMask: PrivacySanitizer? = null
@@ -171,6 +174,7 @@ internal class DefaultReplayRecorder(
         if (released.get()) {
             return Result.failure(RecorderError.InvalidState(stateValue, "start"))
         }
+        validateEncodingOutput(output).getOrElse { return Result.failure(it) }
         val token = claimStartPrepare()
             ?: return Result.failure(RecorderError.AlreadyStarted())
         val prepared = prepareOutputStorage(output.directory)
@@ -196,6 +200,13 @@ internal class DefaultReplayRecorder(
         if (released.get()) {
             return Result.failure(RecorderError.InvalidState(stateValue, "start"))
         }
+        if (config.encoding == ReplayEncoding.PROTOBUF_V1) {
+            return Result.failure(
+                RecorderError.WriteFailed(
+                    "PROTOBUF_V1 encoding does not support encrypted .replay.enc yet; use JSON_V1",
+                ),
+            )
+        }
         val token = claimStartPrepare()
             ?: return Result.failure(RecorderError.AlreadyStarted())
         val destination = prepareEncryptedDestination(output).getOrElse { error ->
@@ -217,6 +228,18 @@ internal class DefaultReplayRecorder(
     }
 
     override fun startEncrypted(output: EncryptedReplayOutput, onComplete: (Result<Unit>) -> Unit) {
+        if (config.encoding == ReplayEncoding.PROTOBUF_V1) {
+            mainHandler.post {
+                onComplete(
+                    Result.failure(
+                        RecorderError.WriteFailed(
+                            "PROTOBUF_V1 encoding does not support encrypted .replay.enc yet; use JSON_V1",
+                        ),
+                    ),
+                )
+            }
+            return
+        }
         if (released.get()) {
             mainHandler.post {
                 onComplete(Result.failure(RecorderError.InvalidState(stateValue, "start")))
@@ -595,13 +618,22 @@ internal class DefaultReplayRecorder(
             onSizeChanged = { metrics.noteQueueSize(it) },
         )
         val header = buildHeader(activity)
-        val scratchOutput = segmentScratchOutput(destination)
-        val sink = FileReplaySink(
-            output = scratchOutput,
-            maxFileBytes = jsonBudget,
-            finalizationHeadroomBytes = config.finalizationHeadroomBytes,
-            maxDurationMs = config.maxDurationMs,
-        )
+        val scratchOutput = createSinkOutput(destination)
+        val sink: RecordingReplaySink = when (config.encoding) {
+            ReplayEncoding.JSON_V1 -> FileReplaySink(
+                output = scratchOutput,
+                maxFileBytes = jsonBudget,
+                finalizationHeadroomBytes = config.finalizationHeadroomBytes,
+                maxDurationMs = config.maxDurationMs,
+            )
+            ReplayEncoding.PROTOBUF_V1 -> ProtoReplaySink(
+                output = scratchOutput,
+                maxFileBytes = jsonBudget,
+                finalizationHeadroomBytes = config.finalizationHeadroomBytes,
+                maxDurationMs = config.maxDurationMs,
+                runId = recordingId,
+            )
+        }
         sink.open(header)
         writerFailure.set(null)
         pendingFinalize = null
@@ -844,7 +876,7 @@ internal class DefaultReplayRecorder(
 
     private fun runWriterLoop(
         queue: RecordingTaskQueue,
-        sink: FileReplaySink,
+        sink: RecordingReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
         try {
@@ -874,7 +906,7 @@ internal class DefaultReplayRecorder(
     }
 
     private fun ensureStopEvent(
-        sink: FileReplaySink,
+        sink: RecordingReplaySink,
         pending: PendingFinalize,
     ) {
         val result = sink.ensureRecordingStopped(
@@ -892,7 +924,7 @@ internal class DefaultReplayRecorder(
     }
 
     private fun applyTasks(
-        sink: FileReplaySink,
+        sink: RecordingReplaySink,
         tasks: List<RecorderTask>,
         metrics: RecordingPerformanceMetrics,
     ) {
@@ -902,7 +934,7 @@ internal class DefaultReplayRecorder(
     }
 
     private fun applyTask(
-        sink: FileReplaySink,
+        sink: RecordingReplaySink,
         task: RecorderTask,
         metrics: RecordingPerformanceMetrics,
     ) {
@@ -958,7 +990,7 @@ internal class DefaultReplayRecorder(
 
     private fun completeFinalize(
         queue: RecordingTaskQueue,
-        sink: FileReplaySink,
+        sink: RecordingReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
         val pending = synchronized(lock) { pendingFinalize }
@@ -1017,7 +1049,7 @@ internal class DefaultReplayRecorder(
                         }
                         is SinkResult.Success -> {
                             writeStagedWithDiskCheck(
-                                stagedJson = sinkResult.stagedJsonFile,
+                                staged = sinkResult.stagedFile,
                                 bytesWritten = sinkResult.bytesWritten,
                                 destination = pending.destination,
                                 stopReason = pending.stopReason,
@@ -1068,7 +1100,7 @@ internal class DefaultReplayRecorder(
     }
 
     private fun writeStagedWithDiskCheck(
-        stagedJson: java.io.File,
+        staged: java.io.File,
         bytesWritten: Long,
         destination: RecordingDestination,
         stopReason: RecordingStopReason,
@@ -1097,13 +1129,13 @@ internal class DefaultReplayRecorder(
         return when (destination) {
             is RecordingDestination.Plaintext ->
                 AtomicReplayFileWriter(config.maxFileBytes)
-                    .promoteStagedJson(stagedJson, destination.output)
+                    .promoteStaged(staged, destination.output)
             is RecordingDestination.Encrypted -> {
                 // Envelope writer still needs a document model; decode staged JSON once.
                 val document = try {
                     ReplayJson.format.decodeFromString(
                         ReplayDocument.serializer(),
-                        stagedJson.readText(Charsets.UTF_8),
+                        staged.readText(Charsets.UTF_8),
                     )
                 } catch (error: Exception) {
                     return Result.failure(
@@ -1116,6 +1148,44 @@ internal class DefaultReplayRecorder(
                         onSuccess = { Result.success(it) },
                         onFailure = { Result.failure(mapEnvelopeError(it)) },
                     )
+            }
+        }
+    }
+
+    private fun validateEncodingOutput(output: ReplayOutput): Result<Unit> {
+        return when (config.encoding) {
+            ReplayEncoding.JSON_V1 -> {
+                if (output.isProtobuf) {
+                    Result.failure(
+                        RecorderError.WriteFailed(
+                            "JSON_V1 encoding requires a .replay output, got ${output.fileName}",
+                        ),
+                    )
+                } else {
+                    Result.success(Unit)
+                }
+            }
+            ReplayEncoding.PROTOBUF_V1 -> {
+                if (!output.isProtobuf) {
+                    Result.failure(
+                        RecorderError.WriteFailed(
+                            "PROTOBUF_V1 encoding requires a .replay.pb output, got ${output.fileName}",
+                        ),
+                    )
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        }
+    }
+
+    private fun createSinkOutput(destination: RecordingDestination): ReplayOutput {
+        return when (config.encoding) {
+            ReplayEncoding.JSON_V1 -> segmentScratchOutput(destination)
+            ReplayEncoding.PROTOBUF_V1 -> when (destination) {
+                is RecordingDestination.Plaintext -> destination.output
+                is RecordingDestination.Encrypted ->
+                    error("PROTOBUF_V1 encrypted sink is not supported")
             }
         }
     }

@@ -114,10 +114,10 @@ class FileReplaySinkAssembleTest {
         val success = closed as SinkResult.Success
         assertEquals(5, success.frameCount)
         assertEquals(2, success.eventCount)
-        assertTrue(success.stagedJsonFile.isFile)
+        assertTrue(success.stagedFile.isFile)
         val document = ReplayJson.format.decodeFromString(
             `fun`.abbas.replay.recorder.writer.model.ReplayDocument.serializer(),
-            success.stagedJsonFile.readText(Charsets.UTF_8),
+            success.stagedFile.readText(Charsets.UTF_8),
         )
         assertNull(ReplayWriterValidator.validate(document))
         assertEquals(5, document.frames.size)
@@ -200,7 +200,7 @@ class FileReplaySinkAssembleTest {
         assertTrue(result is SinkResult.Success)
         assertEquals(20, (result as SinkResult.Success).frameCount)
         val promoted = `fun`.abbas.replay.recorder.writer.AtomicReplayFileWriter(8L * 1024L * 1024L)
-            .promoteStagedJson(result.stagedJsonFile, output)
+            .promoteStagedJson(result.stagedFile, output)
         assertTrue(promoted.isSuccess)
         assertTrue(output.finalFile.isFile && output.finalFile.length() > 0L)
     }

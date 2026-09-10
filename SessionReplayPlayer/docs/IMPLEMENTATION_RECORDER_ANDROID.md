@@ -15,7 +15,7 @@
 
 暂不覆盖 Compose、Diff 优化、PixelCopy、Dialog/Popup 多 Window、上传、远程播放和加密。
 
-后续生产化方向见 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md)。其中 SDK 化是下一阶段最高优先级；抗打断、二进制格式、Dialog/Popup 和实时流按依赖顺序逐步实施。
+本文记录的是早期 Recorder MVP。SDK 化与抗打断能力已随 `0.1.2` 完成并发布；后续生产化工作按独立专项推进，候选为二进制格式、Dialog/Popup 多 Window 和实时流。
 
 权威格式以 [REPLAY_FORMAT_V1.md](REPLAY_FORMAT_V1.md) 为准。本文不得通过实现约定改变格式含义。
 

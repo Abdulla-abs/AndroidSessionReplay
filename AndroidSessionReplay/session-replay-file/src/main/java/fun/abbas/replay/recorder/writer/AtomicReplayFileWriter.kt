@@ -8,7 +8,7 @@ import java.io.FileOutputStream
 
 /**
  * Validates then writes a complete document to a temp file, revalidates on disk,
- * atomically replaces the final `.replay`, and revalidates the final file.
+ * atomically replaces the final replay file, and revalidates the final file.
  *
  * On rename/move failure the temp file is retained and the previous final file (if any) is left untouched.
  * On integrity failure after writing the temp file, the temp is retained and any existing final is unchanged.
@@ -16,8 +16,10 @@ import java.io.FileOutputStream
 class AtomicReplayFileWriter(
     private val maxFileBytes: Long,
     private val integrityChecker: ReplayFileIntegrityChecker = ReplayFileIntegrityChecker(maxFileBytes),
+    private val protoIntegrityChecker: ProtoReplayIntegrityChecker = ProtoReplayIntegrityChecker(maxFileBytes),
 ) {
     fun write(document: ReplayDocument, output: ReplayOutput): Result<File> {
+        require(!output.isProtobuf) { "AtomicReplayFileWriter.write() is JSON-only" }
         val validationError = ReplayWriterValidator.validate(document, maxFileBytes)
         if (validationError != null) {
             return Result.failure(RecorderError.ValidationFailed(validationError))
@@ -52,19 +54,17 @@ class AtomicReplayFileWriter(
                 stream.fd.sync()
             }
 
-            promoteValidatedTemp(temp, output.finalFile)
+            promoteValidatedTemp(temp, output.finalFile, protobuf = false)
         } catch (error: Exception) {
             Result.failure(RecorderError.WriteFailed("Failed to write replay file", error))
         }
     }
 
     /**
-     * Promotes an already-written staged JSON file through integrity + atomic replace.
+     * Promotes an already-written staged file through integrity + atomic replace.
      * When [staged] is already [ReplayOutput.tempFile], no byte copy is performed.
-     * On integrity/rename failure the temp (or staged temp) is retained for recovery and
-     * any existing final file is left untouched.
      */
-    fun promoteStagedJson(staged: File, output: ReplayOutput): Result<File> {
+    fun promoteStaged(staged: File, output: ReplayOutput): Result<File> {
         val directory = output.directory
         if (!directory.exists() && !directory.mkdirs()) {
             return Result.failure(
@@ -72,7 +72,7 @@ class AtomicReplayFileWriter(
             )
         }
         if (!staged.isFile || staged.length() <= 0L) {
-            return Result.failure(RecorderError.WriteFailed("Staged json missing or empty"))
+            return Result.failure(RecorderError.WriteFailed("Staged replay missing or empty"))
         }
         if (staged.length() > maxFileBytes) {
             return Result.failure(
@@ -88,7 +88,7 @@ class AtomicReplayFileWriter(
             if (staged.parentFile?.canonicalFile != finalFile.parentFile?.canonicalFile) {
                 return Result.failure(
                     RecorderError.WriteFailed(
-                        "Staged json must share the final file directory for zero-copy promote",
+                        "Staged file must share the final file directory for zero-copy promote",
                     ),
                 )
             }
@@ -96,23 +96,29 @@ class AtomicReplayFileWriter(
                 if (temp.exists() && !temp.delete()) {
                     return Result.failure(RecorderError.WriteFailed("Cannot clear temp file: ${temp.absolutePath}"))
                 }
-                // Same-directory rename/move — avoids a full byte copy of multi-MiB JSON.
                 AtomicFileMoves.replace(staged, temp)
             }
-            promoteValidatedTemp(temp, finalFile)
+            promoteValidatedTemp(temp, finalFile, protobuf = output.isProtobuf)
         } catch (error: Exception) {
             Result.failure(RecorderError.WriteFailed("Failed to promote staged replay file", error))
         }
     }
 
-    private fun promoteValidatedTemp(temp: File, finalFile: File): Result<File> {
+    /** @deprecated Use [promoteStaged]. */
+    fun promoteStagedJson(staged: File, output: ReplayOutput): Result<File> = promoteStaged(staged, output)
+
+    private fun promoteValidatedTemp(temp: File, finalFile: File, protobuf: Boolean): Result<File> {
         if (temp.parentFile?.canonicalFile != finalFile.parentFile?.canonicalFile) {
             return Result.failure(
                 RecorderError.WriteFailed("Temp and final replay files must share the same directory"),
             )
         }
 
-        val tempCheck = integrityChecker.check(temp)
+        val tempCheck = if (protobuf) {
+            protoIntegrityChecker.check(temp)
+        } else {
+            integrityChecker.check(temp)
+        }
         if (tempCheck.isFailure) {
             val reason = tempCheck.exceptionOrNull()?.message ?: "temp integrity check failed"
             return Result.failure(
@@ -134,7 +140,11 @@ class AtomicReplayFileWriter(
             )
         }
 
-        val finalCheck = integrityChecker.check(finalFile)
+        val finalCheck = if (protobuf) {
+            protoIntegrityChecker.check(finalFile)
+        } else {
+            integrityChecker.check(finalFile)
+        }
         if (finalCheck.isFailure) {
             val reason = finalCheck.exceptionOrNull()?.message ?: "final integrity check failed"
             return Result.failure(

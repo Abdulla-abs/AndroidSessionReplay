@@ -14,6 +14,7 @@ import java.io.File
 class PendingReplayRecovery(
     private val checker: ReplayFileIntegrityChecker,
     private val maxFileBytes: Long,
+    private val protoChecker: ProtoReplayIntegrityChecker = ProtoReplayIntegrityChecker(maxFileBytes),
     private val envelopeChecker: ReplayEnvelopeIntegrityChecker =
         ReplayEnvelopeIntegrityChecker(maxFileBytes),
     private val localKeyStore: AndroidLocalKeyStore = AndroidLocalKeyStore(),
@@ -34,15 +35,51 @@ class PendingReplayRecovery(
                 ),
             )
         val temps = listed
-            .filter { it.isFile && (it.name.endsWith(".replay.tmp") || it.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)) }
+            .filter {
+                it.isFile && (
+                    it.name.endsWith(".replay.tmp") ||
+                        it.name.endsWith(".replay.pb.tmp") ||
+                        it.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)
+                    )
+            }
             .sortedBy { it.name }
         if (temps.isEmpty()) return emptyList()
 
         return temps.map { temp ->
             if (temp.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)) {
                 recoverEncrypted(directory, temp)
+            } else if (temp.name.endsWith(".replay.pb.tmp")) {
+                recoverProto(directory, temp)
             } else {
                 recoverPlaintext(directory, temp)
+            }
+        }
+    }
+
+    private fun recoverProto(directory: File, temp: File): PendingReplayResult {
+        val finalName = temp.name.removeSuffix(".tmp")
+        val finalFile = File(directory, finalName)
+        if (!finalName.endsWith(".replay.pb")) {
+            return PendingReplayResult.Ignored(temp, "name does not match *.replay.pb.tmp")
+        }
+        if (finalFile.exists()) {
+            if (protoChecker.check(finalFile).isSuccess) {
+                return PendingReplayResult.Ignored(temp, "valid final file already exists", finalFile)
+            }
+        }
+        val tempCheck = protoChecker.check(temp)
+        if (tempCheck.isFailure) {
+            return PendingReplayResult.Rejected(
+                tempFile = temp,
+                reason = tempCheck.exceptionOrNull()?.message ?: "protobuf integrity check failed",
+            )
+        }
+        return atomicPromote(temp, finalFile, replaceExisting = true) { promoted ->
+            val recheck = protoChecker.check(promoted)
+            if (recheck.isFailure) {
+                PendingReplayResult.Rejected(temp, "recovered protobuf file failed revalidation", promoted)
+            } else {
+                PendingReplayResult.Recovered(promoted, recheck.getOrThrow())
             }
         }
     }

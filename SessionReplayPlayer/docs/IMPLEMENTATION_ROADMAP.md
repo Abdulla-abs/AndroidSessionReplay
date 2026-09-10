@@ -14,9 +14,9 @@
 - 文件格式、版本、时间戳、Full Snapshot、事件和隐私字段已有自动化校验。
 - 大文件性能测试框架已建立；真实设备性能测试暂缓。
 
-当前阶段：**`v1.0.0-rc.1` 发布候选已冻结；进入稳定性观察。下一开发周期转向 Recorder SDK 化，不修改已冻结的 Format v1 语义。**
+当前阶段：**`0.1.2` 已发布；Recorder SDK 化与可靠性覆盖已完成。RC 冻结与稳定性观察已结束，后续功能按独立专项排期，不修改 Format v1 语义。**
 
-> 决策（2026-09-09）：发布前最终清理与版本冻结完成。暂不执行真实设备性能、长时间 soak、容量基线和丢帧压力测试。该专项保留在路线图中，作为稳定性观察结束后的优先候选，但不阻塞本 RC。服务器上传仍暂不实施。
+> 决策（2026-09-10）：`0.1.2` 已发布。真实设备性能、长时间 soak、容量基线和丢帧压力测试明确跳过，不再作为发布后的默认下一步。服务器上传仍暂不实施。
 
 进度：
 
@@ -27,10 +27,11 @@
 - 已完成：ASRENC01 跨设备加密、Player 解密、Demo 默认加密、release APK 人工闭环（见 [IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md](IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)、[IMPLEMENTATION_R8_RELEASE.md](IMPLEMENTATION_R8_RELEASE.md)、根目录 [CHANGELOG.md](../../CHANGELOG.md)）。
 - **非阻塞待办**：API 24–25 `Os.link`/`Os.remove` 的 `moveIfAbsent` / plaintext promote 真机补测（当前真机为 API 28；已用 `@SdkSuppress(maxSdkVersion = 25)` 预留 `ReplayApi24AtomicPromoteInstrumentedTest`，Host JVM 覆盖 NIO 竞态与 recovery）。
 - 已暂缓：PixelCopy/Screenshot Frame 与像素级 Mask/Block；阶段 D 性能/内存/丢帧；服务器上传与数据生命周期。
-- **稳定性观察期间**：仅修阻塞缺陷与文档；不扩展加密链路、不提升 Format 主版本、不开新功能专项。
-- **观察结束后优先候选**：真实设备性能/内存/丢帧专项；或（产品需要时）服务器上传与数据生命周期设计。
-- **新增优先级决策（2026-09-09）**：后续特性按 P0 SDK 化、P1 抗打断、P2 二进制格式、P3 Dialog/Popup、多 Window、P4 实时流媒体执行。详细实施方案见 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md)。
-- **M1 已收尾并发布（2026-09-09）**：Demo/`PerformanceActivity` 切 `SessionReplay`；instrumented 迁公开 API；`DefaultReplayRecorder` `internal`；生命周期 recreate/跨页测试；consumer R8 修正为 `ReplayComposeModifiersKt`；Dokka 2.2.0 与 GPG 签名完成；SDK `0.1.2` 已发布到 Maven Central。见 SDK 文档 §11。下一步为稳定性观察后的真实性能专项。
+- **当前开发规则**：不重新开启已跳过的性能观察专项；不提升 Format v1 主版本、不修改 Format v1 字段语义。后续功能须单独立项。
+- **后续候选**：P2 **新增**分块 Protobuf（`.replay.pb`，并行于 JSON）→ P3 Dialog/Popup/多 Window → P4 可选实时流。
+- **优先级决策**：P0 SDK 化与 P1 抗打断已经完成；下一专项为 **M3 二进制格式（新增，非替换）**。摘要见 [IMPLEMENTATION_RECORDER_SDK.md](IMPLEMENTATION_RECORDER_SDK.md)；完整方案见 [IMPLEMENTATION_BINARY_PROTOBUF.md](IMPLEMENTATION_BINARY_PROTOBUF.md)。
+- **M3 定案（2026-09-10）**：新增 `.replay.pb` + 纯 JVM `:session-replay-protocol`（Android Recorder 与 Desktop Player 共用）；保留 `.replay` / `.replay.enc`；默认仍 `JSON_V1`；Protobuf 经 `ReplayDocument` 映射；Player decoder 须在跨工程 protocol 依赖就绪后再做。
+- **M1/M2 已收尾并发布（2026-09-10）**：SDK 化、Maven 发布、R8、生命周期和抗打断/恢复覆盖均已完成；SDK `0.1.2` 已发布到 Maven Central。
 - **P1 抗打断测试矩阵（2026-09-10）**：Activity background + pending recovery；`stop → release` 单次 callback；明文 recovery 竞态 / atomic promote（JVM）；API 24–25 instrumented 预留。未改核心状态机。见 SDK 文档 §11。
 - 回归门槛：:shared:jvmTest + :desktopApp:test（Compose UI）；Android `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`；`assembleRelease`（R8）；加密 instrumentation 真机（API 28）已通过；抗打断 lifecycle/release instrumented（API 28）已通过。
 
@@ -183,15 +184,13 @@ SDK 化、抗打断、二进制格式、Dialog/Popup 和实时流的具体优先
 4. 完成节点检查器和事件跳转。
 5. 增加复杂场景 fixture 和损坏文件测试。
 6. 暂缓 Recorder 性能、内存、丢帧和长时间录制专项；异常退出恢复与文件完整性已单独完成。
-7. ~~完成隐私与本地加密。~~ ~~发布硬化已完成。~~ **`v1.0.0-rc.1` 已冻结**；服务器上传与保留策略暂不实施；进入稳定性观察。加密链路不再修改。
+7. ~~完成隐私与本地加密。~~ ~~发布硬化已完成。~~ **`0.1.2` 已发布**；服务器上传与保留策略暂不实施；加密链路当前冻结。
 
-RC 稳定性观察结束后的新功能顺序：
+后续新功能候选顺序：
 
-1. 发布 `session-replay-api`、`session-replay-core` 和 `session-replay-file`，完成 SDK 化。
-2. 增量持久化、崩溃/OOM/UI 卡顿降级、watchdog 和恢复测试。
-3. 在兼容 v1 JSON 的前提下，引入分块 Protocol Buffers 文件格式。
-4. 引入 `WindowRegistry`，支持 Dialog、DialogFragment 和 PopupWindow 显式接入。
-5. 最后实现可选 WebSocket 结构化实时流；像素级远程播放另行评估 MediaProjection/WebRTC。
+1. 在兼容 v1 JSON 的前提下，引入分块 Protocol Buffers 文件格式。
+2. 完善 Dialog、DialogFragment 和 PopupWindow 的多 Window 支持。
+3. 最后实现可选 WebSocket 结构化实时流；像素级远程播放另行评估 MediaProjection/WebRTC。
 
 PixelCopy/Screenshot Frame 与像素级 Mask/Block 当前暂缓。API 24–25 `Os.link`/`Os.remove` 标为非阻塞兼容性待办。
 

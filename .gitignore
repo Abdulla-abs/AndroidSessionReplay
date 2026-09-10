@@ -6,6 +6,7 @@
 # Local/build output
 **/.gradle/
 **/build/
+**/build-*/
 **/.kotlin/
 **/local.properties
 **/.idea/

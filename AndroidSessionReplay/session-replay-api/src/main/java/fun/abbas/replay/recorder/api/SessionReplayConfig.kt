@@ -23,6 +23,11 @@ data class SessionReplayConfig(
      * When null, the SDK uses application `noBackupFilesDir/replays`.
      */
     val outputDirectory: File? = null,
+    /**
+     * On-disk encoding. Default [ReplayEncoding.JSON_V1] preserves 0.1.2 Player compatibility.
+     * [ReplayEncoding.PROTOBUF_V1] writes `.replay.pb` (plaintext only; encryption still uses JSON).
+     */
+    val encoding: ReplayEncoding = ReplayEncoding.JSON_V1,
 ) {
     init {
         require(sampleIntervalMs > 0) { "sampleIntervalMs must be > 0" }
@@ -53,5 +58,6 @@ data class SessionReplayConfig(
         minFreeDiskBytes = minFreeDiskBytes,
         diskCheckIntervalMs = diskCheckIntervalMs,
         finalizationHeadroomBytes = finalizationHeadroomBytes,
+        encoding = encoding,
     )
 }

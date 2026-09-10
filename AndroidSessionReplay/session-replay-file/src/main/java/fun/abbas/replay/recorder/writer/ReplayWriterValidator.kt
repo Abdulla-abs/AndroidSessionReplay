@@ -1,10 +1,12 @@
 package `fun`.abbas.replay.recorder.writer
 
+import `fun`.abbas.replay.recorder.writer.model.DiffSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.FullSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.ScreenshotFrame
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -45,6 +47,10 @@ object ReplayWriterValidator {
             when (frame) {
                 is FullSnapshotFrame ->
                     validateFullSnapshot(index, frame, resourcesById)?.let { return it }
+                is DiffSnapshotFrame, is ScreenshotFrame -> {
+                    // Deep Diff/Screenshot validation remains Player-side for now;
+                    // protobuf mapping round-trips the fields as-is.
+                }
             }
         }
 

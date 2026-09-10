@@ -6,7 +6,9 @@ import `fun`.abbas.replay.recorder.writer.RecorderWriteFailure
 import `fun`.abbas.replay.recorder.writer.model.ReplayEvent
 import `fun`.abbas.replay.recorder.writer.model.ReplayFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
+import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import kotlinx.serialization.json.JsonElement
 import java.io.File
 
 /**
@@ -20,6 +22,40 @@ interface ReplaySink {
     fun close(reason: RecordingStopReason): SinkResult
 }
 
+/**
+ * Recorder-facing sink surface shared by JSON [FileReplaySink] and Protobuf [ProtoReplaySink].
+ */
+interface RecordingReplaySink : ReplaySink {
+    val frameCount: Int
+    val eventCount: Int
+    val failure: RecorderWriteFailure?
+    val estimatedDocumentBytes: Long
+    val hasFullSnapshot: Boolean
+    val hasRecordingStopped: Boolean
+
+    fun markFailed(message: String, cause: Throwable? = null)
+    fun tryAddFullSnapshot(
+        timestampMs: Long,
+        screenId: String?,
+        nodes: List<ReplayNode>,
+        reserveHeadroom: Boolean = true,
+    ): BudgetAppendResult
+
+    fun tryAddEvent(
+        type: String,
+        timestampMs: Long,
+        payload: JsonElement? = null,
+        reserveHeadroom: Boolean = true,
+    ): BudgetAppendResult
+
+    fun ensureRecordingStopped(
+        reason: RecordingStopReason,
+        timestampMs: Long,
+    ): BudgetAppendResult
+
+    fun discardWorkDir()
+}
+
 sealed interface ReplayMessage {
     data class Frame(val value: ReplayFrame) : ReplayMessage
     data class Event(val value: ReplayEvent) : ReplayMessage
@@ -28,7 +64,8 @@ sealed interface ReplayMessage {
 
 sealed interface SinkResult {
     data class Success(
-        val stagedJsonFile: File,
+        /** Staged temp file ready for atomic promote (JSON `.replay.tmp` or Protobuf `.replay.pb.tmp`). */
+        val stagedFile: File,
         val frameCount: Int,
         val eventCount: Int,
         val estimatedDocumentBytes: Long,

@@ -33,7 +33,7 @@ class FileReplaySink(
     private val maxDurationMs: Long,
     private val config: FileReplaySinkConfig = FileReplaySinkConfig(),
     private val clock: ReplayClock = SystemReplayClock,
-) : ReplaySink {
+) : RecordingReplaySink {
     private val workDir: File = File(
         output.directory,
         ".${output.fileName.removeSuffix(".replay")}.segments",
@@ -61,17 +61,17 @@ class FileReplaySink(
     private var hasFullSnapshotFlag = false
     private var hasRecordingStoppedFlag = false
 
-    val frameCount: Int get() = committedFrameCount + openFrames.size
-    val eventCount: Int get() = committedEventCount + openEvents.size
-    val failure: RecorderWriteFailure? get() = writeFailed
-    val estimatedDocumentBytes: Long get() = budget?.estimatedDocumentBytes ?: 0L
-    val hasFullSnapshot: Boolean
+    override val frameCount: Int get() = committedFrameCount + openFrames.size
+    override val eventCount: Int get() = committedEventCount + openEvents.size
+    override val failure: RecorderWriteFailure? get() = writeFailed
+    override val estimatedDocumentBytes: Long get() = budget?.estimatedDocumentBytes ?: 0L
+    override val hasFullSnapshot: Boolean
         get() = hasFullSnapshotFlag || openFrames.any { it is FullSnapshotFrame }
-    val hasRecordingStopped: Boolean
+    override val hasRecordingStopped: Boolean
         get() = hasRecordingStoppedFlag || openEvents.any { it.type == "recordingStopped" }
     val segmentWorkDir: File get() = workDir
 
-    fun markFailed(message: String, cause: Throwable? = null) {
+    override fun markFailed(message: String, cause: Throwable?) {
         if (writeFailed == null) {
             writeFailed = RecorderWriteFailure(message, cause)
         }
@@ -117,11 +117,11 @@ class FileReplaySink(
         }
     }
 
-    fun tryAddFullSnapshot(
+    override fun tryAddFullSnapshot(
         timestampMs: Long,
         screenId: String?,
         nodes: List<ReplayNode>,
-        reserveHeadroom: Boolean = true,
+        reserveHeadroom: Boolean,
     ): BudgetAppendResult {
         checkOpen()
         if (writeFailed != null) {
@@ -142,11 +142,11 @@ class FileReplaySink(
         return appendFrame(frame, reserveHeadroom)
     }
 
-    fun tryAddEvent(
+    override fun tryAddEvent(
         type: String,
         timestampMs: Long,
-        payload: JsonElement? = null,
-        reserveHeadroom: Boolean = true,
+        payload: JsonElement?,
+        reserveHeadroom: Boolean,
     ): BudgetAppendResult {
         checkOpen()
         if (writeFailed != null) {
@@ -163,7 +163,7 @@ class FileReplaySink(
         return appendEvent(event, reserveHeadroom)
     }
 
-    fun ensureRecordingStopped(
+    override fun ensureRecordingStopped(
         reason: RecordingStopReason,
         timestampMs: Long,
     ): BudgetAppendResult {
@@ -223,7 +223,7 @@ class FileReplaySink(
             streamed.fold(
                 onSuccess = { report ->
                     SinkResult.Success(
-                        stagedJsonFile = staged,
+                        stagedFile = staged,
                         frameCount = report.frameCount,
                         eventCount = report.eventCount,
                         estimatedDocumentBytes = estimatedDocumentBytes,
@@ -248,7 +248,7 @@ class FileReplaySink(
     }
 
     /** Deletes the temporary segment directory after a successful final write. */
-    fun discardWorkDir() {
+    override fun discardWorkDir() {
         if (workDir.exists()) {
             workDir.deleteRecursively()
         }

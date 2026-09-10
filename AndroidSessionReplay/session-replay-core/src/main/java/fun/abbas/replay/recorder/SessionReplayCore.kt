@@ -104,13 +104,27 @@ internal class DefaultSessionReplayBackend(
 
     override fun start(session: ReplaySession, callback: (ReplayStartResult) -> Unit) {
         val directory = resolveDirectory(session)
+        val fileName = resolveFileName(session)
         val output = try {
-            ReplayOutput(directory = directory, fileName = session.fileName)
+            ReplayOutput(directory = directory, fileName = fileName)
         } catch (t: Throwable) {
             callback(ReplayStartResult.Failure(ReplayError.from(t)))
             return
         }
         start(output, session, callback)
+    }
+
+    private fun resolveFileName(session: ReplaySession): String {
+        return when (config.encoding) {
+            `fun`.abbas.replay.recorder.api.ReplayEncoding.JSON_V1 -> session.fileName
+            `fun`.abbas.replay.recorder.api.ReplayEncoding.PROTOBUF_V1 -> when {
+                session.fileName.endsWith(".replay.pb") -> session.fileName
+                session.fileName == "session.replay" -> "session.replay.pb"
+                session.fileName.endsWith(".replay") ->
+                    session.fileName.removeSuffix(".replay") + ".replay.pb"
+                else -> session.fileName
+            }
+        }
     }
 
     override fun start(

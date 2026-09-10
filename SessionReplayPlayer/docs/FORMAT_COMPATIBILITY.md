@@ -2,7 +2,7 @@
 
 ## Current version
 
-当前唯一冻结格式为：
+当前唯一冻结的 **JSON** 格式为：
 
 ```text
 format = android-session-replay
@@ -10,6 +10,16 @@ version = 1
 ```
 
 权威定义见 [REPLAY_FORMAT_V1.md](REPLAY_FORMAT_V1.md)。
+
+并行的二进制容器（M3，**不替代** JSON v1）使用独立标识，见 [IMPLEMENTATION_BINARY_PROTOBUF.md](IMPLEMENTATION_BINARY_PROTOBUF.md)：
+
+```text
+format = android-session-replay-pb
+version = 1
+file   = *.replay.pb
+```
+
+`.replay.enc` 加密封装单独版本化；当前内层明文仍为 JSON Format v1。
 
 ## Reader policy
 

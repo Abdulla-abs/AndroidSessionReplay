@@ -15,6 +15,8 @@
 
 ## Unreleased
 
+当前开发基线：`0.1.2` 已于 2026-09-09 发布。RC 冻结与稳定性观察均已结束；性能、soak、低端设备和丢帧专项按既定决策跳过，不作为当前待办。
+
 ### Changed
 
 - **流式 Replay 完整性校验**：明文 finalize / recovery 的 `ReplayFileIntegrityChecker` 改为委托 `StreamingReplayIntegrityChecker`（顺序扫描 JSON，不构造完整 `ReplayDocument`）；原整文件 decode 路径保留为内部 `FullReplayIntegrityChecker`（测试对照 / 调试）。
@@ -24,7 +26,7 @@
 
 - `medium-normal-5m`：End heap Δ **+4.30 MiB**；Recording heap Δ **+0.66 MiB**；finalize **14.225s**（30s 设备预算内）；recovery **3/3**。
 - Host JVM finalize 分阶段 profiling（~5 MiB）：写出 ~141ms、单次 streaming integrity ~100ms、双次 promote-like ~197ms；设备 ~14s 主要由低端 I/O/CPU 主导。
-- **关闭 finalize 优化专项**；进入稳定性观察。不跑 15m soak；加密完整 decode→流式校验为独立 P2。
+- **关闭 finalize 优化专项**；15m soak、真实设备性能/内存/丢帧专项按决策跳过。加密完整 decode→流式校验仍为独立 P2，尚未排期。
 
 ### Tests
 
@@ -50,7 +52,7 @@
 
 ### Next
 
-- 稳定性观察后开展真实设备性能、内存、队列深度和丢帧专项。
+- 下一开发重点：**M3 新增** `.replay.pb`（分块 Protobuf），不替换 Format v1 JSON；默认仍 `JSON_V1`。`:session-replay-protocol` 已改为纯 JVM，供 Android 与 Player 共用；Player decoder 尚未落地。方案见 `SessionReplayPlayer/docs/IMPLEMENTATION_BINARY_PROTOBUF.md`。
 
 本仓库的版本变更记录。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 

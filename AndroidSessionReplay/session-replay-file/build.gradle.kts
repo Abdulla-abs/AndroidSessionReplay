@@ -33,6 +33,7 @@ android {
 
 dependencies {
     api(project(":session-replay-api"))
+    api(project(":session-replay-protocol"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.serialization.json)
 

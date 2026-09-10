@@ -1,8 +1,8 @@
 # R8 / Release 发布硬化实施方案
 
-状态：**release 开启 R8 已通过；真机人工闭环已完成；随 `v1.0.0-rc.1` 冻结进入稳定性观察**
+状态：**release 开启 R8 已通过；真机人工闭环已完成；已随 `0.1.2` 发布**
 
-优先级：**已完成（发布硬化）；稳定性观察中，不扩展新功能**
+优先级：**已完成（发布硬化）；后续仅在回归或接入变化时维护**
 
 前置能力：Replay Format v1、隐私（View/Compose）、跨设备加密、CrossProjectFixtureRunner 解密、Demo 默认加密均已完成。本阶段**不再扩展录制格式**；**加密链路冻结**。
 
@@ -75,7 +75,7 @@ Android release APK → 录制 → Export replay file + Export PAK → Desktop P
 - API 24–25 真机 / 模拟器上 `AtomicFileMoves.moveIfAbsent` 的 `Os.link` + `Os.remove` 路径（当前加密 recovery 真机仅 API 28）。
 - 生产上传密钥库 / Play App Signing（当前 release 仍绑 debug signing）。
 
-## 6. 下一阶段（稳定性观察结束后）
+## 6. 后续维护
 
 观察期内：仅修阻塞缺陷与文档；不修改加密链路。
 

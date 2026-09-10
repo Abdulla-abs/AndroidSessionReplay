@@ -130,15 +130,19 @@ internal interface ReplaySink {
 
 验收：异常退出不生成伪成功文件；可恢复文件可被 Player 打开；主线程无 JSON 编码和文件 IO。
 
-### M3：二进制格式（P2）
+### M3：二进制格式（P2）— **新增** `.replay.pb`，不替换 JSON
 
-- 定义版本化 Protocol Buffers schema。
-- 采用 `Header + Chunk + Footer/Index`，而非单个巨型 Document。
-- 节点 ID、坐标、文本和资源字典化；资源按 SHA-256 去重。
-- 对 Chunk 使用 gzip/Zstandard 等压缩。
-- 保留 v1 JSON 导出和迁移工具。
+详细方案见 [IMPLEMENTATION_BINARY_PROTOBUF.md](IMPLEMENTATION_BINARY_PROTOBUF.md)。
 
-验收：典型录制体积显著下降；旧 Player 继续读取 JSON；新 Player 能恢复二进制文件；schema 支持新增字段向后兼容。
+核心决策：
+
+- **新增** `.replay.pb`（`format = android-session-replay-pb`，独立版本号）；**保留** `.replay`（Format v1 JSON）与 `.replay.enc`（内层暂仍 JSON）。
+- 新增模块 `:session-replay-protocol`（纯 JVM：`.proto` + 生成类 + framed chunk IO）；映射 / Sink 在 `:session-replay-file`；**不要**把 Protobuf 放进 `session-replay-core`；**不要**在 Player 另维护一份 `.proto`。
+- `ReplayDocument` 仍是 Player 内部统一模型；Protobuf 只负责传输/持久化。
+- 默认 `ReplayEncoding.JSON_V1`，避免 `0.1.2` 用户升级后无法读取。
+- 第一阶段：未压缩 Protobuf 写出 + Player 解码 + 与 JSON **语义等价**；压缩、资源去重、随机定位优化放第二阶段。
+
+验收（第一阶段）：Android 可写 `.replay.pb`，Desktop Player 可打开，且与同源 JSON 播放结果语义一致；旧 JSON / legacy / `.replay.enc` 不回归。
 
 ### M4：Dialog 和多 Window（P3）
 
@@ -205,8 +209,8 @@ internal interface ReplaySink {
 
 待续：
 
-- **M2 + StreamingV1JsonWriter（已落地）**：录制期 heap 门禁 `<20MiB`；1m streaming finalize ≈3.8s。End heap 已改流式 integrity；finalize 优化专项已关闭。
-- 15 分钟 soak / 10–50 MiB 容量 / 多设备对比。
+- **M3 二进制格式（进行中）**：提交 1–4 + protocol 纯 JVM 跨工程共享已落地；Player `ProtoReplayDecoder` 尚未实现（须先具备 `jvmMain`→protocol 依赖，见 BINARY_PROTOBUF §3.2）。默认仍 JSON v1。
+- 15 分钟 soak / 10–50 MiB 容量 / 多设备对比（已明确跳过，不作为默认下一步）。
 - 加密路径完整 decode → 流式内层校验（独立 P2）。
 
 ### P1 抗打断验证（2026-09-10）

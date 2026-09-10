@@ -1,8 +1,10 @@
 # 大文件与性能测试实施文档
 
-> 状态（2026-09-10）：**功能冻结 / 稳定性观察**。M2 + StreamingV1JsonWriter + 零拷贝 promote + 流式 integrity 已验收。ak30a5 5m 基线：End heap **+4.30 MiB**、Recording heap **+0.66 MiB**、finalize **14.225s**（30s 设备预算内）、recovery **3/3**。finalize 分阶段 profiling 后**关闭 finalize 优化专项**；15 分钟 soak / 加密流式 P2 / 多设备扩测暂缓。
+> 状态（2026-09-10）：**专项已关闭，结果保留作历史基线**。M2 + StreamingV1JsonWriter + 零拷贝 promote + 流式 integrity 已验收。ak30a5 5m 基线：End heap **+4.30 MiB**、Recording heap **+0.66 MiB**、finalize **14.225s**（30s 设备预算内）、recovery **3/3**。15 分钟 soak、多设备扩测按决策跳过；加密流式 P2 尚未排期。
 
 ## 当前状态（2026-09-10）
+
+`0.1.2` 已发布。本页不再代表当前执行中的稳定性观察任务。
 
 ### 已完成
 
@@ -16,7 +18,7 @@
 - staged 异常路径 / 原子 promote JVM 测试；`ReplayClock` + 快速 5 分钟数据量 JVM 测试（真机性能测仍用真实时钟）；
 - `javaHeapRecordingDeltaBytes` + 1m/5m 自动化门禁（`< 20 MiB`）；
 - TCL ak30a5 / API 28：M1 / M2 / streaming / 零拷贝 promote / **流式 integrity** 对比测量；
-- finalize Host JVM 分阶段 profiling → **专项关闭**，进入稳定性观察。
+- finalize Host JVM 分阶段 profiling → **专项关闭**，结果仅作为历史基线。
 
 ### 暂缓 / 跳过
 
@@ -111,7 +113,7 @@
 
 - 录制期 heap 门禁：`javaHeapRecordingDeltaBytes < 20 MiB`；本轮 5m recording Δ **+0.66 MiB**。
 - 流式 integrity 使 End heap 从 **+24.2 MiB → +4.30 MiB**，确认原先峰值来自整文件 decode。
-- finalize 分阶段 profiling 后无高收益单点优化；**关闭 finalize 优化专项**，进入稳定性观察。
+- finalize 分阶段 profiling 后无高收益单点优化；**关闭 finalize 优化专项**，不再作为当前开发周期任务。
 - 队列峰值仍为 2，无丢帧；产出仍为合法 Format v1。
 
 运行时长用例：
