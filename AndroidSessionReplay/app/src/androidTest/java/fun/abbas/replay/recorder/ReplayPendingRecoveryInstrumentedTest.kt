@@ -38,38 +38,42 @@ class ReplayPendingRecoveryInstrumentedTest {
         )
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val outputRef = AtomicReference<ReplayOutput>()
                 scenario.onActivity { activity ->
                     val dir = File(activity.cacheDir, "instrumented-recovery").also {
                         SessionReplayTestSupport.cleanDir(it)
                     }
                     val output = ReplayOutput(dir, "crash-session.replay")
+                    outputRef.set(output)
                     val document = minimalDocument()
                     output.tempFile.writeText(
                         ReplayJson.format.encodeToString(ReplayDocument.serializer(), document),
                     )
                     assertTrue(output.tempFile.exists())
                     assertFalse(output.finalFile.exists())
-
-                    val callbackThread = AtomicReference<Thread>()
-                    val resultsRef = AtomicReference<List<PendingReplayRecoveryResult>>()
-                    val latch = CountDownLatch(1)
-
-                    SessionReplay.scheduleRecoverPending(dir) { results ->
-                        callbackThread.set(Thread.currentThread())
-                        resultsRef.set(results)
-                        latch.countDown()
-                    }
-
-                    assertTrue(latch.await(15, TimeUnit.SECONDS))
-                    assertEquals(Looper.getMainLooper().thread, callbackThread.get())
-                    assertEquals(1, resultsRef.get().size)
-                    assertTrue(resultsRef.get().single() is PendingReplayRecoveryResult.Recovered)
-                    assertTrue(output.finalFile.exists())
-                    assertFalse(output.tempFile.exists())
-                    assertTrue(
-                        ReplayFileIntegrityChecker(1024 * 1024L).check(output.finalFile).isSuccess,
-                    )
                 }
+
+                val output = outputRef.get()
+                val callbackThread = AtomicReference<Thread>()
+                val resultsRef = AtomicReference<List<PendingReplayRecoveryResult>>()
+                val latch = CountDownLatch(1)
+
+                // Must wait on the instrumentation thread: the callback is delivered on main.
+                SessionReplay.scheduleRecoverPending(output.directory) { results ->
+                    callbackThread.set(Thread.currentThread())
+                    resultsRef.set(results)
+                    latch.countDown()
+                }
+
+                assertTrue(latch.await(15, TimeUnit.SECONDS))
+                assertEquals(Looper.getMainLooper().thread, callbackThread.get())
+                assertEquals(1, resultsRef.get().size)
+                assertTrue(resultsRef.get().single() is PendingReplayRecoveryResult.Recovered)
+                assertTrue(output.finalFile.exists())
+                assertFalse(output.tempFile.exists())
+                assertTrue(
+                    ReplayFileIntegrityChecker(1024 * 1024L).check(output.finalFile).isSuccess,
+                )
             }
         } finally {
             SessionReplayTestSupport.restoreDemo()

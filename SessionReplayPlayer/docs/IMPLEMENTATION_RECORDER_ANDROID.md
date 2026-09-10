@@ -258,7 +258,7 @@ Android Recorder 生成文件后，将文件复制到 `SessionReplayPlayer` 的�
 
 实现要点：
 
-- `ReplayFileIntegrityChecker`：读盘 → 严格 UTF-8/JSON → `ReplayWriterValidator`（含资源 `byteSize`/`sha256`）→ 文件级报告；
+- `ReplayFileIntegrityChecker`：委托 `StreamingReplayIntegrityChecker`（严格 UTF-8 tokenizer 流式扫描 + 资源 Base64/`byteSize`/`sha256`）→ 文件级报告；`FullReplayIntegrityChecker` 保留整文件 decode 对照；
 - `PendingReplayRecovery`：扫描 `*.replay.tmp`，结果分类为 `Recovered` / `Rejected` / `Ignored` / `Failed`；
 - `AtomicReplayFileWriter`：写临时文件后复验，原子移动后再复验正式文件；
 - `DefaultReplayRecorder.scheduleRecoverPending`：后台线程恢复，不阻塞录制启动主路径。

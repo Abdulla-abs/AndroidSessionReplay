@@ -1,9 +1,21 @@
 # 异常退出恢复与 Replay 文件完整性校验实施方案
 
-状态：**已验证**  
+状态：**已验证**（性能专项结论：明文流式 integrity 已达成内存目标；finalize 延迟不作为当前交付阻塞项）
 范围：Android Recorder 文件可靠性，不包含真实性能验收、加密和上传能力。
 
-### 验证记录（2026-09-09）
+### 验证记录（2026-09-10）
+
+| 项 | 结果 |
+|---|---|
+| JVM | `:session-replay-file:testDebugUnitTest`（含流式 integrity / 尾逗号）通过 |
+| Android instrumentation | `ReplayPendingRecoveryInstrumentedTest` **3/3 通过** |
+| 设备 | TCL Multimedia `ak30a5`（`192.168.5.135:5555`），Android **9** / API **28** |
+| 命令 | `.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=fun.abbas.replay.recorder.ReplayPendingRecoveryInstrumentedTest"` |
+| 说明 | `scheduleRecoverPending` 回调在主线程投递；instrumented 用例须在 instrumentation 线程 `await`，避免在 `onActivity` 主线程死锁 |
+
+说明：`connectedDebugAndroidTest` 不支持 `--tests`；需用 `android.testInstrumentationRunnerArguments.class` 过滤。本验证属于可靠性/故障恢复，不是真实设备性能验收。
+
+### 历史验证记录（2026-09-09）
 
 | 项 | 结果 |
 |---|---|
@@ -11,8 +23,6 @@
 | Android instrumentation | `ReplayPendingRecoveryInstrumentedTest` **3/3 通过** |
 | 设备 | TCL Multimedia `ak30a5`（`192.168.5.135:5555`），Android **9** / API **28** |
 | 命令 | `.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=fun.abbas.replay.recorder.ReplayPendingRecoveryInstrumentedTest"` |
-
-说明：`connectedDebugAndroidTest` 不支持 `--tests`；需用 `android.testInstrumentationRunnerArguments.class` 过滤。本验证属于可靠性/故障恢复，不是真实设备性能验收。
 
 ## 1. 目标
 
@@ -103,14 +113,15 @@ class ReplayFileIntegrityChecker(
 
 `IntegrityReport` 至少包含：文件字节数、文件 SHA-256、frame/event/resource 数量。
 
-检查顺序：
+生产路径（2026-09-10 起）委托 `StreamingReplayIntegrityChecker`：
 
 1. 文件存在、可读且未超过大小限制；
-2. UTF-8 严格解码（非法序列立即失败）；
-3. `ReplayDocument` JSON 反序列化；
-4. `ReplayWriterValidator.validate(...)`；
-5. 资源 Base64、`byteSize` 和 `sha256` 校验；
-6. 生成文件级完整性报告。
+2. 边读边算文件 SHA-256（`DigestInputStream`），超过 `maxFileBytes` 立即失败；
+3. 严格 UTF-8 JSON tokenizer 顺序扫描（不持有完整 JSON String / ByteArray / `ReplayDocument`）；
+4. 流式校验顶层字段、header、frames（Full Snapshot 拓扑）、events、resources（Base64 / `byteSize` / `sha256`）；
+5. 生成 `IntegrityReport`（含可选 `fullSnapshotCount` / `durationMs`）。
+
+对照 / 调试仍保留 `FullReplayIntegrityChecker`（整文件 decode → `ReplayWriterValidator`）。加密 envelope 内层校验暂仍走完整 decode（P2）。
 
 文件级 SHA-256用于报告、日志和后续上传协议，不写入 Replay JSON 自身，避免自引用。
 
@@ -223,4 +234,3 @@ Replay Format v1 的资源字段已有可选 `sha256`。实现时应：
 - 恢复流程可重复执行且不覆盖有效文件；
 - 现有跨项目 fixture 和 Player 回归测试通过；
 - 文档明确该任务属于可靠性专项，不改变阶段 D 性能专项暂缓结论。
-

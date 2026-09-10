@@ -1,6 +1,6 @@
 # 大文件与性能测试实施文档
 
-> 状态（2026-09-10）：**M2 + StreamingV1JsonWriter + 零拷贝 promote / 256 KiB hard cap 已接入**。录制期 heap 平坦；finalize 流式写出 v1 JSON；staged→temp 不再整文件复制。完整性校验仍会短暂解码整文件（下一步专项）。15 分钟 soak / 10–50 MiB / 多设备仍暂缓。
+> 状态（2026-09-10）：**功能冻结 / 稳定性观察**。M2 + StreamingV1JsonWriter + 零拷贝 promote + 流式 integrity 已验收。ak30a5 5m 基线：End heap **+4.30 MiB**、Recording heap **+0.66 MiB**、finalize **14.225s**（30s 设备预算内）、recovery **3/3**。finalize 分阶段 profiling 后**关闭 finalize 优化专项**；15 分钟 soak / 加密流式 P2 / 多设备扩测暂缓。
 
 ## 当前状态（2026-09-10）
 
@@ -15,22 +15,49 @@
 - staged JSON **零拷贝 promote**（写到 `tempFile` + 同目录 rename）与 **256 KiB segment hard cap**；
 - staged 异常路径 / 原子 promote JVM 测试；`ReplayClock` + 快速 5 分钟数据量 JVM 测试（真机性能测仍用真实时钟）；
 - `javaHeapRecordingDeltaBytes` + 1m/5m 自动化门禁（`< 20 MiB`）；
-- TCL ak30a5 / API 28：M1 / M2 / streaming / 零拷贝 promote 对比测量。
+- TCL ak30a5 / API 28：M1 / M2 / streaming / 零拷贝 promote / **流式 integrity** 对比测量；
+- finalize Host JVM 分阶段 profiling → **专项关闭**，进入稳定性观察。
 
 ### 暂缓 / 跳过
 
 以下任务当前明确跳过，不作为本阶段已完成项：
 
 - [x] 真机 1 分钟 Recorder 测试；
-- [x] 真机 5 分钟 long 测试；
-- [ ] 真机 15 分钟 soak 测试；
+- [x] 真机 5 分钟 long 测试（含流式 integrity 复测）；
+- [ ] 真机 15 分钟 soak 测试（稳定性观察期间默认不跑）；
 - [ ] 真实 Recorder 生成 10–50 MiB 文件；
 - [x] 一台低端设备上的主线程、内存和队列基线（首轮）；
-- [ ] 流式完整性校验（去掉 finalize 整文件 decode 峰值）。
+- [x] 流式完整性校验（`StreamingReplayIntegrityChecker` + tokenizer；JVM 5 MiB 对照 + 损坏输入覆盖 + ak30a5 5m End heap 复测）；
+- [x] finalize 分阶段 profiling → **专项关闭**。
 
-仍暂缓原因：soak、流式 integrity、10–50 MiB 容量和多设备覆盖未完成。
+仍暂缓原因：soak、10–50 MiB 真机容量和多设备覆盖未完成；加密路径内层仍完整 decode（独立 P2）。这些项目**不阻塞**当前冻结版本。
 
-当前决策：录制期内存已解决；零拷贝收益有限但有效；**主要瓶颈是整文件 integrity decode**。下一步进入流式 integrity 专项。`ReplayClock` 接入 `DefaultReplayRecorder` 留作其后独立测试增强。15 分钟 soak 仍可暂缓。
+### 冻结决策与验收基线
+
+| 指标 | 基线 | 结论 |
+|---|---:|---|
+| End heap Δ | **+4.30 MiB** | 达标（目标 `< +10 MiB`） |
+| Recording heap Δ | **+0.66 MiB** | 达标（门禁 `< +20 MiB`） |
+| finalizeMs | **14225** | 接受为 ak30a5 设备预算内结果（测试预算 30s；`< 10s` 仅 aspirational） |
+| dropped / queuePeak | **0 / 2** | 达标 |
+| recovery | **3/3** | `ReplayPendingRecoveryInstrumentedTest` 通过 |
+
+**finalize 分阶段 profiling（Host JVM ~5 MiB，`FinalizePhaseTimingTest`）**
+
+| 阶段 | 耗时 |
+|---|---:|
+| JSON 组装写出 | 141 ms |
+| streaming integrity（temp） | 101 ms |
+| rename | ~0 ms |
+| streaming integrity（final） | 96 ms |
+| promote-like 合计（双次 integrity） | 197 ms |
+| full integrity 对照（单次） | 81 ms |
+
+结论：promote 固定双次 integrity，rename 可忽略；Host 上写出/扫描均为百毫秒级。ak30a5 上 ~14s 主要来自低端闪存 I/O + 较慢 CPU 下的分段 JSON 组装与双次全文件扫描，**没有明确可单独下刀的高收益算法热点**。去掉第二次 integrity 会削弱原子落盘保证，不作为本版本改动。**关闭 finalize 优化专项**。
+
+稳定性观察：只处理崩溃、数据损坏、恢复失败、OOM、ANR 或明显回归。加密完整 decode → 流式校验留作独立 P2。大文件 JVM 对照：默认 5 MiB；20/50 MiB 需 `-Dstreaming.integrity.large=true`。
+
+报告：`build/performance-summaries/finalize-phase-timing-5mib.txt`、`medium-normal-5m-streaming-integrity-2026-09-10.json`。
 
 ### 真机结果（TCL ak30a5 / API 28）
 
@@ -55,17 +82,36 @@
 | medium-normal-1m | 2 / 32 | 0 | **3840** | **+1.2 MiB** | +21.2 MiB | +3.2 MiB | ~1.08 MiB |
 | medium-normal-5m（streaming 初轮） | 2 / 32 | 0 | ~14435 | ~+2.7 MiB | ~+24 MiB | — | ~5.33 MiB |
 
-#### M2 + Streaming + 零拷贝 promote / 256 KiB hard cap（本轮）
+#### M2 + Streaming + 零拷贝 promote / 256 KiB hard cap
 
 | 场景 | queuePeak | dropped | finalizeMs | Recording heap Δ | End heap Δ | Native Δ | replayBytes |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | medium-normal-5m | **2** | **0** | **13963** | **+1.7 MiB** | **+24.2 MiB** | +4.0 MiB | **5.34 MiB** |
 
+#### M2 + Streaming + 零拷贝 + 流式 integrity（冻结基线，2026-09-10）
+
+| 场景 | queuePeak | dropped | finalizeMs | Recording heap Δ | End heap Δ | Native Δ | replayBytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| medium-normal-5m | **2** | **0** | **14225** | **+0.66 MiB** | **+4.30 MiB** | +4.04 MiB | **5.34 MiB** |
+
+验收对照（冻结基线）：
+
+| 指标 | 目标 | 本轮 | 结论 |
+|---|---:|---:|---|
+| End heap Δ | `< +10 MiB` | **+4.30 MiB** | 达标 |
+| finalizeMs | 设备预算 30s（`< 10s` aspirational） | **14.225s** | 接受为基线；专项关闭 |
+| Recording heap Δ | `< +20 MiB` | **+0.66 MiB** | 达标 |
+| dropped / queuePeak | 0 / 有界 | **0 / 2** | 达标 |
+| replayBytes | ~5 MiB | **5.34 MiB** | 达标 |
+| Replay integrity / recovery | 通过 | OK / 3/3 | 达标 |
+
+原始 summary：`AndroidSessionReplay/build/performance-summaries/medium-normal-5m-streaming-integrity-2026-09-10.json`（设备路径 `cache/perf-long/summaries/performance-summary.json`）。
+
 观察：
 
-- 录制期 heap 门禁：`javaHeapRecordingDeltaBytes < 20 MiB`（1m/5m instrumented 已断言）；本轮 5m recording Δ **+1.7 MiB**。
-- Streaming finalize 去掉「全量 ReplayDocument + 二次 encode」；零拷贝使 5m finalize 从 ~14.4s 降到 **13.96s**（有限但有效）。
-- End heap 仍约 **+24.2 MiB**，主因是 `ReplayFileIntegrityChecker` 仍整文件 decode；下一步做流式校验。
+- 录制期 heap 门禁：`javaHeapRecordingDeltaBytes < 20 MiB`；本轮 5m recording Δ **+0.66 MiB**。
+- 流式 integrity 使 End heap 从 **+24.2 MiB → +4.30 MiB**，确认原先峰值来自整文件 decode。
+- finalize 分阶段 profiling 后无高收益单点优化；**关闭 finalize 优化专项**，进入稳定性观察。
 - 队列峰值仍为 2，无丢帧；产出仍为合法 Format v1。
 
 运行时长用例：
@@ -459,6 +505,10 @@ summary 不得包含用户输入、密码、完整 replay 内容或设备上的�
 - finalize 超时；
 - Player decode OOM；
 - 非法文件导致崩溃或长时间无响应。
+
+如果 finalize 分阶段 profiling 后没有明确的高收益优化点，则接受当前约 14s 的 finalize 结果（在 ak30a5 的 30s 设备预算内），关闭后续 finalize 优化，转入稳定性观察。
+
+**已执行（2026-09-10）**：Host JVM ~5 MiB 分阶段 timing 完成；结论为设备 I/O/CPU 主导、无单独高收益算法改动 → **专项已关闭**。
 
 ## 11. 完成定义
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **流式 Replay 完整性校验**：明文 finalize / recovery 的 `ReplayFileIntegrityChecker` 改为委托 `StreamingReplayIntegrityChecker`（顺序扫描 JSON，不构造完整 `ReplayDocument`）；原整文件 decode 路径保留为内部 `FullReplayIntegrityChecker`（测试对照 / 调试）。
+- `IntegrityReport` 增加可选 `fullSnapshotCount`、`durationMs`（默认兼容旧调用方）。
+
+### Performance baseline (ak30a5 / API 28)
+
+- `medium-normal-5m`：End heap Δ **+4.30 MiB**；Recording heap Δ **+0.66 MiB**；finalize **14.225s**（30s 设备预算内）；recovery **3/3**。
+- Host JVM finalize 分阶段 profiling（~5 MiB）：写出 ~141ms、单次 streaming integrity ~100ms、双次 promote-like ~197ms；设备 ~14s 主要由低端 I/O/CPU 主导。
+- **关闭 finalize 优化专项**；进入稳定性观察。不跑 15m soak；加密完整 decode→流式校验为独立 P2。
+
+### Fixed
+
+- Instrumented `ReplayPendingRecoveryInstrumentedTest`：避免在 `onActivity` 主线程 `await` 与主线程 recovery 回调死锁。
+
+### Not changed
+
+- Replay Format v1 与加密 envelope 协议不变；加密路径内层仍完整 decode（后续 `StreamingReplayEnvelopeWriter` / 流式内层校验为 P2）。
+
 ## [0.1.2] — 2026-09-09
 
 ### Added
