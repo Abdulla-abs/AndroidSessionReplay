@@ -12,13 +12,15 @@ import `fun`.abbas.session_replay_player.player.model.PlayerUiState
 import `fun`.abbas.session_replay_player.player.model.ReplayFileProtection
 import `fun`.abbas.session_replay_player.player.model.buildTimelineAnalysis
 import `fun`.abbas.session_replay_player.player.timeline.PlaybackClock
-import `fun`.abbas.session_replay_player.player.unreachableNodeIds
+import `fun`.abbas.session_replay_player.player.unreachableNodeRefs
 import `fun`.abbas.session_replay_player.replay.ReplayCore
 import `fun`.abbas.session_replay_player.replay.export.toPrettyJson
 import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 import `fun`.abbas.session_replay_player.replay.model.ReplayResource
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.model.allNodeRefs
+import `fun`.abbas.session_replay_player.replay.model.findNode
 import `fun`.abbas.session_replay_player.replay.resource.ReplayPlaceholders
 import `fun`.abbas.session_replay_player.replay.resource.ReplayResourceLoader
 import `fun`.abbas.session_replay_player.replay.resource.ResourceLoadState
@@ -88,8 +90,8 @@ class ReplayPlayerViewModel(
                 val showBounds = !current.showBounds
                 current.copy(
                     showBounds = showBounds,
-                    unreachableNodeIds = if (showBounds) {
-                        current.currentState?.unreachableNodeIds().orEmpty()
+                    unreachableNodeRefs = if (showBounds) {
+                        current.currentState?.unreachableNodeRefs().orEmpty()
                     } else {
                         emptyList()
                     },
@@ -103,7 +105,7 @@ class ReplayPlayerViewModel(
                 it.copy(showStructuredOverlay = !it.showStructuredOverlay)
             }
             PlayerAction.DismissRecoveryWarning -> _state.update { it.copy(recoveryWarning = null) }
-            is PlayerAction.SelectNode -> _state.update { it.copy(selectedNodeId = action.nodeId) }
+            is PlayerAction.SelectNode -> _state.update { it.copy(selectedNode = action.node) }
             is PlayerAction.SelectAtSource -> selectAtSource(action.x, action.y)
             PlayerAction.CopyCurrentFrameJson -> copyCurrentFrameJson()
         }
@@ -146,8 +148,8 @@ class ReplayPlayerViewModel(
                 canGoNextFrame = false,
                 events = emptyList(),
                 selectedEventIndex = null,
-                selectedNodeId = null,
-                unreachableNodeIds = emptyList(),
+                selectedNode = null,
+                unreachableNodeRefs = emptyList(),
                 resourceStates = emptyMap(),
                 recoveryWarning = null,
                 timelineMarkers = emptyList(),
@@ -251,8 +253,8 @@ class ReplayPlayerViewModel(
                         timelineMarkers = analysis.markers,
                         nodeAppearances = analysis.nodeAppearances,
                         selectedEventIndex = null,
-                        selectedNodeId = null,
-                        unreachableNodeIds = resolved?.state?.unreachableNodeIds().orEmpty(),
+                        selectedNode = null,
+                        unreachableNodeRefs = resolved?.state?.unreachableNodeRefs().orEmpty(),
                         resourceStates = emptyMap(),
                         recoveryWarning = resolved?.recoveryWarning,
                     )
@@ -281,8 +283,8 @@ class ReplayPlayerViewModel(
                         timelineMarkers = emptyList(),
                         nodeAppearances = emptyMap(),
                         selectedEventIndex = null,
-                        selectedNodeId = null,
-                        unreachableNodeIds = emptyList(),
+                        selectedNode = null,
+                        unreachableNodeRefs = emptyList(),
                         resourceStates = emptyMap(),
                         recoveryWarning = null,
                     )
@@ -351,7 +353,7 @@ class ReplayPlayerViewModel(
 
     private fun selectAtSource(x: Double, y: Double) {
         val hit = _state.value.currentState?.hitTest(x, y)
-        _state.update { it.copy(selectedNodeId = hit?.id) }
+        _state.update { it.copy(selectedNode = hit?.ref) }
     }
 
     private fun ensurePlaybackLoop() {
@@ -387,12 +389,13 @@ class ReplayPlayerViewModel(
             revision != null &&
             revision == lastStructureRevision &&
             previousState != null &&
-            previousState.nodes.isNotEmpty()
+            (previousState.nodes.isNotEmpty() || previousState.windows.isNotEmpty())
         ) {
             previousState.copy(
                 timestampMs = positionMs,
                 visibleEvents = loaded.eventsUpTo(positionMs),
                 screenshotResourceId = resolved.state.screenshotResourceId,
+                windows = resolved.state.windows,
             )
         } else {
             lastStructureRevision = revision
@@ -400,8 +403,8 @@ class ReplayPlayerViewModel(
         }
 
         _state.update {
-            val retainedSelection = it.selectedNodeId?.takeIf { id ->
-                replayState?.nodes?.containsKey(id) == true
+            val retainedSelection = it.selectedNode?.takeIf { ref ->
+                replayState?.findNode(ref) != null
             }
             it.copy(
                 positionMs = positionMs,
@@ -412,9 +415,9 @@ class ReplayPlayerViewModel(
                 structureRevisionMs = resolved?.structureRevisionMs,
                 canGoPreviousFrame = loaded.previousFrameTimestamp(positionMs) != null,
                 canGoNextFrame = loaded.nextFrameTimestamp(positionMs) != null,
-                selectedNodeId = retainedSelection,
-                unreachableNodeIds = if (it.showBounds) {
-                    replayState?.unreachableNodeIds().orEmpty()
+                selectedNode = retainedSelection,
+                unreachableNodeRefs = if (it.showBounds) {
+                    replayState?.unreachableNodeRefs().orEmpty()
                 } else {
                     emptyList()
                 },
@@ -430,9 +433,10 @@ class ReplayPlayerViewModel(
 
         val needed = LinkedHashSet<String>()
         replayState.screenshotResourceId?.let { needed += it }
-        replayState.nodes.values.forEach { node ->
-            node.resourceId?.let { needed += it }
-        }
+        replayState.allNodeRefs()
+            .map { (_, node) -> node }
+            .mapNotNull { it.resourceId }
+            .forEach { needed += it }
 
         // Cancel obsolete loads.
         val obsolete = resourceJobs.keys.filter { it !in needed }

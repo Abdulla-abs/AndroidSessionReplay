@@ -18,6 +18,7 @@ import `fun`.abbas.replay.recorder.writer.model.ScreenshotFrame
 import `fun`.abbas.replay.recorder.writer.model.SetChildren
 import `fun`.abbas.replay.recorder.writer.model.SetRootIds
 import `fun`.abbas.replay.recorder.writer.model.UpdateNode
+import `fun`.abbas.replay.recorder.writer.model.WindowDiffFrame
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -97,11 +98,32 @@ class ProtoRoundTripTest {
             ProtoDocumentMapper.chunkTypeFor(DiffSnapshotFrame(1L, emptyList())),
         )
         assertEquals(
+            ChunkType.DIFF_FRAME,
+            ProtoDocumentMapper.chunkTypeFor(
+                WindowDiffFrame(1L, windowId = "dialog:1", operations = emptyList()),
+            ),
+        )
+        assertEquals(
             ChunkType.SCREENSHOT_FRAME,
             ProtoDocumentMapper.chunkTypeFor(
                 ScreenshotFrame(2L, "shot", 1080, 2400),
             ),
         )
+    }
+
+    @Test
+    fun windowDiff_preservesWindowIdThroughProtobuf() {
+        val frame = WindowDiffFrame(
+            timestampMs = 50L,
+            windowId = "dialog:settings",
+            operations = listOf(
+                UpdateNode(nodeId = 2L, changes = NodeChanges(text = "Updated")),
+            ),
+        )
+        val restored = frame.toProto().toModel()
+        assertEquals(frame, restored)
+        assertTrue(restored is WindowDiffFrame)
+        assertEquals("dialog:settings", (restored as WindowDiffFrame).windowId)
     }
 
     private fun sampleDocument(): ReplayDocument {
@@ -150,6 +172,16 @@ class ProtoRoundTripTest {
                         SetChildren(nodeId = 1L, children = listOf(2L, 3L)),
                         RemoveNode(nodeId = 3L),
                         SetRootIds(rootIds = listOf(1L)),
+                    ),
+                ),
+                WindowDiffFrame(
+                    timestampMs = 150L,
+                    windowId = "dialog:1",
+                    operations = listOf(
+                        UpdateNode(
+                            nodeId = 2L,
+                            changes = NodeChanges(text = "Dialog"),
+                        ),
                     ),
                 ),
                 ScreenshotFrame(

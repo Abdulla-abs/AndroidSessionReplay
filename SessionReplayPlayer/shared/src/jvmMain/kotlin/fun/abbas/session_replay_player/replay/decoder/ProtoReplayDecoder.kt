@@ -20,11 +20,13 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * Decodes ASRP framed `.replay.pb` into Player [ReplayDocument] (Format v1 semantics).
+ * Decodes ASRP framed `.replay.pb` into Player [ReplayDocument].
  *
- * Protobuf wire `format`/`version` are container-only; the restored document uses
- * [ReplayValidator.SUPPORTED_FORMAT] / [ReplayValidator.SUPPORTED_VERSION] so Diff /
- * timeline / UI stay on the frozen JSON contract.
+ * Protobuf wire `format`/`version` are container-only. Restored documents use
+ * [ReplayValidator.SUPPORTED_FORMAT] and Format **v2** ([ReplayValidator.VERSION_V2]):
+ * modern Recorder emits ASRP alongside JSON Format v2, and v2 remains a superset of
+ * v1 full/diff/screenshot semantics. Scene / windowDiff presence is still validated
+ * by [ReplayValidator].
  */
 object ProtoReplayDecoder {
 
@@ -232,6 +234,7 @@ object ProtoReplayDecoder {
                 val payload = reader.decodePayload(chunk)
                 when (chunk.type) {
                     ChunkType.FULL_SNAPSHOT,
+                    ChunkType.SCENE_SNAPSHOT,
                     ChunkType.DIFF_FRAME,
                     ChunkType.SCREENSHOT_FRAME,
                     -> frames.add(ReplayFramePayload.parseFrom(payload).toModel())
@@ -256,7 +259,7 @@ object ProtoReplayDecoder {
 
             val document = ReplayDocument(
                 format = ReplayValidator.SUPPORTED_FORMAT,
-                version = ReplayValidator.SUPPORTED_VERSION,
+                version = ReplayValidator.VERSION_V2,
                 header = container.header.toModel(),
                 frames = frames,
                 events = events,

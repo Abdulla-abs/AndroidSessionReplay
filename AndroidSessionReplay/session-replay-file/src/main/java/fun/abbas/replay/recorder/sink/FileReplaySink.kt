@@ -14,6 +14,8 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -66,7 +68,8 @@ class FileReplaySink(
     override val failure: RecorderWriteFailure? get() = writeFailed
     override val estimatedDocumentBytes: Long get() = budget?.estimatedDocumentBytes ?: 0L
     override val hasFullSnapshot: Boolean
-        get() = hasFullSnapshotFlag || openFrames.any { it is FullSnapshotFrame }
+        get() = hasFullSnapshotFlag ||
+            openFrames.any { it is FullSnapshotFrame || it is SceneSnapshotFrame }
     override val hasRecordingStopped: Boolean
         get() = hasRecordingStoppedFlag || openEvents.any { it.type == "recordingStopped" }
     val segmentWorkDir: File get() = workDir
@@ -121,6 +124,7 @@ class FileReplaySink(
         timestampMs: Long,
         screenId: String?,
         nodes: List<ReplayNode>,
+        windowId: String?,
         reserveHeadroom: Boolean,
     ): BudgetAppendResult {
         checkOpen()
@@ -137,9 +141,32 @@ class FileReplaySink(
         val frame = FullSnapshotFrame(
             timestampMs = normalized,
             screenId = screenId,
+            windowId = windowId,
             nodes = nodes,
         )
         return appendFrame(frame, reserveHeadroom)
+    }
+
+    override fun tryAddSceneSnapshot(
+        timestampMs: Long,
+        windows: List<ReplayWindowSnapshot>,
+        reserveHeadroom: Boolean,
+    ): BudgetAppendResult {
+        checkOpen()
+        if (writeFailed != null) {
+            return BudgetAppendResult.Accepted(estimatedDocumentBytes)
+        }
+        maybeTimedFlush()
+        val normalized = try {
+            timeline.normalizeFrame(timestampMs)
+        } catch (error: IllegalArgumentException) {
+            markFailed(error.message ?: "Invalid frame timestamp", error)
+            return BudgetAppendResult.Accepted(estimatedDocumentBytes)
+        }
+        return appendFrame(
+            SceneSnapshotFrame(timestampMs = normalized, windows = windows),
+            reserveHeadroom = reserveHeadroom,
+        )
     }
 
     override fun tryAddEvent(
@@ -262,7 +289,7 @@ class FileReplaySink(
         val encodedBytes = utf8Size(ReplayJson.format.encodeToString(ReplayFrame.serializer(), frame))
         openFrames += frame
         openFramesBytes += encodedBytes
-        if (frame is FullSnapshotFrame) {
+        if (frame is FullSnapshotFrame || frame is SceneSnapshotFrame) {
             hasFullSnapshotFlag = true
         }
         if (shouldFlush(openFrames.size, openFramesBytes)) {

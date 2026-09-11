@@ -20,6 +20,12 @@
 
 ## 3. 目标模块
 
+> 本节的原始模块图是 M1 的实施计划。当前已落地的 SDK 边界以
+> `AndroidSessionReplay/docs/MODULE_ARCHITECTURE.md` 为准：共有 ABI 位于
+> `:session-replay-api-base`，现代与 API 19 运行时分别通过
+> `:session-replay-api` 和 `:session-replay-api-legacy` 提供各自的
+> `SessionReplay` 门面，core 只实现并注册 backend。
+
 ```text
 :session-replay-api       // public API、配置、状态、错误、隐私标记
 :session-replay-core      // capture、WindowRegistry、diff、queue、状态机

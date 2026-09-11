@@ -1,39 +1,78 @@
 package `fun`.abbas.replay.recorder.writer
 
+import `fun`.abbas.replay.recorder.writer.model.AddNode
 import `fun`.abbas.replay.recorder.writer.model.DiffSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.FullSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.ScreenshotFrame
+import `fun`.abbas.replay.recorder.writer.model.UpdateNode
+import `fun`.abbas.replay.recorder.writer.model.WindowDiffFrame
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
- * Validates a document against replay format v1 rules before finalizing a `.replay` file.
+ * Validates a document against replay format rules before finalizing a `.replay` file.
+ *
+ * Modern writers emit [VERSION] (Format v2). [VERSION_V1] remains accepted for
+ * validation of legacy-shaped documents that must not contain scene/windowDiff.
  */
 object ReplayWriterValidator {
     const val FORMAT = "android-session-replay"
-    const val VERSION = 1
+    const val VERSION_V1 = 1
+    const val VERSION_V2 = 2
+    /** Current modern Recorder output version. */
+    const val VERSION = VERSION_V2
     const val MAX_SINGLE_RESOURCE_BYTES = 32L * 1024L * 1024L
     const val MAX_TOTAL_RESOURCE_BYTES = 128L * 1024L * 1024L
+
+    fun documentVersionFor(frames: List<`fun`.abbas.replay.recorder.writer.model.ReplayFrame>): Int =
+        if (frames.any { it is SceneSnapshotFrame || it is WindowDiffFrame }) {
+            VERSION_V2
+        } else {
+            VERSION_V1
+        }
 
     fun validate(document: ReplayDocument, maxFileBytes: Long = Long.MAX_VALUE): String? {
         if (document.format != FORMAT) {
             return "format must be $FORMAT"
         }
-        if (document.version != VERSION) {
-            return "version must be $VERSION"
+        if (document.version != VERSION_V1 && document.version != VERSION_V2) {
+            return "version must be $VERSION_V1 or $VERSION_V2"
         }
+        val isV2 = document.version == VERSION_V2
         validateHeader(document.header)?.let { return it }
         validateResources(document.resources)?.let { return it }
 
-        if (document.frames.none { it is FullSnapshotFrame }) {
-            return "document must contain at least one Full Snapshot frame"
+        if (!isV2) {
+            document.frames.forEachIndexed { index, frame ->
+                when (frame) {
+                    is SceneSnapshotFrame ->
+                        return "frame[$index] scene requires version $VERSION_V2"
+                    is WindowDiffFrame ->
+                        return "frame[$index] windowDiff requires version $VERSION_V2"
+                    else -> Unit
+                }
+            }
+        }
+
+        val hasRecoverySnapshot = document.frames.any {
+            it is FullSnapshotFrame || (isV2 && it is SceneSnapshotFrame)
+        }
+        if (!hasRecoverySnapshot) {
+            return if (isV2) {
+                "document must contain at least one Full Snapshot or Scene Snapshot frame"
+            } else {
+                "document must contain at least one Full Snapshot frame"
+            }
         }
 
         val resourcesById = document.resources.associateBy { it.id }
+        val knownWindowIds = LinkedHashSet<String>()
+        var hasRecoveryPoint = false
 
         var previousFrame = -1L
         document.frames.forEachIndexed { index, frame ->
@@ -45,8 +84,32 @@ object ReplayWriterValidator {
             }
             previousFrame = frame.timestampMs
             when (frame) {
-                is FullSnapshotFrame ->
+                is FullSnapshotFrame -> {
                     validateFullSnapshot(index, frame, resourcesById)?.let { return it }
+                    hasRecoveryPoint = true
+                    rememberFullWindows(frame, knownWindowIds)
+                }
+                is SceneSnapshotFrame -> {
+                    if (!isV2) {
+                        return "frame[$index] scene requires version $VERSION_V2"
+                    }
+                    validateSceneSnapshot(index, frame, resourcesById)?.let { return it }
+                    hasRecoveryPoint = true
+                    knownWindowIds.clear()
+                    knownWindowIds.addAll(frame.windows.map { it.id })
+                }
+                is WindowDiffFrame -> {
+                    if (!isV2) {
+                        return "frame[$index] windowDiff requires version $VERSION_V2"
+                    }
+                    validateWindowDiff(
+                        index,
+                        frame,
+                        resourcesById,
+                        knownWindowIds,
+                        hasRecoveryPoint,
+                    )?.let { return it }
+                }
                 is DiffSnapshotFrame, is ScreenshotFrame -> {
                     // Deep Diff/Screenshot validation remains Player-side for now;
                     // protobuf mapping round-trips the fields as-is.
@@ -154,6 +217,89 @@ object ReplayWriterValidator {
         }
         validateParentChild(frameIndex, frame.nodes, nodesById)?.let { return it }
         validateTopology(frameIndex, frame.nodes, nodesById)?.let { return it }
+        return null
+    }
+
+    private fun rememberFullWindows(
+        frame: FullSnapshotFrame,
+        knownWindowIds: MutableSet<String>,
+    ) {
+        val windowId = frame.windowId
+        if (!windowId.isNullOrBlank()) {
+            knownWindowIds.add(windowId)
+        }
+    }
+
+    private fun validateWindowDiff(
+        frameIndex: Int,
+        frame: WindowDiffFrame,
+        resourcesById: Map<String, ReplayResource>,
+        knownWindowIds: Set<String>,
+        hasRecoveryPoint: Boolean,
+    ): String? {
+        if (frame.windowId.isBlank()) {
+            return "frame[$frameIndex] windowDiff windowId must not be blank"
+        }
+        if (!hasRecoveryPoint) {
+            return "frame[$frameIndex] windowDiff requires a prior Full or Scene Snapshot recovery point"
+        }
+        if (frame.windowId !in knownWindowIds) {
+            return "frame[$frameIndex] windowDiff target window '${frame.windowId}' does not exist"
+        }
+        frame.operations.forEachIndexed { operationIndex, operation ->
+            when (operation) {
+                is AddNode -> {
+                    val resourceId = operation.node.resourceId
+                    if (resourceId != null) {
+                        if (resourceId.isBlank()) {
+                            return "frame[$frameIndex] windowDiff op[$operationIndex] AddNode resourceId must not be blank"
+                        }
+                        if (resourceId !in resourcesById) {
+                            return "frame[$frameIndex] windowDiff op[$operationIndex] AddNode resourceId '$resourceId' missing"
+                        }
+                    }
+                }
+                is UpdateNode -> {
+                    val resourceId = operation.changes.resourceId
+                    if (resourceId != null) {
+                        if (resourceId.isBlank()) {
+                            return "frame[$frameIndex] windowDiff op[$operationIndex] UpdateNode resourceId must not be blank"
+                        }
+                        if (resourceId !in resourcesById) {
+                            return "frame[$frameIndex] windowDiff op[$operationIndex] UpdateNode resourceId '$resourceId' missing"
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun validateSceneSnapshot(
+        frameIndex: Int,
+        frame: SceneSnapshotFrame,
+        resourcesById: Map<String, ReplayResource>,
+    ): String? {
+        val seenIds = HashSet<String>()
+        for ((windowIndex, window) in frame.windows.withIndex()) {
+            if (window.id.isBlank()) {
+                return "frame[$frameIndex] windows[$windowIndex] id must not be blank"
+            }
+            if (!seenIds.add(window.id)) {
+                return "frame[$frameIndex] duplicate window id ${window.id}"
+            }
+            val nodesById = HashMap<Long, ReplayNode>(window.nodes.size)
+            for (node in window.nodes) {
+                if (node.id in nodesById) {
+                    return "frame[$frameIndex] window ${window.id} duplicate node id ${node.id}"
+                }
+                validateNode(frameIndex, node, resourcesById)?.let { return it }
+                nodesById[node.id] = node
+            }
+            validateParentChild(frameIndex, window.nodes, nodesById)?.let { return it }
+            validateTopology(frameIndex, window.nodes, nodesById)?.let { return it }
+        }
         return null
     }
 

@@ -1,6 +1,7 @@
 package `fun`.abbas.replay.recorder.crypto
 
 import `fun`.abbas.replay.protocol.ReplayPayloadFormat
+import `fun`.abbas.replay.recorder.api.ReplayPortableKeyMaterial
 import java.security.SecureRandom
 
 /**
@@ -9,8 +10,8 @@ import java.security.SecureRandom
  * Production [prepare] writes **ASRENC02** (chunked AEAD).
  * [prepareFixed] defaults to **ASRENC01** for cross-project fixture vectors.
  *
- * [prepare] copies bytes from the provided [ReplayPortableKey] and does **not** destroy it.
- * Encrypted start wraps [acquire][ReplayPortableKeyProvider.acquire] in [withAcquiredPortableKey]
+ * [prepare] copies bytes from the provided [ReplayPortableKeyMaterial] and does **not** destroy it.
+ * Encrypted start wraps acquire via [fun.abbas.replay.recorder.api.withAcquiredPortableKey]
  * so the provider's recording-scoped copy is destroyed after prepare returns.
  */
 class PreparedEncryptionSession private constructor(
@@ -69,7 +70,7 @@ class PreparedEncryptionSession private constructor(
 
     companion object {
         fun prepare(
-            portableKey: ReplayPortableKey,
+            portableKey: ReplayPortableKeyMaterial,
             enableLocalRecoverySlot: Boolean,
             payloadFormat: ReplayPayloadFormat = ReplayPayloadFormat.JSON_V1,
             random: SecureRandom = SecureRandom(),

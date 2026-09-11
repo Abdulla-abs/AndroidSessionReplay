@@ -1,15 +1,21 @@
 package `fun`.abbas.replay
 
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,6 +32,7 @@ import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplaySession
 import `fun`.abbas.replay.recorder.api.ReplayStartResult
 import `fun`.abbas.replay.recorder.api.ReplayStopResult
+import `fun`.abbas.replay.recorder.api.ReplayWindowBinding
 import `fun`.abbas.replay.recorder.api.SessionReplay
 import `fun`.abbas.replay.recorder.api.setReplayPrivacy
 import java.io.File
@@ -118,6 +125,12 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnOpenMixedViewCompose).setOnClickListener {
             startActivity(android.content.Intent(this, MixedViewComposeActivity::class.java))
+        }
+        findViewById<Button>(R.id.btnShowDialog).setOnClickListener {
+            showTestDialog()
+        }
+        findViewById<Button>(R.id.btnShowPopup).setOnClickListener { anchor ->
+            showTestPopup(anchor)
         }
 
         btnExportPak.setOnClickListener {
@@ -300,6 +313,65 @@ class MainActivity : AppCompatActivity() {
         if (needsKey.isEmpty()) return
         statusText.text =
             "NeedsPortableKey: ${needsKey.size} encrypted pending file(s) — no plaintext fallback"
+    }
+
+    private fun showTestDialog() {
+        var binding: ReplayWindowBinding? = null
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Confirm Dialog")
+            .setMessage("Dialog window for multi-window replay capture.")
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnDismissListener {
+            binding?.detach()
+            binding = null
+        }
+        dialog.show()
+        binding = SessionReplay.attachDialog(dialog, "ConfirmDialog")
+        if (binding == null) {
+            toast("Dialog attach skipped (not recording?)")
+        }
+    }
+
+    private fun showTestPopup(anchor: View) {
+        val density = resources.displayMetrics.density
+        val content = FrameLayout(this).apply {
+            setBackgroundColor(0xE0333333.toInt())
+            setPadding(
+                (16 * density).toInt(),
+                (12 * density).toInt(),
+                (16 * density).toInt(),
+                (12 * density).toInt(),
+            )
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "Popup window content"
+                    setTextColor(Color.WHITE)
+                    textSize = 16f
+                },
+            )
+        }
+        val popup = PopupWindow(
+            content,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true,
+        ).apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            elevation = 8f * density
+            isOutsideTouchable = true
+        }
+        var binding: ReplayWindowBinding? = null
+        popup.setOnDismissListener {
+            binding?.detach()
+            binding = null
+        }
+        popup.showAsDropDown(anchor, 0, (4 * density).toInt(), Gravity.START)
+        binding = SessionReplay.attachPopup(popup, "ActionPopup", captureTouches = true)
+        if (binding == null) {
+            toast("Popup attach skipped (not recording?)")
+        }
     }
 
     private fun toast(message: String) {

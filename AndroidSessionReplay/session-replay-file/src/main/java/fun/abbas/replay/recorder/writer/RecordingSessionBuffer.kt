@@ -8,6 +8,8 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,7 +31,8 @@ class RecordingSessionBuffer(
     val eventCount: Int get() = events.size
     val failure: RecorderWriteFailure? get() = writeFailed
     val estimatedDocumentBytes: Long get() = budget.estimatedDocumentBytes
-    val hasFullSnapshot: Boolean get() = frames.any { it is FullSnapshotFrame }
+    val hasFullSnapshot: Boolean
+        get() = frames.any { it is FullSnapshotFrame || it is SceneSnapshotFrame }
     val hasRecordingStopped: Boolean get() = events.any { it.type == "recordingStopped" }
 
     fun markFailed(message: String, cause: Throwable? = null) {
@@ -63,6 +66,7 @@ class RecordingSessionBuffer(
         timestampMs: Long,
         screenId: String?,
         nodes: List<ReplayNode>,
+        windowId: String? = null,
         reserveHeadroom: Boolean = true,
     ): BudgetAppendResult {
         if (writeFailed != null) {
@@ -77,8 +81,31 @@ class RecordingSessionBuffer(
         val frame = FullSnapshotFrame(
             timestampMs = normalized,
             screenId = screenId,
+            windowId = windowId,
             nodes = nodes,
         )
+        val result = budget.tryAppendFrame(frame, reserveHeadroom = reserveHeadroom)
+        if (result is BudgetAppendResult.Accepted) {
+            frames += frame
+        }
+        return result
+    }
+
+    fun tryAddSceneSnapshot(
+        timestampMs: Long,
+        windows: List<ReplayWindowSnapshot>,
+        reserveHeadroom: Boolean = true,
+    ): BudgetAppendResult {
+        if (writeFailed != null) {
+            return BudgetAppendResult.Accepted(budget.estimatedDocumentBytes)
+        }
+        val normalized = try {
+            timeline.normalizeFrame(timestampMs)
+        } catch (error: IllegalArgumentException) {
+            markFailed(error.message ?: "Invalid frame timestamp", error)
+            return BudgetAppendResult.Accepted(budget.estimatedDocumentBytes)
+        }
+        val frame = SceneSnapshotFrame(timestampMs = normalized, windows = windows)
         val result = budget.tryAppendFrame(frame, reserveHeadroom = reserveHeadroom)
         if (result is BudgetAppendResult.Accepted) {
             frames += frame

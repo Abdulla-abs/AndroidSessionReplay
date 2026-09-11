@@ -14,6 +14,8 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.protobuf.ProtoDocumentMapper
 import `fun`.abbas.replay.recorder.writer.protobuf.ProtoResourceDeduper
 import `fun`.abbas.replay.recorder.writer.protobuf.toProto
@@ -122,6 +124,7 @@ class ProtoReplaySink(
         timestampMs: Long,
         screenId: String?,
         nodes: List<ReplayNode>,
+        windowId: String?,
         reserveHeadroom: Boolean,
     ): BudgetAppendResult {
         checkOpen()
@@ -135,7 +138,28 @@ class ProtoReplaySink(
             return BudgetAppendResult.Accepted(estimatedDocumentBytes)
         }
         return appendFrame(
-            FullSnapshotFrame(timestampMs = normalized, screenId = screenId, nodes = nodes),
+            FullSnapshotFrame(timestampMs = normalized, screenId = screenId, windowId = windowId, nodes = nodes),
+            reserveHeadroom = reserveHeadroom,
+        )
+    }
+
+    override fun tryAddSceneSnapshot(
+        timestampMs: Long,
+        windows: List<ReplayWindowSnapshot>,
+        reserveHeadroom: Boolean,
+    ): BudgetAppendResult {
+        checkOpen()
+        if (writeFailed != null) {
+            return BudgetAppendResult.Accepted(estimatedDocumentBytes)
+        }
+        val normalized = try {
+            timeline.normalizeFrame(timestampMs)
+        } catch (error: IllegalArgumentException) {
+            markFailed(error.message ?: "Invalid frame timestamp", error)
+            return BudgetAppendResult.Accepted(estimatedDocumentBytes)
+        }
+        return appendFrame(
+            SceneSnapshotFrame(timestampMs = normalized, windows = windows),
             reserveHeadroom = reserveHeadroom,
         )
     }
@@ -272,7 +296,7 @@ class ProtoReplaySink(
             return BudgetAppendResult.Accepted(estimatedDocumentBytes)
         }
         committedFrameCount++
-        if (frame is FullSnapshotFrame) {
+        if (frame is FullSnapshotFrame || frame is SceneSnapshotFrame) {
             hasFullSnapshotFlag = true
         }
         return BudgetAppendResult.Accepted(estimatedDocumentBytes)

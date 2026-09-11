@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Window
+import android.widget.PopupWindow
+import android.app.Dialog
 import `fun`.abbas.replay.recorder.api.PendingReplayRecoveryResult
 import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.ReplayComposeCaptureScope
@@ -15,12 +17,13 @@ import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import `fun`.abbas.replay.recorder.api.ReplaySession
 import `fun`.abbas.replay.recorder.api.ReplayStartResult
 import `fun`.abbas.replay.recorder.api.ReplayStopResult
+import `fun`.abbas.replay.recorder.api.ReplayWindowBinding
 import `fun`.abbas.replay.recorder.api.ReplayWindowType
 import `fun`.abbas.replay.recorder.api.SessionReplayBackend
 import `fun`.abbas.replay.recorder.api.SessionReplayConfig
+import `fun`.abbas.replay.recorder.api.ReplayEncryptedOutput
 import `fun`.abbas.replay.recorder.api.SessionReplayEncryptedBackend
 import `fun`.abbas.replay.recorder.api.SessionReplayInstaller
-import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
 import `fun`.abbas.replay.recorder.internal.WindowRegistry
 import `fun`.abbas.replay.recorder.writer.PendingReplayRecovery
 import `fun`.abbas.replay.recorder.writer.PendingReplayResult
@@ -52,6 +55,7 @@ internal class DefaultSessionReplayBackend(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
     private val windowRegistry = WindowRegistry()
+    private val explicitWindowBindings = mutableMapOf<Int, ReplayWindowBinding>()
     private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
     private var resumedActivityRef: WeakReference<Activity> = WeakReference(null)
     private var recorder: DefaultReplayRecorder? = null
@@ -149,7 +153,7 @@ internal class DefaultSessionReplayBackend(
     }
 
     override fun startEncrypted(
-        output: EncryptedReplayOutput,
+        output: ReplayEncryptedOutput,
         session: ReplaySession,
         callback: (ReplayStartResult) -> Unit,
     ) {
@@ -184,6 +188,7 @@ internal class DefaultSessionReplayBackend(
             listener = listener,
         )
         synchronized(lock) {
+            detachAllExplicitWindowsLocked()
             recorder?.release()
             recorder = created
         }
@@ -232,6 +237,7 @@ internal class DefaultSessionReplayBackend(
             mainHandler.post {
                 synchronized(lock) {
                     if (recorder === active) {
+                        detachAllExplicitWindowsLocked()
                         recorder = null
                     }
                 }
@@ -245,6 +251,7 @@ internal class DefaultSessionReplayBackend(
 
     override fun release() {
         synchronized(lock) {
+            detachAllExplicitWindowsLocked()
             recorder?.release()
             recorder = null
             lifecycleCallbacks?.let { application.unregisterActivityLifecycleCallbacks(it) }
@@ -268,12 +275,52 @@ internal class DefaultSessionReplayBackend(
         }
     }
 
-    override fun attachWindow(window: Window, name: String, type: ReplayWindowType) {
-        windowRegistry.attach(window = window, name = name, type = type, activity = null)
+    override fun attachWindow(
+        window: Window,
+        name: String,
+        type: ReplayWindowType,
+    ): ReplayWindowBinding? {
+        val key = System.identityHashCode(window)
+        synchronized(lock) {
+            explicitWindowBindings.remove(key)?.detach()
+            windowRegistry.attach(window = window, name = name, type = type, activity = null)
+            val binding = recorder?.attachWindow(window, name, type)?.getOrNull()
+            if (binding != null) {
+                explicitWindowBindings[key] = binding
+            }
+            return binding
+        }
+    }
+
+    override fun attachPopup(
+        popup: PopupWindow,
+        name: String,
+        captureTouches: Boolean,
+    ): ReplayWindowBinding? {
+        return recorder?.attachPopup(popup, name, captureTouches)?.getOrNull()
+    }
+
+    override fun attachDialog(dialog: Dialog, name: String): ReplayWindowBinding? {
+        return recorder?.attachDialog(dialog, name)?.getOrNull()
+    }
+
+    @Deprecated("Names are not unique; use ReplayWindowBinding.detach() or detachWindow(Window)")
+    override fun detachWindow(name: String) {
+        // Best-effort legacy path: name is not the recorder windowId.
+        recorder?.detachWindow(name)
     }
 
     override fun detachWindow(window: Window) {
-        windowRegistry.detach(window)
+        val key = System.identityHashCode(window)
+        synchronized(lock) {
+            explicitWindowBindings.remove(key)?.detach()
+            windowRegistry.detach(window)
+        }
+    }
+
+    private fun detachAllExplicitWindowsLocked() {
+        explicitWindowBindings.values.forEach { it.detach() }
+        explicitWindowBindings.clear()
     }
 
     override fun state(): RecorderState? = synchronized(lock) { recorder?.state }

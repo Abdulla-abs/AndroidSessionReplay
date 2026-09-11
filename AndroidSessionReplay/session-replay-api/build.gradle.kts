@@ -31,6 +31,7 @@ android {
 }
 
 dependencies {
+    api(project(":session-replay-api-base"))
     implementation(libs.androidx.core.ktx)
 }
 

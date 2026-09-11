@@ -17,6 +17,7 @@ import `fun`.abbas.replay.protocol.v1.ScreenshotFrame as ProtoScreenshotFrame
 import `fun`.abbas.replay.protocol.v1.SetChildren as ProtoSetChildren
 import `fun`.abbas.replay.protocol.v1.SetRootIds as ProtoSetRootIds
 import `fun`.abbas.replay.protocol.v1.UpdateNode as ProtoUpdateNode
+import `fun`.abbas.replay.protocol.v1.WindowDiffFrame as ProtoWindowDiffFrame
 import `fun`.abbas.session_replay_player.replay.model.AddNode
 import `fun`.abbas.session_replay_player.replay.model.DiffFrame
 import `fun`.abbas.session_replay_player.replay.model.DiffOperation
@@ -29,6 +30,7 @@ import `fun`.abbas.session_replay_player.replay.model.ReplayFrame
 import `fun`.abbas.session_replay_player.replay.model.ReplayHeader
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
 import `fun`.abbas.session_replay_player.replay.model.ReplayResource
+import `fun`.abbas.session_replay_player.replay.model.ReplayWindowSnapshot
 import `fun`.abbas.session_replay_player.replay.model.ScreenshotFrame
 import `fun`.abbas.session_replay_player.replay.model.SetChildren
 import `fun`.abbas.session_replay_player.replay.model.SetRootIds
@@ -53,8 +55,10 @@ internal object ProtoReplayMapper {
     fun chunkTypeFor(frame: ReplayFrame): ChunkType =
         when (frame) {
             is FullSnapshotFrame -> ChunkType.FULL_SNAPSHOT
+            is `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame -> ChunkType.SCENE_SNAPSHOT
             is DiffFrame -> ChunkType.DIFF_FRAME
             is ScreenshotFrame -> ChunkType.SCREENSHOT_FRAME
+            is `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame -> ChunkType.DIFF_FRAME
         }
 }
 
@@ -88,6 +92,7 @@ internal fun ReplayFrame.toProto(): ReplayFramePayload {
     when (this) {
         is FullSnapshotFrame -> {
             screenId?.let { builder.setScreenId(it) }
+            windowId?.let { builder.setWindowId(it) }
             builder.setFull(
                 FullFrame.newBuilder()
                     .addAllNodes(nodes.map { it.toProto() })
@@ -110,15 +115,59 @@ internal fun ReplayFrame.toProto(): ReplayFramePayload {
                     .build(),
             )
         }
+        is `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame -> {
+            builder.setWindowDiff(
+                ProtoWindowDiffFrame.newBuilder().setWindowId(windowId)
+                    .addAllOperations(operations.map { it.toProto() }).build(),
+            )
+        }
+        is `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame -> {
+            builder.setScene(
+                `fun`.abbas.replay.protocol.v1.SceneFrame.newBuilder()
+                    .addAllWindows(windows.map { it.toProtoWindow() })
+                    .build(),
+            )
+        }
     }
     return builder.build()
 }
+
+private fun ReplayWindowSnapshot.toProtoWindow(): `fun`.abbas.replay.protocol.v1.WindowSnapshot =
+    `fun`.abbas.replay.protocol.v1.WindowSnapshot.newBuilder()
+        .setId(id)
+        .setName(name)
+        .setWindowType(windowType)
+        .setZIndex(zIndex)
+        .setVisible(visible)
+        .setLeft(left)
+        .setTop(top)
+        .setRight(right)
+        .setBottom(bottom)
+        .setDimAmount(dimAmount)
+        .addAllNodes(nodes.map { it.toProto() })
+        .build()
+
+private fun `fun`.abbas.replay.protocol.v1.WindowSnapshot.toModelWindow(): ReplayWindowSnapshot =
+    ReplayWindowSnapshot(
+        id = id,
+        name = name.ifEmpty { id },
+        windowType = windowType.ifEmpty { "other" },
+        zIndex = zIndex,
+        visible = visible,
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
+        dimAmount = dimAmount,
+        nodes = nodesList.map { it.toModel() },
+    )
 
 internal fun ReplayFramePayload.toModel(): ReplayFrame =
     when (kindCase) {
         ReplayFramePayload.KindCase.FULL -> FullSnapshotFrame(
             timestampMs = timestampMs,
             screenId = if (hasScreenId()) screenId else null,
+            windowId = if (hasWindowId()) windowId else null,
             nodes = full.nodesList.map { it.toModel() },
         )
         ReplayFramePayload.KindCase.DIFF -> DiffFrame(
@@ -130,6 +179,15 @@ internal fun ReplayFramePayload.toModel(): ReplayFrame =
             resourceId = screenshot.resourceId,
             sourceWidthPx = screenshot.sourceWidthPx,
             sourceHeightPx = screenshot.sourceHeightPx,
+        )
+        ReplayFramePayload.KindCase.SCENE -> `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame(
+            timestampMs = timestampMs,
+            windows = scene.windowsList.map { it.toModelWindow() },
+        )
+        ReplayFramePayload.KindCase.WINDOW_DIFF -> `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame(
+            timestampMs = timestampMs,
+            windowId = windowDiff.windowId,
+            operations = windowDiff.operationsList.map { it.toModel() },
         )
         ReplayFramePayload.KindCase.KIND_NOT_SET, null ->
             error("ReplayFramePayload.kind is not set")

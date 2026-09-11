@@ -3,6 +3,7 @@ package `fun`.abbas.session_replay_player.player
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.model.ReplayWindowSnapshot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -80,8 +81,8 @@ class EventWindowTest {
             rootIds = listOf(1),
             visibleEvents = emptyList(),
         )
-        assertEquals(2L, state.hitTest(20.0, 20.0)?.id)
-        assertEquals(1L, state.hitTest(80.0, 80.0)?.id)
+        assertEquals(2L, state.hitTest(20.0, 20.0)?.node?.id)
+        assertEquals(1L, state.hitTest(80.0, 80.0)?.node?.id)
         assertNull(state.hitTest(200.0, 200.0))
     }
 
@@ -173,7 +174,7 @@ class EventWindowTest {
             visibleEvents = emptyList(),
         )
         // Overlap prefers later sibling (3), but clipped to parent so only up to 50.
-        assertEquals(3L, state.hitTest(30.0, 30.0)?.id)
+        assertEquals(3L, state.hitTest(30.0, 30.0)?.node?.id)
         // Outside parent clip — child 3's own bounds extend here but must not hit.
         assertNull(state.hitTest(60.0, 60.0))
     }
@@ -211,5 +212,55 @@ class EventWindowTest {
             visibleEvents = emptyList(),
         )
         assertEquals(listOf(99L), state.unreachableNodeIds())
+    }
+
+    @Test
+    fun hitTestPrefersHigherZIndexWindowAndScopesNodeRef() {
+        val activityNode = ReplayNode(
+            id = 1,
+            type = "button",
+            left = 0.0,
+            top = 0.0,
+            right = 100.0,
+            bottom = 100.0,
+            visibility = "visible",
+            alpha = 1.0,
+            text = "activity",
+        )
+        val dialogNode = ReplayNode(
+            id = 1,
+            type = "button",
+            left = 20.0,
+            top = 20.0,
+            right = 80.0,
+            bottom = 80.0,
+            visibility = "visible",
+            alpha = 1.0,
+            text = "dialog",
+        )
+        val state = ReplayState(
+            timestampMs = 0,
+            screenId = null,
+            nodes = emptyMap(),
+            rootIds = emptyList(),
+            visibleEvents = emptyList(),
+            windows = listOf(
+                ReplayWindowSnapshot(
+                    id = "activity",
+                    zIndex = 0,
+                    nodes = listOf(activityNode),
+                ),
+                ReplayWindowSnapshot(
+                    id = "dialog",
+                    windowType = "dialog",
+                    zIndex = 1,
+                    nodes = listOf(dialogNode),
+                ),
+            ),
+        )
+        val hit = state.hitTest(50.0, 50.0)
+        assertEquals("dialog", hit?.ref?.windowId)
+        assertEquals(1L, hit?.ref?.nodeId)
+        assertEquals("dialog", hit?.node?.text)
     }
 }

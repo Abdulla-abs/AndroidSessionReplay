@@ -14,7 +14,6 @@
 -keep class fun.abbas.replay.recorder.crypto.EnvelopeKeySlot { *; }
 -keep class fun.abbas.replay.recorder.crypto.EncryptedReplayOutput { *; }
 -keep class fun.abbas.replay.recorder.crypto.ReplayPortableKey { *; }
--keep class fun.abbas.replay.recorder.crypto.ReplayPortableKeyProvider { *; }
 -keep class fun.abbas.replay.recorder.crypto.ReplayFileNames { *; }
 -keep class fun.abbas.replay.recorder.crypto.ReplayEnvelopeCodec { *; }
 -keep class fun.abbas.replay.recorder.crypto.ReplayEnvelopeWriter { *; }

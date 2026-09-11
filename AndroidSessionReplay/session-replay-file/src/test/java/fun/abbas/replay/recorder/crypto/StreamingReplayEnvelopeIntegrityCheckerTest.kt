@@ -95,8 +95,18 @@ class StreamingReplayEnvelopeIntegrityCheckerTest {
     @Test
     fun tamperedCiphertextMidFailsAuthentication() {
         assertAuthFailureOnTamper { bytes ->
-            val mid = bytes.size / 2
-            bytes[mid] = (bytes[mid].toInt() xor 0x01).toByte()
+            // Small envelopes often have midpoint inside the header JSON; flipping there
+            // can yield MalformedEnvelope instead of AEAD failure. Pin the flip to the
+            // first chunk ciphertext (after prefix + header + 8-byte chunk frame).
+            val headerLen = ByteBuffer.wrap(bytes, 8, 4).int
+            val bodyStart = ReplayEnvelopeV1.PREFIX_BYTES + headerLen
+            val flipAt = (bodyStart + ReplayEnvelopeV2.CHUNK_FRAME_BYTES + 4)
+                .coerceAtMost(bytes.lastIndex - 1)
+            assertTrue(
+                "envelope too small to tamper ciphertext (size=${bytes.size}, bodyStart=$bodyStart)",
+                flipAt >= bodyStart + ReplayEnvelopeV2.CHUNK_FRAME_BYTES,
+            )
+            bytes[flipAt] = (bytes[flipAt].toInt() xor 0x01).toByte()
         }
     }
 

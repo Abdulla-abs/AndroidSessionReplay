@@ -87,7 +87,9 @@ class ProtoReplayIntegrityChecker(
                 val footer = container.footer ?: run {
                     return Result.failure(IllegalArgumentException("missing ASRP footer"))
                 }
-                val fullSnapshotCount = container.chunks.count { it.type == ChunkType.FULL_SNAPSHOT }
+                val fullSnapshotCount = container.chunks.count {
+                    it.type == ChunkType.FULL_SNAPSHOT || it.type == ChunkType.SCENE_SNAPSHOT
+                }
                 if (fullSnapshotCount <= 0) {
                     return Result.failure(IllegalArgumentException("no Full Snapshot chunk"))
                 }
@@ -97,6 +99,7 @@ class ProtoReplayIntegrityChecker(
                     val payload = reader.decodePayload(chunk)
                     when (chunk.type) {
                         ChunkType.FULL_SNAPSHOT,
+                        ChunkType.SCENE_SNAPSHOT,
                         ChunkType.DIFF_FRAME,
                         ChunkType.SCREENSHOT_FRAME,
                         -> ReplayFramePayload.parseFrom(payload)
@@ -129,6 +132,7 @@ class ProtoReplayIntegrityChecker(
                             .joinToString("") { byte -> "%02x".format(byte) },
                         frameCount = container.chunks.count {
                             it.type == ChunkType.FULL_SNAPSHOT ||
+                                it.type == ChunkType.SCENE_SNAPSHOT ||
                                 it.type == ChunkType.DIFF_FRAME ||
                                 it.type == ChunkType.SCREENSHOT_FRAME
                         },

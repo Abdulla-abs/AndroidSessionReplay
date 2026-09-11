@@ -15,6 +15,26 @@
 
 ## Unreleased
 
+### Changed
+
+- Recorder SDK 的公共 ABI 重组为 `session-replay-api-base`（API 19+ 共享契约）、
+  `session-replay-api`（现代 API 24+）与 `session-replay-api-legacy`（API 19）。
+  `SessionReplay` 门面从两个 core 模块迁至对应 API 模块；core 仅负责 backend
+  实现和 Bootstrap 注册。
+- 现代加密入口改为 API 契约 `ReplayEncryptedOutput`，由 file 模块的
+  `EncryptedReplayOutput` 实现，避免公共门面暴露 file 实现类型。
+- `ReplayEncryptedOutput` 提升为完整加密 port：包含 `portableKeyProvider` 与
+  `enableLocalRecoverySlot`；API 新增 `ReplayPortableKeyMaterial` /
+  `ReplayPortableKeyProvider`。core 只依赖该契约，不再对
+  `EncryptedReplayOutput` 做运行时类型判断。
+- `session-replay-fragment` 仅重导出 `session-replay-api`；core 是实现依赖，
+  不再泄露到 Fragment 集成模块的 ABI。
+
+### Documentation
+
+- 新增 `AndroidSessionReplay/docs/MODULE_ARCHITECTURE.md`，定义双运行时线、
+  依赖方向、ABI、加密与 Bootstrap 边界。
+
 ## [0.1.3] — 2026-09-10
 
 当前开发基线：`0.1.3`。RC 冻结与稳定性观察均已结束；性能、soak、低端设备和丢帧专项按既定决策跳过，不作为当前待办。

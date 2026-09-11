@@ -1,0 +1,115 @@
+﻿{
+  "format": "android-session-replay",
+  "version": 2,
+  "header": {
+    "createdAtMs": 1710000000000,
+    "screenWidthPx": 1080,
+    "screenHeightPx": 2400,
+    "density": 3.0,
+    "orientation": "portrait",
+    "recorderVersion": "0.1.0"
+  },
+  "frames": [
+    {
+      "type": "scene",
+      "timestampMs": 0,
+      "windows": [
+        {
+          "id": "activity:home",
+          "name": "home",
+          "windowType": "activity",
+          "zIndex": 0,
+          "visible": true,
+          "left": 0.0,
+          "top": 0.0,
+          "right": 1080.0,
+          "bottom": 2400.0,
+          "dimAmount": 0.0,
+          "nodes": [
+            {
+              "id": 1,
+              "parentId": null,
+              "type": "container",
+              "left": 0.0,
+              "top": 0.0,
+              "right": 1080.0,
+              "bottom": 2400.0,
+              "visibility": "visible",
+              "alpha": 1.0,
+              "text": null,
+              "children": [2],
+              "resourceId": null
+            },
+            {
+              "id": 2,
+              "parentId": 1,
+              "type": "text",
+              "left": 16.0,
+              "top": 48.0,
+              "right": 400.0,
+              "bottom": 96.0,
+              "visibility": "visible",
+              "alpha": 1.0,
+              "text": "Hello",
+              "children": [],
+              "resourceId": null
+            }
+          ]
+        },
+        {
+          "id": "dialog:Confirm:1",
+          "name": "Confirm",
+          "windowType": "dialog",
+          "zIndex": 1,
+          "visible": true,
+          "left": 120.0,
+          "top": 600.0,
+          "right": 960.0,
+          "bottom": 1200.0,
+          "dimAmount": 0.5,
+          "nodes": [
+            {
+              "id": 10,
+              "parentId": null,
+              "type": "text",
+              "left": 140.0,
+              "top": 640.0,
+              "right": 940.0,
+              "bottom": 700.0,
+              "visibility": "visible",
+              "alpha": 1.0,
+              "text": "Confirm?",
+              "children": [],
+              "resourceId": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "windowDiff",
+      "timestampMs": 50,
+      "windowId": "dialog:Confirm:1",
+      "operations": [
+        {
+          "type": "update",
+          "nodeId": 10,
+          "changes": {
+            "text": "Confirmed"
+          }
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "type": "recordingStarted",
+      "timestampMs": 0
+    },
+    {
+      "type": "recordingStopped",
+      "timestampMs": 50
+    }
+  ],
+  "resources": []
+}

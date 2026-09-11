@@ -210,14 +210,14 @@ class ReplayPlayerViewModelTest {
         advanceUntilIdle()
         // Child node #3 added at 200
         viewModel.onAction(PlayerAction.SelectAtSource(x = 50.0, y = 180.0))
-        assertEquals(3L, viewModel.state.value.selectedNodeId)
+        assertEquals(3L, viewModel.state.value.selectedNode?.nodeId)
         assertEquals("Child", viewModel.state.value.selectedNodeInfo?.text)
         assertEquals(ReplayFrameKind.Diff, viewModel.state.value.selectedNodeInfo?.frameKind)
 
         // Node #3 removed at 300
         viewModel.onAction(PlayerAction.SeekTo(300))
         advanceUntilIdle()
-        assertEquals(null, viewModel.state.value.selectedNodeId)
+        assertEquals(null, viewModel.state.value.selectedNode?.nodeId)
         assertEquals(null, viewModel.state.value.selectedNodeInfo)
     }
 
@@ -232,7 +232,7 @@ class ReplayPlayerViewModelTest {
         )
         advanceUntilIdle()
         viewModel.onAction(PlayerAction.SelectAtSource(100.0, 100.0))
-        assertEquals(2L, viewModel.state.value.selectedNodeId)
+        assertEquals(2L, viewModel.state.value.selectedNode?.nodeId)
 
         viewModel.onAction(
             PlayerAction.FileSelected(
@@ -241,7 +241,7 @@ class ReplayPlayerViewModelTest {
             ),
         )
         advanceUntilIdle()
-        assertEquals(null, viewModel.state.value.selectedNodeId)
+        assertEquals(null, viewModel.state.value.selectedNode?.nodeId)
         assertEquals(null, viewModel.state.value.selectedNodeInfo)
     }
 
@@ -256,13 +256,13 @@ class ReplayPlayerViewModelTest {
         )
         advanceUntilIdle()
 
-        // Overlap of container #1 and text #2 â†’ deepest wins
+        // Overlap of container #1 and text #2 â†?deepest wins
         viewModel.onAction(PlayerAction.SelectAtSource(x = 100.0, y = 100.0))
-        assertEquals(2L, viewModel.state.value.selectedNodeId)
+        assertEquals(2L, viewModel.state.value.selectedNode?.nodeId)
 
         // Outside text, still inside container
         viewModel.onAction(PlayerAction.SelectAtSource(x = 500.0, y = 500.0))
-        assertEquals(1L, viewModel.state.value.selectedNodeId)
+        assertEquals(1L, viewModel.state.value.selectedNode?.nodeId)
     }
 
     @Test
@@ -277,12 +277,12 @@ class ReplayPlayerViewModelTest {
         advanceUntilIdle()
 
         viewModel.onAction(PlayerAction.SelectAtSource(x = 5.0, y = 5.0))
-        assertEquals(1L, viewModel.state.value.selectedNodeId)
+        assertEquals(1L, viewModel.state.value.selectedNode?.nodeId)
 
         viewModel.onAction(PlayerAction.SeekTo(200))
         advanceUntilIdle()
         assertEquals(ReplayFrameKind.Recovery, viewModel.state.value.frameKind)
-        assertEquals(1L, viewModel.state.value.selectedNodeId)
+        assertEquals(1L, viewModel.state.value.selectedNode?.nodeId)
         assertEquals(ReplayFrameKind.Recovery, viewModel.state.value.selectedNodeInfo?.frameKind)
         assertEquals("Updated", viewModel.state.value.selectedNodeInfo?.text)
 
@@ -297,7 +297,7 @@ class ReplayPlayerViewModelTest {
         viewModel.onAction(PlayerAction.SeekTo(500))
         advanceUntilIdle()
         assertEquals(ReplayFrameKind.Screenshot, viewModel.state.value.frameKind)
-        assertEquals(1L, viewModel.state.value.selectedNodeId)
+        assertEquals(1L, viewModel.state.value.selectedNode?.nodeId)
         assertEquals(ReplayFrameKind.Screenshot, viewModel.state.value.selectedNodeInfo?.frameKind)
     }
 }

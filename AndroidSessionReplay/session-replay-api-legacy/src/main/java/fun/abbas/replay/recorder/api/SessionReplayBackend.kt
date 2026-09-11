@@ -39,20 +39,6 @@ interface SessionReplayBackend {
 }
 
 /**
- * Public recovery outcome for [SessionReplay.scheduleRecoverPending].
- * Mirrors writer-layer results without exposing file-module types to hosts.
- *
- * [NeedsPortableKey] is retained for API parity with the modern artifact but is never
- * emitted by plaintext-only API 19 recovery.
- */
-sealed class PendingReplayRecoveryResult {
-    data class Recovered(val file: File) : PendingReplayRecoveryResult()
-    data class NeedsPortableKey(val tempFile: File) : PendingReplayRecoveryResult()
-    data class Ignored(val tempFile: File, val reason: String) : PendingReplayRecoveryResult()
-    data class Failed(val path: File, val reason: String) : PendingReplayRecoveryResult()
-}
-
-/**
  * Core registers a factory so [SessionReplay.initialize] can construct a backend
  * without the api module depending on core.
  */

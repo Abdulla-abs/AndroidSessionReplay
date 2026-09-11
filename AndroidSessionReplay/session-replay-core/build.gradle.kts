@@ -57,6 +57,8 @@ dependencies {
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.core)
+    // Pulls androidx.test:runner (AndroidJUnitRunner) into the androidTest APK.
+    androidTestImplementation(libs.androidx.espresso.core)
 }
 
 apply(from = rootProject.file("gradle/session-replay-publishing.gradle.kts"))

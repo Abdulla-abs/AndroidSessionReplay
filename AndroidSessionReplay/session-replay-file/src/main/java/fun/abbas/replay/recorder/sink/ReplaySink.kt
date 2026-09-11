@@ -8,6 +8,7 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
 import kotlinx.serialization.json.JsonElement
 import java.io.File
 
@@ -38,6 +39,17 @@ interface RecordingReplaySink : ReplaySink {
         timestampMs: Long,
         screenId: String?,
         nodes: List<ReplayNode>,
+        windowId: String? = null,
+        reserveHeadroom: Boolean = true,
+    ): BudgetAppendResult
+
+    /**
+     * Appends a multi-window scene at one timeline point.
+     * Prefer this over multiple [tryAddFullSnapshot] calls with distinct [windowId]s.
+     */
+    fun tryAddSceneSnapshot(
+        timestampMs: Long,
+        windows: List<ReplayWindowSnapshot>,
         reserveHeadroom: Boolean = true,
     ): BudgetAppendResult
 

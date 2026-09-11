@@ -1,6 +1,7 @@
 package `fun`.abbas.replay.recorder.crypto
 
 import `fun`.abbas.replay.recorder.api.RecorderError
+import `fun`.abbas.replay.recorder.api.ReplayEncryptedOutput
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.writer.AtomicFileMoves
 import java.io.File
@@ -26,7 +27,7 @@ class ReplayEnvelopeWriter(
      */
     fun write(
         stagedPayload: File,
-        output: EncryptedReplayOutput,
+        output: ReplayEncryptedOutput,
         session: PreparedEncryptionSession,
         dekForAuth: ByteArray? = null,
     ): Result<File> {
@@ -203,7 +204,7 @@ class ReplayEnvelopeWriter(
     /** Test / small-payload helper that still streams through a temp file path. */
     fun write(
         payload: ByteArray,
-        output: EncryptedReplayOutput,
+        output: ReplayEncryptedOutput,
         session: PreparedEncryptionSession,
         dekForAuth: ByteArray? = null,
     ): Result<File> {

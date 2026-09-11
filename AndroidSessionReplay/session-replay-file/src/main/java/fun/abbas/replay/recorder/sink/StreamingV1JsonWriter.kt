@@ -16,7 +16,8 @@ import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 
 /**
- * Streams Replay Format v1 JSON from on-disk segments without building a full ReplayDocument.
+ * Streams Replay Format JSON (modern default: Format v2) from on-disk segments
+ * without building a full ReplayDocument.
  *
  * Output shape:
  * `{"format":...,"version":...,"header":{...},"frames":[...],"events":[...],"resources":[...]}`
@@ -69,7 +70,7 @@ class StreamingV1JsonWriter(
                     out = out,
                     files = indexed.frames,
                     serializer = ListSerializer(ReplayFrame.serializer()),
-                ) { item -> item is FullSnapshotFrame }
+                ) { item -> item is FullSnapshotFrame || item is `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame }
                 out.write("""],"events":[""")
                 val events = writeArraySplicing(
                     out = out,

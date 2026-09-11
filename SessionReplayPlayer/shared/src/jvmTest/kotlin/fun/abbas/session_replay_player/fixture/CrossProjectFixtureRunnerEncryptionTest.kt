@@ -391,7 +391,10 @@ class CrossProjectFixtureRunnerEncryptionTest {
 
     private fun assertMinimalWireDocument(document: ReplayDocument) {
         assertEquals("android-session-replay", document.format)
-        assertEquals(1, document.version)
+        assertTrue(
+            document.version == 1 || document.version == 2,
+            "expected format version 1 or 2, got ${document.version}",
+        )
         assertTrue(document.frames.isNotEmpty())
         assertEquals(1080, document.header.screenWidthPx)
         assertEquals(2400, document.header.screenHeightPx)

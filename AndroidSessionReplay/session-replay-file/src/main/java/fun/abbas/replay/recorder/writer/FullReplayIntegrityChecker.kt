@@ -3,6 +3,7 @@ package `fun`.abbas.replay.recorder.writer
 import `fun`.abbas.replay.recorder.api.RecorderError
 import `fun`.abbas.replay.recorder.writer.model.FullSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -79,7 +80,9 @@ internal class FullReplayIntegrityChecker(
             )
         }
 
-        val fullSnapshotCount = document.frames.count { it is FullSnapshotFrame }
+        val fullSnapshotCount = document.frames.count {
+            it is FullSnapshotFrame || it is SceneSnapshotFrame
+        }
         val timestamps = document.frames.map { it.timestampMs } + document.events.map { it.timestampMs }
         val durationMs = if (timestamps.isEmpty()) {
             null

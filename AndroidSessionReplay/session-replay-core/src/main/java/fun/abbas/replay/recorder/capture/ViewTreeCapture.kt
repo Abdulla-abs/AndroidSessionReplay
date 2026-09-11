@@ -138,4 +138,14 @@ class ViewTreeCapture(
 data class CapturedTree(
     val screenId: String?,
     val nodes: List<ReplayNode>,
+    val windowId: String? = null,
+    val windowName: String? = null,
+    val windowType: String = "other",
+    val zIndex: Int = 0,
+    val visible: Boolean = true,
+    val left: Double = 0.0,
+    val top: Double = 0.0,
+    val right: Double = 0.0,
+    val bottom: Double = 0.0,
+    val dimAmount: Double = 0.0,
 )

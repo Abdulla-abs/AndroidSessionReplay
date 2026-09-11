@@ -3,7 +3,9 @@ package `fun`.abbas.session_replay_player.player
 import `fun`.abbas.session_replay_player.player.model.PlayerSettings
 import `fun`.abbas.session_replay_player.player.renderer.SourcePoint
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
+import `fun`.abbas.session_replay_player.replay.model.ReplayHit
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
+import `fun`.abbas.session_replay_player.replay.model.ReplayNodeRef
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
 import kotlin.math.max
 import kotlin.math.min
@@ -53,7 +55,35 @@ fun ReplayEvent.scrollDeltaOrNull(): SourcePoint? {
 private fun JsonObject.double(key: String): Double? =
     this[key]?.jsonPrimitive?.doubleOrNull
 
-fun ReplayState.reachableNodeIds(): Set<Long> {
+fun ReplayState.reachableNodeIds(): Set<Long> =
+    reachableInTree(nodes, rootIds)
+
+fun ReplayState.unreachableNodeIds(): List<Long> {
+    val reachable = reachableNodeIds()
+    return nodes.keys.filterNot { it in reachable }
+}
+
+fun ReplayState.unreachableNodeRefs(): List<ReplayNodeRef> {
+    if (windows.isEmpty()) {
+        return unreachableNodeIds().map { ReplayNodeRef(null, it) }
+    }
+    return windows.flatMap { window ->
+        val tree = window.nodes.associateBy { it.id }
+        val roots = window.nodes.filter { it.parentId == null }.map { it.id }
+        val reachable = reachableInTree(tree, roots)
+        window.nodes
+            .asSequence()
+            .map { it.id }
+            .filterNot { it in reachable }
+            .map { ReplayNodeRef(window.id, it) }
+            .toList()
+    }
+}
+
+private fun reachableInTree(
+    nodes: Map<Long, ReplayNode>,
+    rootIds: List<Long>,
+): Set<Long> {
     val visited = LinkedHashSet<Long>()
     val stack = ArrayDeque<Long>()
     rootIds.forEach { stack.add(it) }
@@ -66,18 +96,39 @@ fun ReplayState.reachableNodeIds(): Set<Long> {
     return visited
 }
 
-fun ReplayState.unreachableNodeIds(): List<Long> {
-    val reachable = reachableNodeIds()
-    return nodes.keys.filterNot { it in reachable }
+/**
+ * Top-most visible node at [x],[y]. Multi-window: top zIndex first, then child-first within a window.
+ * Legacy single-window: uses [ReplayState.rootIds] / [ReplayState.nodes].
+ */
+fun ReplayState.hitTest(x: Double, y: Double): ReplayHit? {
+    if (windows.isEmpty()) {
+        return hitTestSingleWindow(nodes, rootIds, x, y)
+            ?.let { ReplayHit(ReplayNodeRef(null, it.id), it) }
+    }
+
+    for (window in windows
+        .asSequence()
+        .filter { it.visible }
+        .sortedByDescending { it.zIndex }
+    ) {
+        val tree = window.nodes.associateBy { it.id }
+        val roots = window.nodes.filter { it.parentId == null }.map { it.id }
+        hitTestSingleWindow(tree, roots, x, y)?.let { node ->
+            return ReplayHit(ReplayNodeRef(window.id, node.id), node)
+        }
+    }
+    return null
 }
 
-/**
- * Top-most visible node at [x],[y], respecting ancestor visibility/alpha and parent clipping.
- * Children are tested in reverse paint order (last child wins).
- */
-fun ReplayState.hitTest(x: Double, y: Double): ReplayNode? {
+private fun hitTestSingleWindow(
+    nodes: Map<Long, ReplayNode>,
+    rootIds: List<Long>,
+    x: Double,
+    y: Double,
+): ReplayNode? {
     for (rootId in rootIds.asReversed()) {
         val hit = hitTestNode(
+            nodes = nodes,
             id = rootId,
             x = x,
             y = y,
@@ -95,7 +146,8 @@ fun ReplayState.hitTest(x: Double, y: Double): ReplayNode? {
     return null
 }
 
-private fun ReplayState.hitTestNode(
+private fun hitTestNode(
+    nodes: Map<Long, ReplayNode>,
     id: Long,
     x: Double,
     y: Double,
@@ -125,6 +177,7 @@ private fun ReplayState.hitTestNode(
     // Front-to-back: later siblings are drawn above earlier ones.
     for (childId in node.children.asReversed()) {
         val childHit = hitTestNode(
+            nodes = nodes,
             id = childId,
             x = x,
             y = y,

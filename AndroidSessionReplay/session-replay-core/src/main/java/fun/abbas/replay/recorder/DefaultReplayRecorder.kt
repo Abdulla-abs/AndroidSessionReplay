@@ -1,6 +1,9 @@
 package `fun`.abbas.replay.recorder
 
 import android.app.Activity
+import android.widget.PopupWindow
+import android.app.Dialog
+import android.view.View
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
@@ -11,13 +14,16 @@ import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.RecordingStopReason
 import `fun`.abbas.replay.recorder.api.ReplayComposeCaptureScope
 import `fun`.abbas.replay.recorder.api.ReplayEncoding
+import `fun`.abbas.replay.recorder.api.ReplayEncryptedOutput
 import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplayRecorder
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
-import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
+import `fun`.abbas.replay.recorder.api.ReplayWindowBinding
+import `fun`.abbas.replay.recorder.api.ReplayWindowType
+import `fun`.abbas.replay.recorder.api.withAcquiredPortableKey
 import `fun`.abbas.replay.recorder.crypto.EnvelopeError
 import `fun`.abbas.replay.recorder.crypto.PlaintextStagedCleanup
 import `fun`.abbas.replay.recorder.crypto.PreparedEncryptionSession
@@ -27,8 +33,8 @@ import `fun`.abbas.replay.recorder.crypto.ReplayFileNames
 import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
 import `fun`.abbas.replay.recorder.crypto.fromEncoding
 import `fun`.abbas.replay.recorder.crypto.mapEnvelopeError
-import `fun`.abbas.replay.recorder.crypto.withAcquiredPortableKey
 import `fun`.abbas.replay.protocol.ReplayPayloadFormat
+import `fun`.abbas.replay.recorder.capture.CapturedTree
 import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
 import `fun`.abbas.replay.recorder.capture.TextPrivacyPolicy
 import `fun`.abbas.replay.recorder.capture.ViewIdentityMap
@@ -42,6 +48,9 @@ import `fun`.abbas.replay.recorder.internal.RecorderTask
 import `fun`.abbas.replay.recorder.internal.RecordingLimitMonitor
 import `fun`.abbas.replay.recorder.internal.RecordingPerformanceMetrics
 import `fun`.abbas.replay.recorder.internal.RecordingTaskQueue
+import `fun`.abbas.replay.recorder.internal.SceneSnapshotAggregator
+import `fun`.abbas.replay.recorder.internal.WindowDescriptor
+import `fun`.abbas.replay.recorder.internal.WindowSessionRegistry
 import `fun`.abbas.replay.recorder.internal.ReplayStorageProbe
 import `fun`.abbas.replay.recorder.internal.requireUsableSpace
 import `fun`.abbas.replay.recorder.internal.safeRequiredBytes
@@ -55,7 +64,9 @@ import `fun`.abbas.replay.recorder.writer.PendingReplayRecovery
 import `fun`.abbas.replay.recorder.writer.PendingReplayResult
 import `fun`.abbas.replay.recorder.writer.ReplayFileIntegrityChecker
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
+import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
 import `fun`.abbas.replay.recorder.writer.safeRecoverPending
+import android.view.MotionEvent
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -65,6 +76,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -104,7 +116,56 @@ internal class DefaultReplayRecorder(
     private var header: ReplayHeader? = null
     private var queue: RecordingTaskQueue? = null
     private var sink: RecordingReplaySink? = null
-    private var session: WindowCaptureSession? = null
+    private val windowSessions = WindowSessionRegistry<WindowCaptureSession>()
+    private var primaryActivityWindowId: String? = null
+    private val nextZIndex = AtomicInteger(0)
+    /**
+     * Per-[windowId] token for [ReplayWindowBinding]. Bumped on replace/detach/stop so an
+     * older binding cannot detach or touch a newer session that reused the same id.
+     */
+    private val bindingGenerations = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Monotonic source; it must survive clearing the per-window map. */
+    private val nextBindingGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun stopAllWindowSessions() {
+        // Snapshot the registry before stopping: stop() removes listeners and may
+        // synchronously trigger callbacks on the main thread.
+        windowSessions.values().forEach { it.stop() }
+    }
+
+    private fun invalidateWindowBindings() {
+        bindingGenerations.clear()
+    }
+
+    private fun bumpBindingGeneration(windowId: String): Long {
+        val generation = nextBindingGeneration.incrementAndGet()
+        bindingGenerations[windowId] = generation
+        return generation
+    }
+
+    private fun nextWindowZIndex(): Int = nextZIndex.getAndIncrement()
+
+    /**
+     * Stop any prior session for [id] before installing [session], then start.
+     * Ordering matters: starting first then stopping the previous owner restores
+     * an old Window.Callback over the newly installed one.
+     *
+     * @param beforeStart invoked with the new binding generation before [WindowCaptureSession.start]
+     * @return binding generation token for this install
+     */
+    private fun replaceAndStartSession(
+        id: String,
+        session: WindowCaptureSession,
+        beforeStart: (generation: Long) -> Unit = {},
+    ): Long {
+        windowSessions.remove(id)?.stop()
+        val generation = bumpBindingGeneration(id)
+        beforeStart(generation)
+        windowSessions.put(id, session)
+        session.start()
+        return generation
+    }
+
     private var identityMap: ViewIdentityMap? = null
     private var privacyMask: PrivacySanitizer? = null
     private var capture: ViewTreeCapture? = null
@@ -120,6 +181,123 @@ internal class DefaultReplayRecorder(
      * Pass explicitly into [fun.abbas.replay.recorder.api.replayCapture] markers.
      */
     fun composeCaptureScope(): ReplayComposeCaptureScope? = composeRegistry
+
+    /**
+     * Attaches a PopupWindow content root while recording.
+     *
+     * Touch capture is **not** automatic by default ([captureTouches] = false): PopupWindow has no
+     * [android.view.Window.Callback], so the host must forward events via [ReplayWindowBinding.onTouch]
+     * (or enable [captureTouches] to install a non-consuming contentView OnTouchListener).
+     * Call [ReplayWindowBinding.detach] on dismiss; detach is idempotent. Popup also
+     * best-effort auto-detaches after a deferred confirm when the content view stays
+     * detached (Dialog does not — host should detach on dismiss).
+     */
+    fun attachPopup(
+        popup: PopupWindow,
+        name: String,
+        captureTouches: Boolean = false,
+    ): Result<ReplayWindowBinding> = synchronized(lock) {
+        if (stateValue != RecorderState.Recording && stateValue != RecorderState.Paused) {
+            return Result.failure(RecorderError.InvalidState(stateValue, "attachPopup"))
+        }
+        val root = popup.contentView
+            ?: return Result.failure(RecorderError.WriteFailed("PopupWindow.contentView is null"))
+        val descriptor = WindowDescriptor.forPopup(popup, name, nextWindowZIndex())
+        return bindRootSession(root, descriptor, installRootTouchListener = captureTouches).map { generation ->
+            bindingFor(descriptor.id, generation) { windowSessions.get(descriptor.id)?.onRootTouch(it) }
+        }
+    }
+
+    /** Attaches a Dialog decor root while recording. Call after show(); call binding.detach() on dismiss. */
+    fun attachDialog(dialog: Dialog, name: String): Result<ReplayWindowBinding> = synchronized(lock) {
+        if (stateValue != RecorderState.Recording && stateValue != RecorderState.Paused) {
+            return Result.failure(RecorderError.InvalidState(stateValue, "attachDialog"))
+        }
+        val window = dialog.window
+            ?: return Result.failure(RecorderError.WriteFailed("Dialog.window is null; call after show()"))
+        val descriptor = WindowDescriptor.forDialog(dialog, name, nextWindowZIndex())
+        return bindDialogSession(
+            window = window,
+            descriptor = descriptor,
+            dimAmountProvider = { window.attributes?.dimAmount ?: 0f },
+        ).map { generation ->
+            bindingFor(descriptor.id, generation)
+        }
+    }
+
+    /** Attaches an arbitrary Window (Dialog, Popup-compatible Window, or third-party overlay). */
+    fun attachWindow(
+        window: android.view.Window,
+        name: String,
+        type: ReplayWindowType = ReplayWindowType.Other,
+    ): Result<ReplayWindowBinding> = synchronized(lock) {
+        if (stateValue != RecorderState.Recording && stateValue != RecorderState.Paused) {
+            return Result.failure(RecorderError.InvalidState(stateValue, "attachWindow"))
+        }
+        val descriptor = WindowDescriptor.forWindow(window, name, type, nextWindowZIndex())
+        return bindDialogSession(window, descriptor).map { generation ->
+            bindingFor(descriptor.id, generation)
+        }
+    }
+
+    fun detachWindow(windowId: String) {
+        synchronized(lock) {
+            detachWindowLocked(windowId)
+        }
+    }
+
+    /** Must be called with [lock] held. */
+    private fun detachWindowLocked(windowId: String) {
+        val removed = windowSessions.remove(windowId) ?: return
+        bumpBindingGeneration(windowId)
+        removed.stop()
+        queue?.offer(
+            RecorderTask.WindowDetached(
+                timestampMs = elapsedMs(),
+                windowId = windowId,
+                critical = true,
+            ),
+        )
+    }
+
+    /**
+     * Popup-only: one main-looper pass later, detach only if the root is still detached
+     * and this binding generation still owns the session (avoids transient reparent glitches).
+     */
+    private fun schedulePopupAutoDetach(windowId: String, root: View, generation: Long) {
+        mainHandler.post {
+            synchronized(lock) {
+                if (bindingGenerations[windowId] != generation) return@synchronized
+                if (root.isAttachedToWindow) return@synchronized
+                if (windowSessions.get(windowId) == null) return@synchronized
+                detachWindowLocked(windowId)
+            }
+        }
+    }
+
+    private fun bindingFor(
+        windowId: String,
+        generation: Long,
+        onTouch: ((MotionEvent) -> Unit)? = null,
+    ): ReplayWindowBinding {
+        return object : ReplayWindowBinding {
+            private val detached = AtomicBoolean(false)
+            override val windowId: String = windowId
+            override fun detach() {
+                if (!detached.compareAndSet(false, true)) return
+                synchronized(lock) {
+                    if (bindingGenerations[windowId] != generation) return
+                    detachWindowLocked(windowId)
+                }
+            }
+
+            override fun onTouch(event: MotionEvent) {
+                if (detached.get()) return
+                if (bindingGenerations[windowId] != generation) return
+                onTouch?.invoke(event)
+            }
+        }
+    }
 
     /**
      * Synchronously scans [directory] for leftover `*.replay.tmp` and recovers valid files.
@@ -194,7 +372,7 @@ internal class DefaultReplayRecorder(
         startAsync(RecordingDestination.Plaintext(output), onComplete)
     }
 
-    override fun startEncrypted(output: EncryptedReplayOutput): Result<Unit> {
+    override fun startEncrypted(output: ReplayEncryptedOutput): Result<Unit> {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return Result.failure(RecorderError.MainThreadForbidden("startEncrypted"))
         }
@@ -205,7 +383,9 @@ internal class DefaultReplayRecorder(
             ?: return Result.failure(RecorderError.AlreadyStarted())
         val destination = prepareEncryptedDestination(output).getOrElse { error ->
             abandonStartPrepare(token)
-            return Result.failure(mapEnvelopeError(error))
+            return Result.failure(
+                if (error is RecorderError) error else mapEnvelopeError(error),
+            )
         }
         val prepared = prepareOutputStorage(output.directory)
         if (prepared.isFailure) {
@@ -221,7 +401,7 @@ internal class DefaultReplayRecorder(
         return awaitBeginRecordingOnMain(destination, token)
     }
 
-    override fun startEncrypted(output: EncryptedReplayOutput, onComplete: (Result<Unit>) -> Unit) {
+    override fun startEncrypted(output: ReplayEncryptedOutput, onComplete: (Result<Unit>) -> Unit) {
         if (released.get()) {
             mainHandler.post {
                 onComplete(Result.failure(RecorderError.InvalidState(stateValue, "start")))
@@ -247,7 +427,11 @@ internal class DefaultReplayRecorder(
                 val destination = prepareEncryptedDestination(output).getOrElse { error ->
                     abandonStartPrepare(token)
                     mainHandler.post {
-                        onComplete(Result.failure(mapEnvelopeError(error)))
+                        onComplete(
+                            Result.failure(
+                                if (error is RecorderError) error else mapEnvelopeError(error),
+                            ),
+                        )
                     }
                     return@Thread
                 }
@@ -325,8 +509,9 @@ internal class DefaultReplayRecorder(
         ).start()
     }
 
-    private fun prepareEncryptedDestination(output: EncryptedReplayOutput): Result<RecordingDestination.Encrypted> {
+    private fun prepareEncryptedDestination(output: ReplayEncryptedOutput): Result<RecordingDestination.Encrypted> {
         return try {
+            ReplayFileNames.requireEncryptedFileName(output.fileName)
             withAcquiredPortableKey(output.portableKeyProvider) { acquired ->
                 val session = PreparedEncryptionSession.prepare(
                     portableKey = acquired,
@@ -347,6 +532,8 @@ internal class DefaultReplayRecorder(
             Result.failure(
                 when (error) {
                     is EnvelopeError -> error
+                    is IllegalArgumentException ->
+                        RecorderError.ValidationFailed(error.message ?: "Invalid encrypted output")
                     else -> EnvelopeError.EncryptionFailed(cause = error)
                 },
             )
@@ -500,11 +687,12 @@ internal class DefaultReplayRecorder(
         limitMonitor?.cancel()
         limitMonitor = null
         try {
-            session?.stop()
+            stopAllWindowSessions()
         } catch (error: Exception) {
             Log.w(TAG, "emergency session stop failed", error)
         }
-        session = null
+        primaryActivityWindowId = null
+        invalidateWindowBindings()
         autoStopPosted.set(true)
         if (pendingFinalize == null) {
             if (stateValue == RecorderState.Recording ||
@@ -690,8 +878,25 @@ internal class DefaultReplayRecorder(
         val window = activity.window
             ?: return Result.failure(RecorderError.NoActivity())
         activityRef = WeakReference(activity)
-        session?.stop()
-        session = null
+        // Reattach replaces the active Activity/window scene. Stop the old capture
+        // sessions, but also tell the writer to remove them from the aggregated
+        // scene; merely clearing the registry would leave them in Aggregator.lastKnown.
+        val detachedWindowIds = windowSessions.ids()
+        stopAllWindowSessions()
+        windowSessions.clear { it.stop() }
+        val detachTimestampMs = elapsedMs()
+        detachedWindowIds.forEach { windowId ->
+            queue?.offer(
+                RecorderTask.WindowDetached(
+                    timestampMs = detachTimestampMs,
+                    windowId = windowId,
+                    critical = true,
+                ),
+            )
+        }
+        invalidateWindowBindings()
+        primaryActivityWindowId = null
+        nextZIndex.set(0)
         return bindSession(activity, window, announce = true)
     }
 
@@ -711,9 +916,10 @@ internal class DefaultReplayRecorder(
         val metrics = this.metrics
         val composeRegistry = this.composeRegistry
 
-        val screenId = activity.javaClass.simpleName
+        val descriptor = WindowDescriptor.forActivity(activity, nextWindowZIndex())
         val session = WindowCaptureSession(
             window = window,
+            descriptor = descriptor,
             identityMap = identityMap,
             privacyMask = privacyMask,
             capture = capture,
@@ -721,14 +927,17 @@ internal class DefaultReplayRecorder(
             sampleIntervalMs = config.sampleIntervalMs,
             fullSnapshotIntervalMs = config.fullSnapshotIntervalMs,
             recordTouchCoordinates = config.recordTouchCoordinates,
-            screenId = screenId,
+            screenId = descriptor.name,
             isRecording = { stateValue == RecorderState.Recording },
             elapsedMs = ::elapsedMs,
             onCriticalRejected = { abortForQueueOverflow() },
             metrics = metrics,
             composeRegistry = composeRegistry,
+            announceAttach = false,
         )
-        this.session = session
+        primaryActivityWindowId = descriptor.id
+        windowSessions.remove(descriptor.id)?.stop()
+        windowSessions.put(descriptor.id, session)
 
         if (announce) {
             if (!enqueueEvent(
@@ -741,7 +950,10 @@ internal class DefaultReplayRecorder(
                 !enqueueEvent(
                     type = "windowChanged",
                     payload = JsonObject(
-                        mapOf("screenId" to JsonPrimitive(screenId)),
+                        mapOf(
+                            "screenId" to JsonPrimitive(descriptor.name),
+                            "windowId" to JsonPrimitive(descriptor.id),
+                        ),
                     ),
                     critical = true,
                 )
@@ -752,6 +964,83 @@ internal class DefaultReplayRecorder(
         }
         session.start()
         return Result.success(Unit)
+    }
+
+    private fun bindRootSession(
+        root: View,
+        descriptor: WindowDescriptor,
+        installRootTouchListener: Boolean = false,
+    ): Result<Long> {
+        val identityMap = this.identityMap ?: return Result.failure(RecorderError.WriteFailed("Missing identity map"))
+        val privacyMask = this.privacyMask ?: return Result.failure(RecorderError.WriteFailed("Missing privacy mask"))
+        val capture = this.capture ?: return Result.failure(RecorderError.WriteFailed("Missing capture"))
+        val queue = this.queue ?: return Result.failure(RecorderError.WriteFailed("Missing queue"))
+        val windowId = descriptor.id
+        val generationHolder = java.util.concurrent.atomic.AtomicLong(0L)
+        val popupSession = WindowCaptureSession(
+            window = null,
+            root = root,
+            descriptor = descriptor,
+            identityMap = identityMap,
+            privacyMask = privacyMask,
+            capture = capture,
+            queue = queue,
+            sampleIntervalMs = config.sampleIntervalMs,
+            fullSnapshotIntervalMs = config.fullSnapshotIntervalMs,
+            recordTouchCoordinates = config.recordTouchCoordinates,
+            screenId = descriptor.name,
+            isRecording = { stateValue == RecorderState.Recording },
+            elapsedMs = ::elapsedMs,
+            onCriticalRejected = { abortForQueueOverflow() },
+            metrics = metrics,
+            composeRegistry = composeRegistry,
+            installRootTouchListener = installRootTouchListener,
+            announceAttach = true,
+            onRootDetached = {
+                val generation = generationHolder.get()
+                if (generation != 0L) {
+                    schedulePopupAutoDetach(windowId, root, generation)
+                }
+            },
+        )
+        return Result.success(
+            replaceAndStartSession(windowId, popupSession) { generationHolder.set(it) },
+        )
+    }
+
+    private fun bindDialogSession(
+        window: android.view.Window,
+        descriptor: WindowDescriptor,
+        dimAmountProvider: () -> Float = { 0f },
+    ): Result<Long> {
+        val identityMap = this.identityMap ?: return Result.failure(RecorderError.WriteFailed("Missing identity map"))
+        val privacyMask = this.privacyMask ?: return Result.failure(RecorderError.WriteFailed("Missing privacy mask"))
+        val capture = this.capture ?: return Result.failure(RecorderError.WriteFailed("Missing capture"))
+        val queue = this.queue ?: return Result.failure(RecorderError.WriteFailed("Missing queue"))
+        val windowId = descriptor.id
+        // Dialog: no auto root-detach. Transient decor detach during config/transition
+        // must not end the session; host should detach() from dismiss.
+        val dialogSession = WindowCaptureSession(
+            window = window,
+            descriptor = descriptor,
+            identityMap = identityMap,
+            privacyMask = privacyMask,
+            capture = capture,
+            queue = queue,
+            sampleIntervalMs = config.sampleIntervalMs,
+            fullSnapshotIntervalMs = config.fullSnapshotIntervalMs,
+            recordTouchCoordinates = config.recordTouchCoordinates,
+            screenId = descriptor.name,
+            isRecording = { stateValue == RecorderState.Recording },
+            elapsedMs = ::elapsedMs,
+            onCriticalRejected = { abortForQueueOverflow() },
+            metrics = metrics,
+            composeRegistry = composeRegistry,
+            dimAmountProvider = dimAmountProvider,
+            announceAttach = true,
+            onRootDetached = null,
+        )
+        return Result.success(replaceAndStartSession(windowId, dialogSession))
     }
 
     override fun pause(): Result<Unit> = synchronized(lock) {
@@ -775,7 +1064,7 @@ internal class DefaultReplayRecorder(
             abortForQueueOverflow()
             return Result.failure(RecorderError.QueueOverflow())
         }
-        if (session?.captureFullSnapshot(critical = true) == false) {
+        if (primarySession()?.captureFullSnapshot(critical = true) == false) {
             abortForQueueOverflow()
             return Result.failure(RecorderError.QueueOverflow())
         }
@@ -816,18 +1105,19 @@ internal class DefaultReplayRecorder(
             try {
                 // Best-effort final snapshot via the queue. recordingStopped is appended on the
                 // writer thread after drain so a full critical queue cannot drop the stop event.
-                session?.captureFullSnapshot(critical = true)
+                primarySession()?.captureFullSnapshot(critical = true)
             } catch (error: Exception) {
                 Log.w(TAG, "final snapshot failed during stop", error)
             }
         } finally {
             try {
-                session?.stop()
+                stopAllWindowSessions()
             } catch (error: Exception) {
                 Log.w(TAG, "session stop failed during stop", error)
                 writerFailure.compareAndSet(null, error)
             } finally {
-                session = null
+                primaryActivityWindowId = null
+                invalidateWindowBindings()
             }
             stateValue = RecorderState.Finalizing
             pendingFinalize = PendingFinalize(
@@ -862,6 +1152,9 @@ internal class DefaultReplayRecorder(
         sink: RecordingReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
+        val aggregator = SceneSnapshotAggregator(bucketMs = 16L) { timestampMs, windows ->
+            appendSceneSnapshot(sink, metrics, timestampMs, windows)
+        }
         try {
             while (true) {
                 val task = queue.poll(200)
@@ -869,17 +1162,18 @@ internal class DefaultReplayRecorder(
                     if (queue.isShutdownRequested()) {
                         val remaining = ArrayList<RecorderTask>()
                         queue.drainTo(remaining)
-                        applyTasks(sink, remaining, metrics)
+                        applyTasks(sink, aggregator, remaining, metrics)
                         break
                     }
                     continue
                 }
-                applyTask(sink, task, metrics)
+                applyTask(sink, aggregator, task, metrics)
             }
         } catch (error: Exception) {
             writerFailure.compareAndSet(null, error)
             sink.markFailed(error.message ?: "Writer loop failed", error)
         } finally {
+            aggregator.flush()
             val pending = synchronized(lock) { pendingFinalize }
             if (pending != null) {
                 ensureStopEvent(sink, pending)
@@ -908,46 +1202,40 @@ internal class DefaultReplayRecorder(
 
     private fun applyTasks(
         sink: RecordingReplaySink,
+        aggregator: SceneSnapshotAggregator,
         tasks: List<RecorderTask>,
         metrics: RecordingPerformanceMetrics,
     ) {
         for (task in tasks) {
-            applyTask(sink, task, metrics)
+            applyTask(sink, aggregator, task, metrics)
         }
     }
 
     private fun applyTask(
         sink: RecordingReplaySink,
+        aggregator: SceneSnapshotAggregator,
         task: RecorderTask,
         metrics: RecordingPerformanceMetrics,
     ) {
         when (task) {
             is RecorderTask.FullSnapshot -> {
-                val hadFullSnapshot = sink.hasFullSnapshot
-                val result = sink.tryAddFullSnapshot(
-                    timestampMs = task.timestampMs,
-                    screenId = task.tree.screenId,
-                    nodes = task.tree.nodes,
-                    reserveHeadroom = true,
-                )
-                if (result is BudgetAppendResult.Accepted) {
-                    metrics.noteFullSnapshot()
-                } else if (result is BudgetAppendResult.WouldExceed) {
-                    if (!hadFullSnapshot) {
-                        // Required first Full Snapshot cannot fit: fail hard, do not publish
-                        // an empty-frames document that would only contain events.
-                        sink.markFailed(
-                            RecorderError.FileSizeLimitReached(
-                                maxFileBytes = config.maxFileBytes,
-                                estimatedBytes = result.candidateBytes.coerceAtLeast(result.currentBytes),
-                            ).message ?: "Replay file size limit reached",
-                        )
-                    }
-                    postAutoStop(RecordingStopReason.FileSizeLimit)
-                }
+                aggregator.accept(task.tree.toWindowSnapshot(), task.timestampMs)
+            }
+
+            is RecorderTask.WindowAttached -> {
+                aggregator.onAttach(task.tree.toWindowSnapshot(), task.timestampMs)
+                metrics.noteFullSnapshot()
+            }
+
+            is RecorderTask.WindowDetached -> {
+                aggregator.onDetach(task.windowId, task.timestampMs)
             }
 
             is RecorderTask.Event -> {
+                // Flush pending scene before lifecycle events so timestamps stay ordered.
+                if (task.critical) {
+                    aggregator.flush()
+                }
                 val reserveHeadroom = task.type != "recordingStopped"
                 val result = sink.tryAddEvent(
                     type = task.type,
@@ -970,6 +1258,48 @@ internal class DefaultReplayRecorder(
             }
         }
     }
+
+    private fun appendSceneSnapshot(
+        sink: RecordingReplaySink,
+        metrics: RecordingPerformanceMetrics,
+        timestampMs: Long,
+        windows: List<ReplayWindowSnapshot>,
+    ) {
+        val hadFullSnapshot = sink.hasFullSnapshot
+        val result = sink.tryAddSceneSnapshot(
+            timestampMs = timestampMs,
+            windows = windows,
+            reserveHeadroom = true,
+        )
+        if (result is BudgetAppendResult.Accepted) {
+            metrics.noteFullSnapshot()
+        } else if (result is BudgetAppendResult.WouldExceed) {
+            if (!hadFullSnapshot) {
+                sink.markFailed(
+                    RecorderError.FileSizeLimitReached(
+                        maxFileBytes = config.maxFileBytes,
+                        estimatedBytes = result.candidateBytes.coerceAtLeast(result.currentBytes),
+                    ).message ?: "Replay file size limit reached",
+                )
+            }
+            postAutoStop(RecordingStopReason.FileSizeLimit)
+        }
+    }
+
+    private fun CapturedTree.toWindowSnapshot(): ReplayWindowSnapshot =
+        ReplayWindowSnapshot(
+            id = windowId ?: screenId ?: "activity",
+            name = windowName ?: screenId ?: windowId ?: "activity",
+            windowType = windowType,
+            zIndex = zIndex,
+            visible = visible,
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            dimAmount = dimAmount,
+            nodes = nodes,
+        )
 
     private fun completeFinalize(
         queue: RecordingTaskQueue,
@@ -1222,10 +1552,16 @@ internal class DefaultReplayRecorder(
             stateValue == RecorderState.Preparing
         ) {
             stateValue = RecorderState.Stopped
-            session?.stop()
-            session = null
+            stopAllWindowSessions()
+            primaryActivityWindowId = null
+            invalidateWindowBindings()
             queue?.requestShutdown()
         }
+    }
+
+    private fun primarySession(): WindowCaptureSession? {
+        val id = primaryActivityWindowId ?: return windowSessions.values().firstOrNull()
+        return windowSessions.get(id) ?: windowSessions.values().firstOrNull()
     }
 
     private fun elapsedMs(): Long {
@@ -1253,8 +1589,11 @@ internal class DefaultReplayRecorder(
         limitMonitor?.cancel()
         limitMonitor = null
         shutdownLimitSchedulerLocked()
-        session?.stop()
-        session = null
+        stopAllWindowSessions()
+        windowSessions.clear()
+        primaryActivityWindowId = null
+        invalidateWindowBindings()
+        nextZIndex.set(0)
         queue?.clear()
         queue = null
         sink = null

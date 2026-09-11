@@ -48,8 +48,50 @@ sealed interface ReplayFrame {
 data class FullSnapshotFrame(
     override val timestampMs: Long,
     val screenId: String? = null,
-    val nodes: List<ReplayNode>,
+    val nodes: List<ReplayNode> = emptyList(),
+    val windowId: String? = null,
+    /** Optional multi-window snapshots. Empty preserves Format v1 semantics. */
+    val windows: List<ReplayWindowSnapshot> = emptyList(),
 ) : ReplayFrame
+
+/**
+ * Multi-window scene at one timeline point. Prefer this over per-window Full frames.
+ */
+@Serializable
+@SerialName("scene")
+data class SceneSnapshotFrame(
+    override val timestampMs: Long,
+    val windows: List<ReplayWindowSnapshot>,
+) : ReplayFrame
+
+@Serializable
+data class ReplayWindowSnapshot(
+    val id: String,
+    val name: String = id,
+    val windowType: String = "other",
+    val zIndex: Int = 0,
+    val visible: Boolean = true,
+    val left: Double = 0.0,
+    val top: Double = 0.0,
+    val right: Double = 0.0,
+    val bottom: Double = 0.0,
+    val dimAmount: Double = 0.0,
+    val nodes: List<ReplayNode> = emptyList(),
+)
+
+@Serializable
+@SerialName("windowDiff")
+data class WindowDiffFrame(
+    override val timestampMs: Long,
+    val windowId: String,
+    val operations: List<DiffOperation> = emptyList(),
+) : ReplayFrame
+
+data class ReplaySceneState(
+    val timestampMs: Long,
+    val windows: List<ReplayWindowSnapshot>,
+    val visibleEvents: List<ReplayEvent>,
+)
 
 @Serializable
 @SerialName("diff")
@@ -203,6 +245,20 @@ data class ReplayEvent(
     val payload: JsonElement? = null,
 )
 
+/**
+ * Window-scoped node identity. [windowId] is null for legacy single-window replays
+ * that only populate [ReplayState.nodes].
+ */
+data class ReplayNodeRef(
+    val windowId: String?,
+    val nodeId: Long,
+)
+
+data class ReplayHit(
+    val ref: ReplayNodeRef,
+    val node: ReplayNode,
+)
+
 data class ReplayState(
     val timestampMs: Long,
     val screenId: String?,
@@ -210,6 +266,7 @@ data class ReplayState(
     val rootIds: List<Long>,
     val visibleEvents: List<ReplayEvent>,
     val screenshotResourceId: String? = null,
+    val windows: List<ReplayWindowSnapshot> = emptyList(),
 ) {
     companion object {
         fun empty(positionMs: Long): ReplayState = ReplayState(
@@ -219,7 +276,30 @@ data class ReplayState(
             rootIds = emptyList(),
             visibleEvents = emptyList(),
             screenshotResourceId = null,
+            windows = emptyList(),
         )
+    }
+}
+
+/** Flattened window-aware node walk for resources, analysis, and selection. */
+fun ReplayState.allNodeRefs(): Sequence<Pair<ReplayNodeRef, ReplayNode>> = sequence {
+    if (windows.isEmpty()) {
+        nodes.forEach { (id, node) -> yield(ReplayNodeRef(null, id) to node) }
+    } else {
+        windows.forEach { window ->
+            window.nodes.forEach { node ->
+                yield(ReplayNodeRef(window.id, node.id) to node)
+            }
+        }
+    }
+}
+
+fun ReplayState.findNode(ref: ReplayNodeRef): ReplayNode? {
+    val windowId = ref.windowId
+    return if (windowId == null) {
+        nodes[ref.nodeId]
+    } else {
+        windows.firstOrNull { it.id == windowId }?.nodes?.firstOrNull { it.id == ref.nodeId }
     }
 }
 

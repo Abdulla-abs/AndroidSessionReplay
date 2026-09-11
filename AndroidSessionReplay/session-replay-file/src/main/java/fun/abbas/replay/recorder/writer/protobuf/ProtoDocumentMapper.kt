@@ -13,10 +13,13 @@ import `fun`.abbas.replay.protocol.v1.ReplayEventPayload
 import `fun`.abbas.replay.protocol.v1.ReplayFramePayload
 import `fun`.abbas.replay.protocol.v1.ReplayNode as ProtoReplayNode
 import `fun`.abbas.replay.protocol.v1.ReplayResourcePayload
+import `fun`.abbas.replay.protocol.v1.SceneFrame as ProtoSceneFrame
 import `fun`.abbas.replay.protocol.v1.ScreenshotFrame as ProtoScreenshotFrame
 import `fun`.abbas.replay.protocol.v1.SetChildren as ProtoSetChildren
 import `fun`.abbas.replay.protocol.v1.SetRootIds as ProtoSetRootIds
 import `fun`.abbas.replay.protocol.v1.UpdateNode as ProtoUpdateNode
+import `fun`.abbas.replay.protocol.v1.WindowDiffFrame as ProtoWindowDiffFrame
+import `fun`.abbas.replay.protocol.v1.WindowSnapshot as ProtoWindowSnapshot
 import `fun`.abbas.replay.recorder.writer.ReplayJson
 import `fun`.abbas.replay.recorder.writer.ReplayWriterValidator
 import `fun`.abbas.replay.recorder.writer.model.AddNode
@@ -31,11 +34,14 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.ScreenshotFrame
 import `fun`.abbas.replay.recorder.writer.model.SetChildren
 import `fun`.abbas.replay.recorder.writer.model.SetRootIds
 import `fun`.abbas.replay.recorder.writer.model.UnknownDiffOperation
 import `fun`.abbas.replay.recorder.writer.model.UpdateNode
+import `fun`.abbas.replay.recorder.writer.model.WindowDiffFrame
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 /**
@@ -58,8 +64,12 @@ object ProtoDocumentMapper {
         require(document.format == ReplayWriterValidator.FORMAT) {
             "expected JSON format ${ReplayWriterValidator.FORMAT}, got ${document.format}"
         }
-        require(document.version == ReplayWriterValidator.VERSION) {
-            "expected JSON version ${ReplayWriterValidator.VERSION}, got ${document.version}"
+        require(
+            document.version == ReplayWriterValidator.VERSION_V1 ||
+                document.version == ReplayWriterValidator.VERSION_V2,
+        ) {
+            "expected JSON version ${ReplayWriterValidator.VERSION_V1} or " +
+                "${ReplayWriterValidator.VERSION_V2}, got ${document.version}"
         }
         return ProtoDocumentParts(
             header = document.header.toProto(runId = runId),
@@ -76,11 +86,12 @@ object ProtoDocumentMapper {
         require(parts.header.getVersion() == ProtocolConstants.VERSION) {
             "expected protobuf version ${ProtocolConstants.VERSION}, got ${parts.header.getVersion()}"
         }
+        val frames = parts.frames.map { it.toModel() }
         return ReplayDocument(
             format = ReplayWriterValidator.FORMAT,
             version = ReplayWriterValidator.VERSION,
             header = parts.header.toModel(),
-            frames = parts.frames.map { it.toModel() },
+            frames = frames,
             events = parts.events.map { it.toModel() },
             resources = parts.resources.map { it.toModel() },
         )
@@ -88,7 +99,9 @@ object ProtoDocumentMapper {
 
     fun chunkTypeFor(frame: ReplayFrame): ChunkType = when (frame) {
         is FullSnapshotFrame -> ChunkType.FULL_SNAPSHOT
+        is SceneSnapshotFrame -> ChunkType.SCENE_SNAPSHOT
         is DiffSnapshotFrame -> ChunkType.DIFF_FRAME
+        is WindowDiffFrame -> ChunkType.DIFF_FRAME
         is ScreenshotFrame -> ChunkType.SCREENSHOT_FRAME
     }
 }
@@ -123,6 +136,7 @@ fun ReplayFrame.toProto(): ReplayFramePayload {
     when (this) {
         is FullSnapshotFrame -> {
             screenId?.let { builder.setScreenId(it) }
+            windowId?.let { builder.setWindowId(it) }
             builder.setFull(
                 FullFrame.newBuilder()
                     .addAllNodes(nodes.map { it.toProto() })
@@ -136,12 +150,27 @@ fun ReplayFrame.toProto(): ReplayFramePayload {
                     .build(),
             )
         }
+        is WindowDiffFrame -> {
+            builder.setWindowDiff(
+                ProtoWindowDiffFrame.newBuilder()
+                    .setWindowId(windowId)
+                    .addAllOperations(operations.map { it.toProto() })
+                    .build(),
+            )
+        }
         is ScreenshotFrame -> {
             builder.setScreenshot(
                 ProtoScreenshotFrame.newBuilder()
                     .setResourceId(resourceId)
                     .setSourceWidthPx(sourceWidthPx)
                     .setSourceHeightPx(sourceHeightPx)
+                    .build(),
+            )
+        }
+        is SceneSnapshotFrame -> {
+            builder.setScene(
+                ProtoSceneFrame.newBuilder()
+                    .addAllWindows(windows.map { it.toProto() })
                     .build(),
             )
         }
@@ -154,6 +183,7 @@ fun ReplayFramePayload.toModel(): ReplayFrame {
         ReplayFramePayload.KindCase.FULL -> FullSnapshotFrame(
             timestampMs = timestampMs,
             screenId = if (hasScreenId()) screenId else null,
+            windowId = if (hasWindowId()) windowId else null,
             nodes = full.nodesList.map { it.toModel() },
         )
         ReplayFramePayload.KindCase.DIFF -> DiffSnapshotFrame(
@@ -166,10 +196,49 @@ fun ReplayFramePayload.toModel(): ReplayFrame {
             sourceWidthPx = screenshot.sourceWidthPx,
             sourceHeightPx = screenshot.sourceHeightPx,
         )
+        ReplayFramePayload.KindCase.SCENE -> SceneSnapshotFrame(
+            timestampMs = timestampMs,
+            windows = scene.windowsList.map { it.toModel() },
+        )
+        ReplayFramePayload.KindCase.WINDOW_DIFF -> WindowDiffFrame(
+            timestampMs = timestampMs,
+            windowId = windowDiff.windowId,
+            operations = windowDiff.operationsList.map { it.toModel() },
+        )
         ReplayFramePayload.KindCase.KIND_NOT_SET, null ->
             error("ReplayFramePayload.kind is not set")
     }
 }
+
+fun ReplayWindowSnapshot.toProto(): ProtoWindowSnapshot =
+    ProtoWindowSnapshot.newBuilder()
+        .setId(id)
+        .setName(name)
+        .setWindowType(windowType)
+        .setZIndex(zIndex)
+        .setVisible(visible)
+        .setLeft(left)
+        .setTop(top)
+        .setRight(right)
+        .setBottom(bottom)
+        .setDimAmount(dimAmount)
+        .addAllNodes(nodes.map { it.toProto() })
+        .build()
+
+fun ProtoWindowSnapshot.toModel(): ReplayWindowSnapshot =
+    ReplayWindowSnapshot(
+        id = id,
+        name = name.ifEmpty { id },
+        windowType = windowType.ifEmpty { "other" },
+        zIndex = zIndex,
+        visible = visible,
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
+        dimAmount = dimAmount,
+        nodes = nodesList.map { it.toModel() },
+    )
 
 fun ReplayNode.toProto(): ProtoReplayNode {
     val builder = ProtoReplayNode.newBuilder()

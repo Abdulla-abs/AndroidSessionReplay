@@ -2,14 +2,13 @@ package `fun`.abbas.replay.recorder.api
 
 import android.app.Application
 import android.view.Window
-import `fun`.abbas.replay.recorder.SessionReplayCoreBootstrap
-import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
 import java.io.File
 
 /**
- * Public process-scoped Session Replay facade (implemented in `:session-replay-core`).
+ * Public process-scoped Session Replay facade (API 19 legacy line).
  *
- * Call [SessionReplayCoreBootstrap.ensureLoaded] then [initialize] from [Application.onCreate].
+ * Lives in `:session-replay-api-legacy`. Call [initialize] from [Application.onCreate]
+ * with `:session-replay-core-legacy` on the classpath.
  * Activity windows are followed via lifecycle callbacks; hosts should not reattach manually.
  */
 object SessionReplay {
@@ -21,7 +20,9 @@ object SessionReplay {
         application: Application,
         config: SessionReplayConfig = SessionReplayConfig(),
     ) {
-        SessionReplayCoreBootstrap.ensureLoaded()
+        runCatching {
+            Class.forName("fun.abbas.replay.recorder.SessionReplayCoreBootstrap")
+        }
         synchronized(this) {
             backend?.release()
             val created = SessionReplayInstaller.create(application, config)
@@ -51,33 +52,25 @@ object SessionReplay {
     }
 
     /**
-     * Starts encrypted recording. Requires `:session-replay-core` (and file) on the classpath.
+     * Encrypted recording is not available in the API 19 legacy artifact.
+     * Always returns [ReplayStartResult.Failure] with [ReplayError.Code.Unsupported];
+     * never silently starts plaintext.
      */
     @JvmStatic
     fun startEncrypted(
-        output: EncryptedReplayOutput,
-        session: ReplaySession = ReplaySession(fileName = output.fileName),
+        directory: File,
+        fileName: String = "session.replay.enc",
+        session: ReplaySession = ReplaySession(),
         callback: (ReplayStartResult) -> Unit,
     ) {
-        val active = backend
-        if (active == null) {
-            callback(
-                ReplayStartResult.Failure(
-                    ReplayError(ReplayError.Code.NotInitialized, "Call SessionReplay.initialize first"),
+        callback(
+            ReplayStartResult.Failure(
+                ReplayError(
+                    ReplayError.Code.Unsupported,
+                    "Encrypted recording is not supported by the API 19 legacy artifact",
                 ),
-            )
-            return
-        }
-        val encrypted = active as? SessionReplayEncryptedBackend
-        if (encrypted == null) {
-            callback(
-                ReplayStartResult.Failure(
-                    ReplayError(ReplayError.Code.Unknown, "Encrypted start is unavailable"),
-                ),
-            )
-            return
-        }
-        encrypted.startEncrypted(output, session, callback)
+            ),
+        )
     }
 
     @JvmStatic
@@ -136,9 +129,6 @@ object SessionReplay {
     }
 
     @JvmStatic
-    fun composeCaptureScope(): ReplayComposeCaptureScope? = backend?.composeCaptureScope()
-
-    @JvmStatic
     fun scheduleRecoverPending(
         directory: File,
         onComplete: (List<PendingReplayRecoveryResult>) -> Unit,
@@ -158,15 +148,4 @@ object SessionReplay {
         }
         return active
     }
-}
-
-/**
- * Optional encrypted start capability. Implemented by the core backend.
- */
-interface SessionReplayEncryptedBackend {
-    fun startEncrypted(
-        output: EncryptedReplayOutput,
-        session: ReplaySession,
-        callback: (ReplayStartResult) -> Unit,
-    )
 }

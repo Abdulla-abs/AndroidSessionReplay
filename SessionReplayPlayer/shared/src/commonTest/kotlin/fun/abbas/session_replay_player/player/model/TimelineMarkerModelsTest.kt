@@ -2,6 +2,7 @@ package `fun`.abbas.session_replay_player.player.model
 
 import `fun`.abbas.session_replay_player.replay.ReplayCore
 import `fun`.abbas.session_replay_player.replay.ReplayFixtures
+import `fun`.abbas.session_replay_player.replay.model.ReplayNodeRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -32,7 +33,7 @@ class TimelineMarkerModelsTest {
         val timeline = ReplayCore.timelineOf(ReplayFixtures.fullThenDiff).getOrThrow()
         val appearances = timeline.buildNodeAppearanceIndex()
         // Node 2 is the Hello text at Full@0; Diff path keeps/updates nodes — id 2 should span.
-        val hello = appearances[2L]
+        val hello = appearances[ReplayNodeRef(null, 2L)]
         assertNotNull(hello)
         assertEquals(0L, hello.firstMs)
         assertTrue(hello.lastMs >= hello.firstMs)

@@ -17,7 +17,7 @@ sealed class RecordingDestination {
     }
 
     data class Encrypted(
-        val output: EncryptedReplayOutput,
+        val output: `fun`.abbas.replay.recorder.api.ReplayEncryptedOutput,
         val session: PreparedEncryptionSession,
         val isAppPrivateStorage: Boolean?,
     ) : RecordingDestination() {

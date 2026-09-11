@@ -1,23 +1,31 @@
 package `fun`.abbas.replay.recorder.crypto
 
 import android.content.Context
+import `fun`.abbas.replay.recorder.api.ReplayEncryptedOutput
+import `fun`.abbas.replay.recorder.api.ReplayPortableKeyProvider
 import java.io.File
 
 /**
- * Encrypted recording destination. Production path should use [defaultAppPrivateDirectory].
+ * Default encrypted recording destination from `:session-replay-file`.
+ * Production path should use [defaultAppPrivateDirectory].
+ *
+ * Implements the API [ReplayEncryptedOutput] port used by
+ * [fun.abbas.replay.recorder.api.SessionReplay]. Hosts may supply any other
+ * compliant implementation; this type is the convenience default with
+ * filename validation and path helpers.
  */
 data class EncryptedReplayOutput(
-    val directory: File,
-    val fileName: String = "session.replay.enc",
-    val portableKeyProvider: ReplayPortableKeyProvider,
-    val enableLocalRecoverySlot: Boolean = true,
-) {
+    override val directory: File,
+    override val fileName: String = "session.replay.enc",
+    override val portableKeyProvider: ReplayPortableKeyProvider,
+    override val enableLocalRecoverySlot: Boolean = true,
+) : ReplayEncryptedOutput {
     init {
         ReplayFileNames.requireEncryptedFileName(fileName)
     }
 
-    val finalFile: File get() = File(directory, fileName)
-    val tempFile: File get() = File(directory, "$fileName.tmp")
+    override val finalFile: File get() = File(directory, fileName)
+    override val tempFile: File get() = File(directory, "$fileName.tmp")
 
     companion object {
         fun defaultAppPrivateDirectory(context: Context): File =

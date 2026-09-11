@@ -15,6 +15,20 @@ sealed interface RecorderTask {
         override val critical: Boolean,
     ) : RecorderTask
 
+    /** Forces scene aggregator attach flush (new window visible). */
+    data class WindowAttached(
+        val timestampMs: Long,
+        val tree: CapturedTree,
+        override val critical: Boolean = true,
+    ) : RecorderTask
+
+    /** Forces scene aggregator detach flush (window gone). */
+    data class WindowDetached(
+        val timestampMs: Long,
+        val windowId: String,
+        override val critical: Boolean = true,
+    ) : RecorderTask
+
     data class Event(
         val type: String,
         val timestampMs: Long,

@@ -27,11 +27,13 @@ data class SelectedNodeInfo(
     val frameKind: ReplayFrameKind,
     val firstAppearanceMs: Long? = null,
     val lastAppearanceMs: Long? = null,
+    val windowId: String? = null,
 )
 
 fun ReplayNode.toSelectedNodeInfo(
     frameKind: ReplayFrameKind,
     appearance: NodeAppearanceSpan? = null,
+    windowId: String? = null,
 ): SelectedNodeInfo =
     SelectedNodeInfo(
         id = id,
@@ -45,4 +47,5 @@ fun ReplayNode.toSelectedNodeInfo(
         frameKind = frameKind,
         firstAppearanceMs = appearance?.firstMs,
         lastAppearanceMs = appearance?.lastMs,
+        windowId = windowId,
     )

@@ -73,4 +73,10 @@ sealed class RecorderError(
 
     class InvalidKeyOrCorruptEnvelope :
         RecorderError("Invalid key or corrupt envelope")
+
+    /**
+     * Requested capability is not available in this artifact
+     * (e.g. encrypted recording on the API 19 legacy line).
+     */
+    class UnsupportedCapability(message: String) : RecorderError(message)
 }

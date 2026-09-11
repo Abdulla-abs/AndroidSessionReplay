@@ -1,7 +1,9 @@
 package `fun`.abbas.session_replay_player.player.model
 
+import `fun`.abbas.session_replay_player.replay.model.ReplayNodeRef
+
 /**
- * Inclusive span of timestamps where [nodeId] appears in reconstructed [ReplayState].
+ * Inclusive span of timestamps where a [ReplayNodeRef] appears in reconstructed ReplayState.
  * Gaps between first and last are allowed if the node was removed and re-added.
  */
 data class NodeAppearanceSpan(
@@ -15,5 +17,5 @@ data class NodeAppearanceSpan(
  */
 data class TimelineAnalysis(
     val markers: List<TimelineFrameMarker>,
-    val nodeAppearances: Map<Long, NodeAppearanceSpan>,
+    val nodeAppearances: Map<ReplayNodeRef, NodeAppearanceSpan>,
 )

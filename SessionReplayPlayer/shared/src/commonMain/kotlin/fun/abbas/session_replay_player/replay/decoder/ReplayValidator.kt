@@ -13,21 +13,42 @@ import `fun`.abbas.session_replay_player.replay.resource.ReplayResourceLimits
 
 internal object ReplayValidator {
     const val SUPPORTED_FORMAT = "android-session-replay"
-    const val SUPPORTED_VERSION = 1
+    const val VERSION_V1 = 1
+    const val VERSION_V2 = 2
+    /** @deprecated Prefer [VERSION_V1] / [VERSION_V2]; kept for call sites that mean “legacy default”. */
+    const val SUPPORTED_VERSION = VERSION_V1
 
     private val defaultResourceLimits = ReplayResourceLimits()
+
+    fun isSupportedVersion(version: Int): Boolean =
+        version == VERSION_V1 || version == VERSION_V2
+
+    /** Logical JSON Format version for a frame list (PB has no JSON version field). */
+    fun documentVersionFor(frames: List<`fun`.abbas.session_replay_player.replay.model.ReplayFrame>): Int =
+        if (frames.any {
+                it is `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame ||
+                    it is `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame
+            }
+        ) {
+            VERSION_V2
+        } else {
+            VERSION_V1
+        }
 
     fun validate(document: ReplayDocument): ReplayDecodeError? {
         if (document.format != SUPPORTED_FORMAT) {
             return ReplayDecodeError.UnsupportedFormat(document.format)
         }
-        if (document.version != SUPPORTED_VERSION) {
+        if (!isSupportedVersion(document.version)) {
             return ReplayDecodeError.UnsupportedVersion(document.version)
         }
+        val isV2 = document.version == VERSION_V2
 
         validateHeader(document.header)?.let { return it }
         validateResources(document.resources)?.let { return it }
         val resourcesById = document.resources.associateBy { it.id }
+        val knownWindowIds = LinkedHashSet<String>()
+        var hasRecoveryPoint = false
 
         var previousTimestamp = -1L
         document.frames.forEachIndexed { index, frame ->
@@ -43,12 +64,42 @@ internal object ReplayValidator {
             previousTimestamp = frame.timestampMs
 
             when (frame) {
-                is FullSnapshotFrame ->
+                is FullSnapshotFrame -> {
                     validateFullSnapshot(index, frame, resourcesById)?.let { return it }
+                    hasRecoveryPoint = true
+                    rememberFullWindows(frame, knownWindowIds)
+                }
+                is `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame -> {
+                    if (!isV2) {
+                        return ReplayDecodeError.InvalidFrame(
+                            index,
+                            "scene requires format version $VERSION_V2",
+                        )
+                    }
+                    validateSceneSnapshot(index, frame, resourcesById)?.let { return it }
+                    hasRecoveryPoint = true
+                    knownWindowIds.clear()
+                    knownWindowIds.addAll(frame.windows.map { it.id })
+                }
                 is DiffFrame ->
                     validateDiffFrame(index, frame, resourcesById)?.let { return it }
                 is ScreenshotFrame ->
                     validateScreenshotFrame(index, frame, resourcesById)?.let { return it }
+                is `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame -> {
+                    if (!isV2) {
+                        return ReplayDecodeError.InvalidFrame(
+                            index,
+                            "windowDiff requires format version $VERSION_V2",
+                        )
+                    }
+                    validateWindowDiffFrame(
+                        index,
+                        frame,
+                        resourcesById,
+                        knownWindowIds,
+                        hasRecoveryPoint,
+                    )?.let { return it }
+                }
             }
         }
 
@@ -137,6 +188,70 @@ internal object ReplayValidator {
         return null
     }
 
+    private fun rememberFullWindows(
+        frame: FullSnapshotFrame,
+        knownWindowIds: MutableSet<String>,
+    ) {
+        if (frame.windows.isNotEmpty()) {
+            knownWindowIds.clear()
+            knownWindowIds.addAll(frame.windows.map { it.id })
+            return
+        }
+        val windowId = frame.windowId
+        if (!windowId.isNullOrBlank()) {
+            knownWindowIds.add(windowId)
+        }
+    }
+
+    private fun validateWindowDiffFrame(
+        frameIndex: Int,
+        frame: `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame,
+        resourcesById: Map<String, ReplayResource>,
+        knownWindowIds: Set<String>,
+        hasRecoveryPoint: Boolean,
+    ): ReplayDecodeError? {
+        if (frame.windowId.isBlank()) {
+            return ReplayDecodeError.InvalidFrame(frameIndex, "windowDiff windowId must not be blank")
+        }
+        if (!hasRecoveryPoint) {
+            return ReplayDecodeError.InvalidFrame(
+                frameIndex,
+                "windowDiff requires a prior Full or Scene Snapshot recovery point",
+            )
+        }
+        if (frame.windowId !in knownWindowIds) {
+            return ReplayDecodeError.InvalidFrame(
+                frameIndex,
+                "windowDiff target window '${frame.windowId}' does not exist",
+            )
+        }
+        frame.operations.forEachIndexed { operationIndex, operation ->
+            when (operation) {
+                is AddNode -> {
+                    validateNodeResourceRef(
+                        frameIndex,
+                        operation.node,
+                        resourcesById,
+                        "windowDiff operation $operationIndex AddNode",
+                    )?.let { return it }
+                }
+                is UpdateNode -> {
+                    val resourceId = operation.changes.resourceId
+                    if (resourceId != null) {
+                        validateResourceExists(
+                            frameIndex,
+                            resourceId,
+                            resourcesById,
+                            "windowDiff operation $operationIndex UpdateNode",
+                        )?.let { return it }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return null
+    }
+
     private fun validateDiffFrame(
         frameIndex: Int,
         frame: DiffFrame,
@@ -210,6 +325,19 @@ internal object ReplayValidator {
         frame: FullSnapshotFrame,
         resourcesById: Map<String, ReplayResource>,
     ): ReplayDecodeError? {
+        val windowIds = HashSet<String>(frame.windows.size)
+        for (window in frame.windows) {
+            if (!windowIds.add(window.id) || window.id.isBlank()) {
+                return ReplayDecodeError.InvalidFrame(frameIndex, "duplicate or blank window id")
+            }
+            if (window.right < window.left || window.bottom < window.top ||
+                listOf(window.left, window.top, window.right, window.bottom).any { !it.isFinite() }) {
+                return ReplayDecodeError.InvalidFrame(frameIndex, "invalid bounds for window ${window.id}")
+            }
+            if (window.dimAmount !in 0.0..1.0 || !window.dimAmount.isFinite()) {
+                return ReplayDecodeError.InvalidFrame(frameIndex, "invalid dimAmount for window ${window.id}")
+            }
+        }
         val nodesById = HashMap<Long, ReplayNode>(frame.nodes.size)
 
         for (node in frame.nodes) {
@@ -244,6 +372,51 @@ internal object ReplayValidator {
 
         validateParentChildConsistency(frameIndex, frame.nodes, nodesById)?.let { return it }
         validateTreeTopology(frameIndex, frame.nodes, nodesById)?.let { return it }
+        return null
+    }
+
+    private fun validateSceneSnapshot(
+        frameIndex: Int,
+        frame: `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame,
+        resourcesById: Map<String, ReplayResource>,
+    ): ReplayDecodeError? {
+        val windowIds = HashSet<String>(frame.windows.size)
+        for (window in frame.windows) {
+            if (!windowIds.add(window.id) || window.id.isBlank()) {
+                return ReplayDecodeError.InvalidFrame(frameIndex, "duplicate or blank window id")
+            }
+            if (window.right < window.left || window.bottom < window.top ||
+                listOf(window.left, window.top, window.right, window.bottom).any { !it.isFinite() }
+            ) {
+                return ReplayDecodeError.InvalidFrame(frameIndex, "invalid bounds for window ${window.id}")
+            }
+            if (window.dimAmount !in 0.0..1.0 || !window.dimAmount.isFinite()) {
+                return ReplayDecodeError.InvalidFrame(frameIndex, "invalid dimAmount for window ${window.id}")
+            }
+            val nodesById = HashMap<Long, ReplayNode>(window.nodes.size)
+            for (node in window.nodes) {
+                if (node.id in nodesById) {
+                    return ReplayDecodeError.InvalidFrame(frameIndex, "duplicate node id ${node.id}")
+                }
+                validateNodeBounds(frameIndex, node)?.let { return it }
+                if (node.alpha < 0.0 || node.alpha > 1.0 || !node.alpha.isFinite()) {
+                    return ReplayDecodeError.InvalidFrame(
+                        frameIndex,
+                        "node ${node.id} alpha must be in [0.0, 1.0]",
+                    )
+                }
+                if (node.visibility.isBlank() || node.type.isBlank()) {
+                    return ReplayDecodeError.InvalidFrame(
+                        frameIndex,
+                        "node ${node.id} type/visibility must not be blank",
+                    )
+                }
+                validateNodeResourceRef(frameIndex, node, resourcesById)?.let { return it }
+                nodesById[node.id] = node
+            }
+            validateParentChildConsistency(frameIndex, window.nodes, nodesById)?.let { return it }
+            validateTreeTopology(frameIndex, window.nodes, nodesById)?.let { return it }
+        }
         return null
     }
 

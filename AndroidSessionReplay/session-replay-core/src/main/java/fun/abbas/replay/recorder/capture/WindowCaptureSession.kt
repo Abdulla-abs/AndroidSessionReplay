@@ -11,6 +11,8 @@ import `fun`.abbas.replay.recorder.internal.OfferResult
 import `fun`.abbas.replay.recorder.internal.RecorderTask
 import `fun`.abbas.replay.recorder.internal.RecordingPerformanceMetrics
 import `fun`.abbas.replay.recorder.internal.RecordingTaskQueue
+import `fun`.abbas.replay.recorder.internal.WindowDescriptor
+import `fun`.abbas.replay.recorder.internal.wireName
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.math.abs
@@ -19,7 +21,9 @@ import kotlin.math.abs
  * Registers OnPreDraw + touch/scroll listeners for a single Window.
  */
 class WindowCaptureSession(
-    private val window: Window,
+    private val window: Window?,
+    private val root: View? = null,
+    private val descriptor: WindowDescriptor,
     private val identityMap: ViewIdentityMap,
     private val privacyMask: PrivacySanitizer,
     private val capture: ViewTreeCapture,
@@ -33,8 +37,15 @@ class WindowCaptureSession(
     private val onCriticalRejected: () -> Unit,
     private val metrics: RecordingPerformanceMetrics? = null,
     private val composeRegistry: ReplayComposeRegistry? = null,
+    private val installRootTouchListener: Boolean = false,
+    private val dimAmountProvider: () -> Float = { 0f },
+    private val announceAttach: Boolean = false,
+    /** Best-effort cleanup when Popup root leaves the window (host forgot detach). */
+    private val onRootDetached: (() -> Unit)? = null,
 ) {
-    private val decorView: View = window.decorView
+    val windowId: String get() = descriptor.id
+
+    private val decorView: View = root ?: requireNotNull(window) { "window or root is required" }.decorView
     private var lastSignature: Long? = null
     private var lastSampleMs: Long = Long.MIN_VALUE / 2
     private var lastFullSnapshotMs: Long = Long.MIN_VALUE / 2
@@ -42,39 +53,106 @@ class WindowCaptureSession(
     private var lastTouchY: Float = 0f
     private var scrolling = false
     private var originalCallback: Window.Callback? = null
+    /** The Callback instance this session installed; used to avoid restoring over a newer owner. */
+    private var installedCallback: Window.Callback? = null
+    private var rootTouchInstalled = false
+    private var stopped = false
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         onPreDraw()
         true
     }
 
+    private val attachStateListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+
+        override fun onViewDetachedFromWindow(v: View) {
+            if (stopped) return
+            onRootDetached?.invoke()
+        }
+    }
+
     private val scrollListeners = ArrayList<Pair<RecyclerView, RecyclerView.OnScrollListener>>()
 
     fun start() {
         decorView.viewTreeObserver.addOnPreDrawListener(preDrawListener)
-        originalCallback = window.callback
-        val wrapped = originalCallback
-        if (wrapped != null) {
-            window.callback = object : Window.Callback by wrapped {
-                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                    if (isRecording()) {
-                        handleTouch(event)
+        window?.let { currentWindow ->
+            originalCallback = currentWindow.callback
+            val wrapped = originalCallback
+            if (wrapped != null) {
+                val installed = object : Window.Callback by wrapped {
+                    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                        if (isRecording()) {
+                            handleTouch(event)
+                        }
+                        return wrapped.dispatchTouchEvent(event)
                     }
-                    return wrapped.dispatchTouchEvent(event)
                 }
+                currentWindow.callback = installed
+                installedCallback = installed
             }
         }
+        if (window == null && installRootTouchListener) {
+            // PopupWindow has no Window.Callback. Install a non-consuming listener so
+            // the host still receives the event while replay records it.
+            decorView.setOnTouchListener { _, event ->
+                if (isRecording()) handleTouch(event)
+                false
+            }
+            rootTouchInstalled = true
+        }
+        if (onRootDetached != null) {
+            decorView.addOnAttachStateChangeListener(attachStateListener)
+        }
         attachScrollListeners(decorView)
-        captureFullSnapshot(critical = true)
+        if (announceAttach) {
+            captureAndAnnounceAttach()
+        } else {
+            captureFullSnapshot(critical = true)
+        }
+        // PopupWindow content views can still be zero-sized immediately after
+        // showAsDropDown/showAtLocation. A 0x0 view may also skip draw/preDraw,
+        // so keep posting a few critical captures until bounds become non-zero.
+        if (root != null) {
+            scheduleDeferredBoundsCapture(remainingAttempts = 5)
+        }
+    }
+
+    private fun scheduleDeferredBoundsCapture(remainingAttempts: Int) {
+        if (remainingAttempts <= 0) return
+        decorView.post {
+            if (stopped || !isRecording()) return@post
+            captureFullSnapshot(critical = true)
+            if (decorView.width <= 0 || decorView.height <= 0) {
+                scheduleDeferredBoundsCapture(remainingAttempts - 1)
+            }
+        }
     }
 
     fun stop() {
+        if (stopped) return
+        stopped = true
         val observer = decorView.viewTreeObserver
         if (observer.isAlive) {
             observer.removeOnPreDrawListener(preDrawListener)
         }
-        originalCallback?.let { window.callback = it }
+        if (onRootDetached != null) {
+            decorView.removeOnAttachStateChangeListener(attachStateListener)
+        }
+        // Only restore when we still own the Window.Callback; a newer session may
+        // already have replaced us (rebind / recreate).
+        val currentWindow = window
+        val installed = installedCallback
+        if (currentWindow != null && installed != null && currentWindow.callback === installed) {
+            originalCallback?.let { currentWindow.callback = it }
+        }
+        installedCallback = null
         originalCallback = null
+        if (rootTouchInstalled) {
+            // Do not retain the session through a listener after Popup dismissal.
+            decorView.setOnTouchListener(null)
+            rootTouchInstalled = false
+        }
         for ((recycler, listener) in scrollListeners) {
             recycler.removeOnScrollListener(listener)
         }
@@ -84,6 +162,11 @@ class WindowCaptureSession(
     /** Updates logical screen id for subsequent captures (page / Activity switches). */
     fun updateScreenId(nextScreenId: String) {
         screenId = nextScreenId
+    }
+
+    /** For PopupWindow hosts that forward touch events without installing a listener. */
+    fun onRootTouch(event: MotionEvent) {
+        if (isRecording()) handleTouch(event)
     }
 
     /**
@@ -101,6 +184,21 @@ class WindowCaptureSession(
                 timestampMs = timestampMs,
                 tree = tree,
                 critical = critical,
+            ),
+        )
+    }
+
+    private fun captureAndAnnounceAttach(): Boolean {
+        val timestampMs = elapsedMs()
+        val tree = timedCapture()
+        lastSignature = timedSignature()
+        lastFullSnapshotMs = timestampMs
+        lastSampleMs = timestampMs
+        return offerTask(
+            RecorderTask.WindowAttached(
+                timestampMs = timestampMs,
+                tree = tree,
+                critical = true,
             ),
         )
     }
@@ -144,7 +242,21 @@ class WindowCaptureSession(
 
     private fun timedCapture(): CapturedTree {
         val startNs = SystemClock.elapsedRealtimeNanos()
-        val tree = capture.capture(decorView, screenId)
+        val location = IntArray(2)
+        decorView.getLocationOnScreen(location)
+        val base = capture.capture(decorView, screenId)
+        val tree = base.copy(
+            windowId = descriptor.id,
+            windowName = descriptor.name,
+            windowType = descriptor.type.wireName(),
+            zIndex = descriptor.zIndex,
+            visible = decorView.isShown,
+            left = location[0].toDouble(),
+            top = location[1].toDouble(),
+            right = (location[0] + decorView.width).toDouble(),
+            bottom = (location[1] + decorView.height).toDouble(),
+            dimAmount = dimAmountProvider().toDouble().coerceIn(0.0, 1.0),
+        )
         metrics?.capture?.record(SystemClock.elapsedRealtimeNanos() - startNs)
         return tree
     }

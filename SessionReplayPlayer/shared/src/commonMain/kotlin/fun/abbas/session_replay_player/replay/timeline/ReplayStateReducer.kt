@@ -10,6 +10,7 @@ import `fun`.abbas.session_replay_player.replay.model.RemoveNode
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.model.ReplayWindowSnapshot
 import `fun`.abbas.session_replay_player.replay.model.SetChildren
 import `fun`.abbas.session_replay_player.replay.model.SetRootIds
 import `fun`.abbas.session_replay_player.replay.model.UnknownDiffOperation
@@ -28,7 +29,10 @@ object ReplayStateReducer {
         screenshotResourceId: String? = null,
     ): ReplayState {
         val working = MutableReplayState.fromFull(frame)
-        return working.toReplayState(positionMs, visibleEvents, screenshotResourceId)
+        val windows = if (frame.windows.isNotEmpty()) frame.windows else frame.windowId?.let {
+            listOf(ReplayWindowSnapshot(id = it, name = frame.screenId ?: it, nodes = frame.nodes))
+        }.orEmpty()
+        return working.toReplayState(positionMs, visibleEvents, screenshotResourceId, windows)
     }
 
     fun applyDiff(
@@ -67,6 +71,7 @@ object ReplayStateReducer {
             positionMs: Long,
             visibleEvents: List<ReplayEvent>,
             screenshotResourceId: String? = null,
+            windows: List<ReplayWindowSnapshot> = emptyList(),
         ): ReplayState = ReplayState(
             timestampMs = positionMs,
             screenId = screenId,
@@ -76,6 +81,7 @@ object ReplayStateReducer {
             rootIds = rootIds.toList(),
             visibleEvents = visibleEvents,
             screenshotResourceId = screenshotResourceId,
+            windows = windows,
         )
 
         fun applyOperation(

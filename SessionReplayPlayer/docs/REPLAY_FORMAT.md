@@ -1,6 +1,6 @@
 # Replay File Format
 
-> 本文档保留作为设计背景和演进说明。当前冻结的 v1 协议以 [REPLAY_FORMAT_V1.md](REPLAY_FORMAT_V1.md) 为准。
+> 本文档保留作为设计背景和演进说明。当前冻结的 v1 协议以 [REPLAY_FORMAT_V1.md](REPLAY_FORMAT_V1.md) 为准；多窗口 Format v2 见 [REPLAY_FORMAT_V2.md](REPLAY_FORMAT_V2.md)。
 
 ## Design goals
 

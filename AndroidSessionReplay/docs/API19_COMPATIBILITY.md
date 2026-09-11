@@ -3,9 +3,26 @@
 The existing artifacts remain API 24+ artifacts. API 19 support is delivered as a
 separate, deliberately reduced legacy line.
 
+```text
+session-replay-api-base
+    ├── session-replay-api          (API 24+: Compose, encryption, multi-window)
+    │       └── session-replay-core / session-replay-file / …
+    └── session-replay-api-legacy   (API 19: View, plaintext)
+            └── session-replay-core-legacy / session-replay-file-legacy / …
+```
+
+Shared types (state, privacy, results, errors, `ReplayFile`, …) live in
+`session-replay-api-base` (`minSdk 19`). Modern-only surface (Compose capture
+scope, encoding, window bindings, Dialog/Popup SPI, encrypted output contract,
+and its `SessionReplay` façade) stays in `session-replay-api`. The legacy
+façade stays in `session-replay-api-legacy`. Neither façade lives in core; core
+only registers the backend via `SessionReplayCoreBootstrap`. The complete
+dependency and ABI rules are in [MODULE_ARCHITECTURE.md](MODULE_ARCHITECTURE.md).
+
 ## Artifact boundary
 
 ```text
+session-replay-api-base
 session-replay-api-legacy
 session-replay-file-legacy
 session-replay-core-legacy
@@ -53,14 +70,17 @@ Smoke can stage a **valid** or **corrupt** pending `.tmp` for force-stop recover
 
 ## Implementation status
 
-The four modules above are wired in `settings.gradle.kts` (`minSdk 19`):
+The five modules above are wired in `settings.gradle.kts` (`minSdk 19`):
 
-- `session-replay-api-legacy` — no Compose types; `ReplayError.Code.Unsupported`
+- `session-replay-api-base` — shared contract for both lines (`minSdk 19`)
+- `session-replay-api-legacy` — no Compose types; `ReplayError.Code.Unsupported`; hosts `SessionReplay` façade
 - `session-replay-file-legacy` — plaintext I/O; `AtomicFileMoves` via `renameTo` / `.bak` / `.bak.previous` + in-process lock
-- `session-replay-core-legacy` — View capture only; no coroutines; Dalvik-safe CAS instead of API 24+ `AtomicInteger.accumulateAndGet`; `startEncrypted` always fails unsupported
+- `session-replay-core-legacy` — View capture only; no coroutines; Dalvik-safe CAS instead of API 24+ `AtomicInteger.accumulateAndGet`; backend registration only (façade is in api-legacy)
 - `session-replay-legacy-smoke` — View-only smoke; `filesDir/replays`; `am start --es smoke_cmd …` automation (`scripts/smoke_api19_device.py`)
 
-Modern `session-replay-*` modules remain `minSdk 24` and unchanged.
+Modern `session-replay-*` modules remain `minSdk 24`. `SessionReplay` façade lives in
+`session-replay-api` or `session-replay-api-legacy` according to the selected
+runtime line; core only implements and registers the backend.
 
 **Device exit criteria PASS** on physical API 19 (Android 4.4.2, `Hi3798MV300H`):
 cold start, start/stop plaintext write, valid/corrupt `.tmp` force-stop recovery,

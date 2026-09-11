@@ -136,7 +136,7 @@ class ProtoCorruptionAndSizeTest {
 
         val fromPb = ReplayContainerDetector.decodeDocument(file).getOrThrow()
         assertEquals(ReplayValidator.SUPPORTED_FORMAT, fromPb.format)
-        assertEquals(1, fromPb.version)
+        assertEquals(ReplayValidator.VERSION_V2, fromPb.version)
 
         val full = fromPb.frames.first() as FullSnapshotFrame
         assertEquals("home", full.screenId)

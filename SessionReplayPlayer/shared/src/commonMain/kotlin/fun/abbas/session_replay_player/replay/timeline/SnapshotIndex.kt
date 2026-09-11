@@ -3,7 +3,9 @@ package `fun`.abbas.session_replay_player.replay.timeline
 import `fun`.abbas.session_replay_player.replay.model.DiffFrame
 import `fun`.abbas.session_replay_player.replay.model.FullSnapshotFrame
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrame
+import `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame
 import `fun`.abbas.session_replay_player.replay.model.ScreenshotFrame
+import `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame
 
 /**
  * Time index over [ReplayFrame]s for Full Snapshot segments and Diff / Screenshot lookup.
@@ -16,6 +18,11 @@ class SnapshotIndex(
         val frame: FullSnapshotFrame,
     )
 
+    data class IndexedScene(
+        val frameIndex: Int,
+        val frame: SceneSnapshotFrame,
+    )
+
     data class IndexedDiff(
         val frameIndex: Int,
         val frame: DiffFrame,
@@ -26,12 +33,21 @@ class SnapshotIndex(
         val frame: ScreenshotFrame,
     )
 
+    data class IndexedWindowDiff(val frameIndex: Int, val frame: WindowDiffFrame)
+
     val fullSnapshots: List<IndexedFull> = frames.mapIndexedNotNull { index, frame ->
         (frame as? FullSnapshotFrame)?.let { IndexedFull(index, it) }
     }
 
+    val sceneSnapshots: List<IndexedScene> = frames.mapIndexedNotNull { index, frame ->
+        (frame as? SceneSnapshotFrame)?.let { IndexedScene(index, it) }
+    }
+
+    /** True when the document uses SceneSnapshotFrame as the primary structure source. */
+    val hasSceneSnapshots: Boolean get() = sceneSnapshots.isNotEmpty()
+
     /**
-     * Distinct frame timestamps in ascending order (Full, Diff, and Screenshot).
+     * Distinct frame timestamps in ascending order (Full, Diff, Screenshot, and Scene).
      * Used for previous/next frame stepping in the player.
      *
      * Stepping includes Screenshot timestamps so analysts can land on capture points;
@@ -62,11 +78,14 @@ class SnapshotIndex(
 
     /** True when a Full Snapshot exists at exactly [positionMs]. */
     fun hasFullAtExact(positionMs: Long): Boolean =
-        fullSnapshots.any { it.frame.timestampMs == positionMs }
+        fullSnapshots.any { it.frame.timestampMs == positionMs } ||
+            sceneSnapshots.any { it.frame.timestampMs == positionMs }
 
-    /** True when a Diff frame exists at exactly [positionMs]. */
+    /** True when a Diff or WindowDiff frame exists at exactly [positionMs]. */
     fun hasDiffAtExact(positionMs: Long): Boolean =
-        frames.any { it is DiffFrame && it.timestampMs == positionMs }
+        frames.any {
+            (it is DiffFrame || it is WindowDiffFrame) && it.timestampMs == positionMs
+        }
 
     /**
      * Screenshot frame at [positionMs] with no co-timed Full/Diff — used for status chip.
@@ -79,6 +98,11 @@ class SnapshotIndex(
     fun lastFullSnapshotAt(positionMs: Long): IndexedFull? {
         val index = findLastIndex(fullSnapshots, positionMs) { it.frame.timestampMs }
         return if (index < 0) null else fullSnapshots[index]
+    }
+
+    fun lastSceneSnapshotAt(positionMs: Long): IndexedScene? {
+        val index = findLastIndex(sceneSnapshots, positionMs) { it.frame.timestampMs }
+        return if (index < 0) null else sceneSnapshots[index]
     }
 
     fun nextFullSnapshotAfter(frameIndex: Int): IndexedFull? =
@@ -95,6 +119,21 @@ class SnapshotIndex(
             val frame = frames[i]
             if (frame is DiffFrame && frame.timestampMs <= positionMs) {
                 result += IndexedDiff(i, frame)
+            }
+        }
+        return result
+    }
+
+    fun windowDiffsInSegmentUpTo(fullFrameIndex: Int, positionMs: Long): List<IndexedWindowDiff> {
+        val nextBoundary = frames.indices.firstOrNull { i ->
+            i > fullFrameIndex &&
+                (frames[i] is FullSnapshotFrame || frames[i] is SceneSnapshotFrame)
+        } ?: frames.size
+        val result = ArrayList<IndexedWindowDiff>()
+        for (i in (fullFrameIndex + 1) until nextBoundary) {
+            val frame = frames[i]
+            if (frame is WindowDiffFrame && frame.timestampMs <= positionMs) {
+                result += IndexedWindowDiff(i, frame)
             }
         }
         return result

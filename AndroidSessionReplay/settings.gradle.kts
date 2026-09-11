@@ -24,10 +24,12 @@ dependencyResolutionManagement {
 
 rootProject.name = "ASR"
 include(":app")
+include(":session-replay-api-base")
 include(":session-replay-api")
 include(":session-replay-core")
 include(":session-replay-file")
 include(":session-replay-protocol")
+include(":session-replay-fragment")
 include(":session-replay-consumer-fixture")
 include(":session-replay-api-legacy")
 include(":session-replay-file-legacy")

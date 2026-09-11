@@ -780,10 +780,18 @@ Full Snapshot + Diff Frame + Events
 具体阶段、业务特性和验收标准见 [BUSINESS_PLAN.md](BUSINESS_PLAN.md)。
 ## API 19 legacy artifacts
 
-The project publishes a separate API 19 legacy line. It supports View capture,
-plaintext replay, integrity checks, and process-death recovery. It does not
-support Compose capture, RecyclerView integration, Android Keystore encryption,
-or portable encrypted replay.
+The SDK has a shared `session-replay-api-base` contract (`minSdk 19`) and two
+runtime lines. Hosts select exactly one facade: `session-replay-api` for the
+modern API 24+ runtime, or `session-replay-api-legacy` for API 19. The legacy
+line supports View capture, plaintext replay, integrity checks, and
+process-death recovery; it does not support Compose capture, RecyclerView
+integration, Android Keystore encryption, or portable encrypted replay.
+
+`SessionReplay` is owned by the selected API artifact. Its corresponding core
+artifact is a runtime implementation that registers the backend; it is not the
+owner of the public facade. See
+[`MODULE_ARCHITECTURE.md`](AndroidSessionReplay/docs/MODULE_ARCHITECTURE.md)
+for module, ABI, encryption, and bootstrap boundaries.
 
 Artifacts for version `0.1.2`:
 

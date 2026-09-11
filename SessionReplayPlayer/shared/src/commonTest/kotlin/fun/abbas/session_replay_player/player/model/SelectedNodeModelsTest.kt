@@ -2,6 +2,7 @@ package `fun`.abbas.session_replay_player.player.model
 
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
+import `fun`.abbas.session_replay_player.replay.model.ReplayNodeRef
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,7 +46,7 @@ class SelectedNodeModelsTest {
                 screenWidthPx = 1080,
                 screenHeightPx = 2400,
             ),
-            selectedNodeId = 99L,
+            selectedNode = ReplayNodeRef(null, 99L),
             currentState = ReplayState(
                 timestampMs = 0,
                 screenId = "home",
@@ -66,7 +67,7 @@ class SelectedNodeModelsTest {
             ),
             frameKind = ReplayFrameKind.Full,
         )
-        assertNull(state.selectedNode)
+        assertNull(state.selectedReplayNode)
         assertNull(state.selectedNodeInfo)
     }
 
@@ -83,7 +84,7 @@ class SelectedNodeModelsTest {
             alpha = 1.0,
         )
         val state = PlayerUiState(
-            selectedNodeId = 1L,
+            selectedNode = ReplayNodeRef(null, 1L),
             currentState = ReplayState(
                 timestampMs = 0,
                 screenId = null,

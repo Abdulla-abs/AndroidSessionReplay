@@ -1,7 +1,5 @@
 package `fun`.abbas.replay.recorder.api
 
-import `fun`.abbas.replay.recorder.crypto.EncryptedReplayOutput
-
 internal interface ReplayRecorder {
     val state: RecorderState
 
@@ -24,13 +22,14 @@ internal interface ReplayRecorder {
     /**
      * Synchronously starts **encrypted** recording (`.replay.enc`).
      * Must not be called on the main thread.
+     * Accepts any [ReplayEncryptedOutput] implementation (API encryption port).
      */
-    fun startEncrypted(output: EncryptedReplayOutput): Result<Unit>
+    fun startEncrypted(output: ReplayEncryptedOutput): Result<Unit>
 
     /**
      * Async encrypted start for UI / main-thread callers. [onComplete] runs on the main thread.
      */
-    fun startEncrypted(output: EncryptedReplayOutput, onComplete: (Result<Unit>) -> Unit)
+    fun startEncrypted(output: ReplayEncryptedOutput, onComplete: (Result<Unit>) -> Unit)
 
     fun pause(): Result<Unit>
 

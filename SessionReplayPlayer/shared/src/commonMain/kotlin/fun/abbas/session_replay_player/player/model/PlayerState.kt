@@ -5,9 +5,10 @@ import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
+import `fun`.abbas.session_replay_player.replay.model.ReplayNodeRef
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.model.findNode
 import `fun`.abbas.session_replay_player.replay.resource.ResourceLoadState
-
 sealed interface PlayerLoadState {
     data object Empty : PlayerLoadState
     data object Loading : PlayerLoadState
@@ -44,31 +45,33 @@ data class PlayerUiState(
     /** Frame-kind ticks for the timeline legend (Full / Diff / Recovery / Screenshot). */
     val timelineMarkers: List<TimelineFrameMarker> = emptyList(),
     /** Per-node first/last appearance across reconstructed frame timestamps. */
-    val nodeAppearances: Map<Long, NodeAppearanceSpan> = emptyMap(),
+    val nodeAppearances: Map<ReplayNodeRef, NodeAppearanceSpan> = emptyMap(),
     /** Index into [events] last jumped to from the event list, if any. */
     val selectedEventIndex: Int? = null,
     val showBounds: Boolean = false,
     val showEvents: Boolean = true,
     val showScreenshotBase: Boolean = true,
     val showStructuredOverlay: Boolean = true,
-    val selectedNodeId: Long? = null,
-    val unreachableNodeIds: List<Long> = emptyList(),
+    val selectedNode: ReplayNodeRef? = null,
+    val unreachableNodeRefs: List<ReplayNodeRef> = emptyList(),
     val resourceStates: Map<String, ResourceLoadState> = emptyMap(),
     val recoveryWarning: DiffRecoveryWarning? = null,
 ) {
-    val selectedNode: ReplayNode?
+    val selectedReplayNode: ReplayNode?
         get() {
-            val id = selectedNodeId ?: return null
-            return currentState?.nodes?.get(id)
+            val ref = selectedNode ?: return null
+            return currentState?.findNode(ref)
         }
 
-    /** Inspector snapshot derived from [selectedNode] and current frame kind. */
+    /** Inspector snapshot derived from [selectedReplayNode] and current frame kind. */
     val selectedNodeInfo: SelectedNodeInfo?
         get() {
-            val node = selectedNode ?: return null
+            val ref = selectedNode ?: return null
+            val node = selectedReplayNode ?: return null
             return node.toSelectedNodeInfo(
                 frameKind = frameKind,
-                appearance = nodeAppearances[node.id],
+                appearance = nodeAppearances[ref],
+                windowId = ref.windowId,
             )
         }
 
@@ -116,7 +119,7 @@ sealed interface PlayerAction {
     data object ToggleScreenshotBase : PlayerAction
     data object ToggleStructuredOverlay : PlayerAction
     data object DismissRecoveryWarning : PlayerAction
-    data class SelectNode(val nodeId: Long?) : PlayerAction
+    data class SelectNode(val node: ReplayNodeRef?) : PlayerAction
     data class SelectAtSource(val x: Double, val y: Double) : PlayerAction
     /** Request clipboard export of the current reconstructed frame as pretty JSON. */
     data object CopyCurrentFrameJson : PlayerAction

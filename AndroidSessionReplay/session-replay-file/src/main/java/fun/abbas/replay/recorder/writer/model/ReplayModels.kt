@@ -48,12 +48,47 @@ data class FullSnapshotFrame(
     override val timestampMs: Long,
     val screenId: String? = null,
     val nodes: List<ReplayNode>,
+    val windowId: String? = null,
 ) : ReplayFrame
+
+/**
+ * Multi-window scene at a single timeline point (Format v2 additive frame).
+ * Prefer this over emitting one [FullSnapshotFrame] per window.
+ */
+@Serializable
+@SerialName("scene")
+data class SceneSnapshotFrame(
+    override val timestampMs: Long,
+    val windows: List<ReplayWindowSnapshot>,
+) : ReplayFrame
+
+@Serializable
+data class ReplayWindowSnapshot(
+    val id: String,
+    val name: String = id,
+    val windowType: String = "other",
+    val zIndex: Int = 0,
+    val visible: Boolean = true,
+    val left: Double = 0.0,
+    val top: Double = 0.0,
+    val right: Double = 0.0,
+    val bottom: Double = 0.0,
+    val dimAmount: Double = 0.0,
+    val nodes: List<ReplayNode> = emptyList(),
+)
 
 @Serializable
 @SerialName("diff")
 data class DiffSnapshotFrame(
     override val timestampMs: Long,
+    val operations: List<DiffOperation> = emptyList(),
+) : ReplayFrame
+
+@Serializable
+@SerialName("windowDiff")
+data class WindowDiffFrame(
+    override val timestampMs: Long,
+    val windowId: String,
     val operations: List<DiffOperation> = emptyList(),
 ) : ReplayFrame
 

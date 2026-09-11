@@ -31,6 +31,7 @@ android {
 
 dependencies {
     // API 19 legacy: no AndroidX Core / Compose / RecyclerView.
+    api(project(":session-replay-api-base"))
 }
 
 apply(from = rootProject.file("gradle/session-replay-publishing.gradle.kts"))

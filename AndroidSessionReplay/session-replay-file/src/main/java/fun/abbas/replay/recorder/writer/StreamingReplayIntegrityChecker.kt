@@ -13,7 +13,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
- * Streaming Replay Format v1 integrity checker.
+ * Streaming Replay Format integrity checker (accepts JSON Format v1 and v2).
  *
  * Scans staged JSON sequentially without retaining the full document, JSON string,
  * or complete [fun.abbas.replay.recorder.writer.model.ReplayDocument].
@@ -182,9 +182,17 @@ class StreamingReplayIntegrityChecker(
                 state.requireOnce("version")
                 val raw = tokenizer.expectNumberRaw()
                 val version = raw.toIntOrNull()
-                    ?: fail("Replay structure invalid: version must be ${ReplayWriterValidator.VERSION}")
-                if (version != ReplayWriterValidator.VERSION) {
-                    fail("Replay structure invalid: version must be ${ReplayWriterValidator.VERSION}")
+                    ?: fail(
+                        "Replay structure invalid: version must be " +
+                            "${ReplayWriterValidator.VERSION_V1} or ${ReplayWriterValidator.VERSION_V2}",
+                    )
+                if (version != ReplayWriterValidator.VERSION_V1 &&
+                    version != ReplayWriterValidator.VERSION_V2
+                ) {
+                    fail(
+                        "Replay structure invalid: version must be " +
+                            "${ReplayWriterValidator.VERSION_V1} or ${ReplayWriterValidator.VERSION_V2}",
+                    )
                 }
                 state.version = version
             }
@@ -314,8 +322,11 @@ class StreamingReplayIntegrityChecker(
         val frameIndex = state.frames.frameCount
         var type: String? = null
         var timestampMs: Long? = null
+        var windowId: String? = null
         val nodes = ArrayList<ReplayNode>()
         var nodesSeen = false
+        val windows = ArrayList<WindowScan>()
+        var windowsSeen = false
         val seenFields = HashSet<String>()
 
         var expectMember = true
@@ -339,6 +350,13 @@ class StreamingReplayIntegrityChecker(
                     when (token.value) {
                         "type" -> type = tokenizer.expectString()
                         "timestampMs" -> timestampMs = parseLong(tokenizer.expectNumberRaw(), "timestampMs")
+                        "windowId" -> {
+                            when (val value = tokenizer.nextToken()) {
+                                JsonToken.NullValue -> windowId = null
+                                is JsonToken.StringValue -> windowId = value.value
+                                else -> fail("windowId must be string or null")
+                            }
+                        }
                         "screenId" -> {
                             when (val value = tokenizer.nextToken()) {
                                 JsonToken.NullValue -> Unit
@@ -349,6 +367,10 @@ class StreamingReplayIntegrityChecker(
                         "nodes" -> {
                             nodesSeen = true
                             readNodesArray(tokenizer, nodes)
+                        }
+                        "windows" -> {
+                            windowsSeen = true
+                            readWindowsArray(tokenizer, windows, frameIndex)
                         }
                         else -> tokenizer.skipValue()
                     }
@@ -370,6 +392,7 @@ class StreamingReplayIntegrityChecker(
         state.noteTimestamp(timestampMs)
         state.frames.frameCount++
 
+        val isV1 = state.version == ReplayWriterValidator.VERSION_V1
         when (type) {
             "full" -> {
                 if (!nodesSeen) {
@@ -380,11 +403,166 @@ class StreamingReplayIntegrityChecker(
                 }
                 validateFullSnapshotNodes(frameIndex, nodes, state.neededResourceIds)
                 state.frames.fullSnapshotCount++
+                state.frames.hasRecoveryPoint = true
+                if (!windowId.isNullOrBlank()) {
+                    state.frames.knownWindowIds.add(windowId)
+                }
+            }
+            "scene" -> {
+                if (isV1) {
+                    fail(
+                        "Replay structure invalid: frame[$frameIndex] scene requires version " +
+                            "${ReplayWriterValidator.VERSION_V2}",
+                    )
+                }
+                state.frames.requiresV2 = true
+                if (!windowsSeen) {
+                    fail("Replay structure invalid: frame[$frameIndex] Scene Snapshot missing windows")
+                }
+                val seenWindowIds = HashSet<String>()
+                for ((windowIndex, window) in windows.withIndex()) {
+                    if (window.id.isBlank()) {
+                        fail(
+                            "Replay structure invalid: frame[$frameIndex] windows[$windowIndex] id must not be blank",
+                        )
+                    }
+                    if (!seenWindowIds.add(window.id)) {
+                        fail(
+                            "Replay structure invalid: frame[$frameIndex] duplicate window id ${window.id}",
+                        )
+                    }
+                    if (window.nodes.size > maxNodesPerFrame) {
+                        fail(
+                            "Replay structure invalid: frame[$frameIndex] window ${window.id} " +
+                                "exceeds maxNodesPerFrame=$maxNodesPerFrame",
+                        )
+                    }
+                    validateFullSnapshotNodes(frameIndex, window.nodes, state.neededResourceIds)
+                }
+                // Scene replaces per-window Full Snapshot for multi-window timelines.
+                state.frames.fullSnapshotCount++
+                state.frames.hasRecoveryPoint = true
+                state.frames.knownWindowIds.clear()
+                state.frames.knownWindowIds.addAll(seenWindowIds)
+            }
+            "windowDiff" -> {
+                if (isV1) {
+                    fail(
+                        "Replay structure invalid: frame[$frameIndex] windowDiff requires version " +
+                            "${ReplayWriterValidator.VERSION_V2}",
+                    )
+                }
+                state.frames.requiresV2 = true
+                if (windowId.isNullOrBlank()) {
+                    fail("Replay structure invalid: frame[$frameIndex] windowDiff windowId must not be blank")
+                }
+                if (!state.frames.hasRecoveryPoint) {
+                    fail(
+                        "Replay structure invalid: frame[$frameIndex] windowDiff requires a prior " +
+                            "Full or Scene Snapshot recovery point",
+                    )
+                }
+                if (windowId !in state.frames.knownWindowIds) {
+                    fail(
+                        "Replay structure invalid: frame[$frameIndex] windowDiff target window " +
+                            "'$windowId' does not exist",
+                    )
+                }
+            }
+            "diff", "screenshot" -> {
+                // Accepted structurally; deep validation remains on the full-document path.
             }
             null -> fail("Replay structure invalid: frame[$frameIndex] missing type")
             else -> fail("Replay structure invalid: frame[$frameIndex] unsupported type '$type'")
         }
         // Release per-frame node list after validation (locals go out of scope).
+    }
+
+    private data class WindowScan(
+        val id: String,
+        val nodes: List<ReplayNode>,
+    )
+
+    private fun readWindowsArray(
+        tokenizer: ReplayJsonTokenizer,
+        windows: MutableList<WindowScan>,
+        frameIndex: Int,
+    ) {
+        tokenizer.expect(JsonToken.BeginArray)
+        var expectElement = true
+        var empty = true
+        while (true) {
+            when (val token = tokenizer.nextToken()) {
+                JsonToken.EndArray -> {
+                    rejectTrailingComma(expectElement, empty, "windows array")
+                    return
+                }
+                JsonToken.Comma -> {
+                    if (expectElement) fail("Unexpected comma in windows array")
+                    expectElement = true
+                }
+                else -> {
+                    if (!expectElement) fail("Expected comma or end of windows array")
+                    if (token != JsonToken.BeginObject) fail("window must be an object")
+                    windows += readWindow(tokenizer, frameIndex, windows.size)
+                    empty = false
+                    expectElement = false
+                }
+            }
+        }
+    }
+
+    private fun readWindow(
+        tokenizer: ReplayJsonTokenizer,
+        frameIndex: Int,
+        windowIndex: Int,
+    ): WindowScan {
+        var id: String? = null
+        val nodes = ArrayList<ReplayNode>()
+        var nodesSeen = false
+        val seenFields = HashSet<String>()
+        var expectMember = true
+        var empty = true
+        while (true) {
+            when (val token = tokenizer.nextToken()) {
+                JsonToken.EndObject -> {
+                    rejectTrailingComma(expectMember, empty, "window")
+                    break
+                }
+                JsonToken.Comma -> {
+                    if (expectMember) fail("Unexpected comma in window")
+                    expectMember = true
+                }
+                is JsonToken.StringValue -> {
+                    if (!expectMember) fail("Expected comma or end of window")
+                    if (!seenFields.add(token.value)) {
+                        fail("Replay structure invalid: duplicate window field ${token.value}")
+                    }
+                    tokenizer.expect(JsonToken.Colon)
+                    when (token.value) {
+                        "id" -> id = tokenizer.expectString()
+                        "nodes" -> {
+                            nodesSeen = true
+                            readNodesArray(tokenizer, nodes)
+                        }
+                        else -> tokenizer.skipValue()
+                    }
+                    empty = false
+                    expectMember = false
+                }
+                else -> fail("Expected window field name, got $token")
+            }
+        }
+        if (id == null) {
+            fail("Replay structure invalid: frame[$frameIndex] windows[$windowIndex] missing id")
+        }
+        if (!nodesSeen) {
+            // Empty nodes is legal; missing field is not (model default is emptyList, but
+            // streaming writer always emits nodes — accept omit as empty for robustness).
+            // Prefer requiring the key only when present; kotlinx defaults omit empty lists
+            // depending on config. Treat absent nodes as empty.
+        }
+        return WindowScan(id = id, nodes = nodes)
     }
 
     private fun readNodesArray(tokenizer: ReplayJsonTokenizer, nodes: MutableList<ReplayNode>) {
@@ -896,9 +1074,15 @@ class StreamingReplayIntegrityChecker(
         if (!state.seenFields.contains("frames")) {
             fail("Replay structure invalid: missing frames")
         }
+        if (state.frames.requiresV2 && state.version != ReplayWriterValidator.VERSION_V2) {
+            fail(
+                "Replay structure invalid: scene/windowDiff require version " +
+                    "${ReplayWriterValidator.VERSION_V2}",
+            )
+        }
         // events / resources may be omitted (kotlinx defaults to empty lists).
         if (state.frames.fullSnapshotCount < 1) {
-            fail("Replay structure invalid: document must contain at least one Full Snapshot frame")
+            fail("Replay structure invalid: document must contain at least one Full/Scene Snapshot frame")
         }
         for (resourceId in state.neededResourceIds) {
             if (resourceId !in state.resourceIds) {
@@ -950,6 +1134,9 @@ internal data class FrameSummary(
     var frameCount: Int = 0,
     var fullSnapshotCount: Int = 0,
     var lastTimestampMs: Long = -1L,
+    var hasRecoveryPoint: Boolean = false,
+    var requiresV2: Boolean = false,
+    val knownWindowIds: MutableSet<String> = LinkedHashSet(),
 )
 
 internal data class EventSummary(

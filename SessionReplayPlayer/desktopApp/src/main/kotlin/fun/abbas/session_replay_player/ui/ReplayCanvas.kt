@@ -36,7 +36,9 @@ import `fun`.abbas.session_replay_player.player.renderer.ReplayCoordinateMapper
 import `fun`.abbas.session_replay_player.player.scrollDeltaOrNull
 import `fun`.abbas.session_replay_player.player.sourcePointOrNull
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
+import `fun`.abbas.session_replay_player.replay.model.ReplayNodeRef
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.model.findNode
 import `fun`.abbas.session_replay_player.replay.resource.ReplayPlaceholders
 import `fun`.abbas.session_replay_player.replay.resource.ResourceLoadState
 import kotlin.math.roundToInt
@@ -142,25 +144,71 @@ fun ReplayCanvas(
             }
 
             if (state.showStructuredOverlay) {
-                drawNodeTree(
-                    replayState = replayState,
-                    mapper = mapper,
-                    showBounds = state.showBounds,
-                    selectedNodeId = state.selectedNodeId,
-                    textMeasurer = textMeasurer,
-                    imageBitmaps = imageBitmaps,
-                )
-            } else if (state.showBounds || state.selectedNodeId != null) {
+                if (replayState.windows.isEmpty()) {
+                    drawNodeTree(
+                        replayState = replayState,
+                        mapper = mapper,
+                        showBounds = state.showBounds,
+                        selectedNode = state.selectedNode,
+                        textMeasurer = textMeasurer,
+                        imageBitmaps = imageBitmaps,
+                    )
+                } else {
+                    replayState.windows.asSequence().filter { it.visible }.sortedBy { it.zIndex }.forEach { window ->
+                        if (window.dimAmount > 0.0) drawRect(Color.Black.copy(alpha = window.dimAmount.toFloat()))
+                        val roots = window.nodes.filter { it.parentId == null }.map { it.id }
+                        drawNodeTree(
+                            replayState = ReplayState(
+                                replayState.timestampMs,
+                                window.name,
+                                window.nodes.associateBy { it.id },
+                                roots,
+                                replayState.visibleEvents,
+                                null,
+                            ),
+                            mapper = mapper,
+                            showBounds = state.showBounds,
+                            selectedNode = state.selectedNode?.takeIf { it.windowId == window.id },
+                            windowId = window.id,
+                            textMeasurer = textMeasurer,
+                            imageBitmaps = imageBitmaps,
+                        )
+                    }
+                }
+            } else if (state.showBounds || state.selectedNode != null) {
                 // Bounds-only / selection highlight when structured overlay is hidden.
-                drawNodeTree(
-                    replayState = replayState,
-                    mapper = mapper,
-                    showBounds = state.showBounds,
-                    selectedNodeId = state.selectedNodeId,
-                    textMeasurer = textMeasurer,
-                    imageBitmaps = emptyMap(),
-                    boundsOnly = true,
-                )
+                if (replayState.windows.isEmpty()) {
+                    drawNodeTree(
+                        replayState = replayState,
+                        mapper = mapper,
+                        showBounds = state.showBounds,
+                        selectedNode = state.selectedNode,
+                        textMeasurer = textMeasurer,
+                        imageBitmaps = emptyMap(),
+                        boundsOnly = true,
+                    )
+                } else {
+                    replayState.windows.asSequence().filter { it.visible }.sortedBy { it.zIndex }.forEach { window ->
+                        val roots = window.nodes.filter { it.parentId == null }.map { it.id }
+                        drawNodeTree(
+                            replayState = ReplayState(
+                                replayState.timestampMs,
+                                window.name,
+                                window.nodes.associateBy { it.id },
+                                roots,
+                                emptyList(),
+                                null,
+                            ),
+                            mapper = mapper,
+                            showBounds = state.showBounds,
+                            selectedNode = state.selectedNode?.takeIf { it.windowId == window.id },
+                            windowId = window.id,
+                            textMeasurer = textMeasurer,
+                            imageBitmaps = emptyMap(),
+                            boundsOnly = true,
+                        )
+                    }
+                }
             }
 
             if (state.showEvents) {
@@ -168,8 +216,8 @@ fun ReplayCanvas(
             }
 
             if (state.showBounds) {
-                state.unreachableNodeIds.forEach { id ->
-                    val node = replayState.nodes[id] ?: return@forEach
+                state.unreachableNodeRefs.forEach { ref ->
+                    val node = replayState.findNode(ref) ?: return@forEach
                     val rect = mapper.mapRect(node)
                     drawRect(
                         color = Color(0x66FF0000),
@@ -186,12 +234,16 @@ private fun DrawScope.drawNodeTree(
     replayState: ReplayState,
     mapper: ReplayCoordinateMapper,
     showBounds: Boolean,
-    selectedNodeId: Long?,
+    selectedNode: ReplayNodeRef?,
     textMeasurer: TextMeasurer,
     imageBitmaps: Map<String, androidx.compose.ui.graphics.ImageBitmap?>,
     boundsOnly: Boolean = false,
+    windowId: String? = null,
 ) {
     val visited = HashSet<Long>()
+    val selectedNodeId = selectedNode
+        ?.takeIf { it.windowId == windowId }
+        ?.nodeId
 
     fun drawNode(
         id: Long,

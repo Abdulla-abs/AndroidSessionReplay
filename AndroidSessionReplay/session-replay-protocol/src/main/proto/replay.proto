@@ -31,6 +31,7 @@ enum ChunkType {
   SCREENSHOT_FRAME = 6;
   // Finalize-only: payload is a serialized ReplayFooter. Not written during append.
   FOOTER = 7;
+  SCENE_SNAPSHOT = 8;
 }
 
 enum Compression {
@@ -77,13 +78,39 @@ message ReplayFramePayload {
     FullFrame full = 1;
     DiffFrame diff = 2;
     ScreenshotFrame screenshot = 3;
+    WindowDiffFrame window_diff = 6;
+    SceneFrame scene = 8;
   }
   uint64 timestamp_ms = 4;
   optional string screen_id = 5;
+  optional string window_id = 7;
+}
+
+message WindowDiffFrame {
+  string window_id = 1;
+  repeated DiffOperation operations = 2;
 }
 
 message FullFrame {
   repeated ReplayNode nodes = 1;
+}
+
+message SceneFrame {
+  repeated WindowSnapshot windows = 1;
+}
+
+message WindowSnapshot {
+  string id = 1;
+  string name = 2;
+  string window_type = 3;
+  int32 z_index = 4;
+  bool visible = 5;
+  double left = 6;
+  double top = 7;
+  double right = 8;
+  double bottom = 9;
+  double dim_amount = 10;
+  repeated ReplayNode nodes = 11;
 }
 
 message DiffFrame {

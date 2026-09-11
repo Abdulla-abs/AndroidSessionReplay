@@ -112,6 +112,7 @@ object ProtoFramedDocumentCodec {
                 val payload = reader.decodePayload(chunk)
                 when (chunk.type) {
                     ChunkType.FULL_SNAPSHOT,
+                    ChunkType.SCENE_SNAPSHOT,
                     ChunkType.DIFF_FRAME,
                     ChunkType.SCREENSHOT_FRAME,
                     -> frames.add(ReplayFramePayload.parseFrom(payload).toModel())

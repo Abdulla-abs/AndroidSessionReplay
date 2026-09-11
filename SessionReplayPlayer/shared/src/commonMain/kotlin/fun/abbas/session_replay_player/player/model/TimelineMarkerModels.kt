@@ -1,6 +1,8 @@
 package `fun`.abbas.session_replay_player.player.model
 
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
+import `fun`.abbas.session_replay_player.replay.model.ReplayNodeRef
+import `fun`.abbas.session_replay_player.replay.model.allNodeRefs
 import `fun`.abbas.session_replay_player.replay.timeline.FullSnapshotTimeline
 
 /**
@@ -26,18 +28,18 @@ fun FullSnapshotTimeline.buildTimelineAnalysis(): TimelineAnalysis {
         return TimelineAnalysis(markers = emptyList(), nodeAppearances = emptyMap())
     }
     val markers = ArrayList<TimelineFrameMarker>(frameTimestamps.size)
-    val appearances = HashMap<Long, NodeAppearanceSpan>()
+    val appearances = HashMap<ReplayNodeRef, NodeAppearanceSpan>()
     for (timestampMs in frameTimestamps) {
         val resolved = resolveAt(timestampMs).getOrNull() ?: continue
         resolved.frameKind.toTimelineMarkerKind()?.let { kind ->
             markers += TimelineFrameMarker(timestampMs = timestampMs, kind = kind)
         }
-        for (nodeId in resolved.state.nodes.keys) {
-            val existing = appearances[nodeId]
+        for ((ref, _) in resolved.state.allNodeRefs()) {
+            val existing = appearances[ref]
             if (existing == null) {
-                appearances[nodeId] = NodeAppearanceSpan(firstMs = timestampMs, lastMs = timestampMs)
+                appearances[ref] = NodeAppearanceSpan(firstMs = timestampMs, lastMs = timestampMs)
             } else if (timestampMs > existing.lastMs) {
-                appearances[nodeId] = existing.copy(lastMs = timestampMs)
+                appearances[ref] = existing.copy(lastMs = timestampMs)
             }
         }
     }
@@ -47,7 +49,7 @@ fun FullSnapshotTimeline.buildTimelineAnalysis(): TimelineAnalysis {
 fun FullSnapshotTimeline.buildTimelineFrameMarkers(): List<TimelineFrameMarker> =
     buildTimelineAnalysis().markers
 
-fun FullSnapshotTimeline.buildNodeAppearanceIndex(): Map<Long, NodeAppearanceSpan> =
+fun FullSnapshotTimeline.buildNodeAppearanceIndex(): Map<ReplayNodeRef, NodeAppearanceSpan> =
     buildTimelineAnalysis().nodeAppearances
 
 fun ReplayFrameKind.toTimelineMarkerKind(): TimelineMarkerKind? =

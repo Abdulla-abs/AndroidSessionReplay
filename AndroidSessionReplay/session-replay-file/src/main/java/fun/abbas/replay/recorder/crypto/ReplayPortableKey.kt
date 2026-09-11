@@ -1,40 +1,33 @@
 package `fun`.abbas.replay.recorder.crypto
 
+import `fun`.abbas.replay.recorder.api.ReplayPortableKeyMaterial
 import java.security.SecureRandom
 import java.util.Arrays
 
-fun interface ReplayPortableKeyProvider {
-    /**
-     * Returns a recording-scoped PAK instance (typically [ReplayPortableKey.copyForUse] from a
-     * long-lived key). Recorder consumes this object: it is destroyed after the key bytes are
-     * copied into the encryption session. The long-lived source key is not destroyed.
-     */
-    fun acquire(): ReplayPortableKey
-}
+/**
+ * Source-compatible alias for the API [fun.abbas.replay.recorder.api.ReplayPortableKeyProvider] port.
+ * Prefer importing from `fun.abbas.replay.recorder.api`.
+ */
+typealias ReplayPortableKeyProvider = `fun`.abbas.replay.recorder.api.ReplayPortableKeyProvider
 
 /**
- * Acquires a PAK from [provider], runs [block], then always [ReplayPortableKey.destroy]s the
- * acquired instance. Used by encrypted start so provider copies cannot linger until GC.
+ * Acquires a PAK from [provider], runs [block], then always destroys the acquired instance.
+ * Delegates to the API helper of the same name.
  */
 inline fun <T> withAcquiredPortableKey(
     provider: ReplayPortableKeyProvider,
-    block: (ReplayPortableKey) -> T,
-): T {
-    val key = provider.acquire()
-    try {
-        return block(key)
-    } finally {
-        key.destroy()
-    }
-}
+    block: (ReplayPortableKeyMaterial) -> T,
+): T = `fun`.abbas.replay.recorder.api.withAcquiredPortableKey(provider, block)
 
 /**
  * Portable Access Key (PAK): 32 random bytes, Base64URL without padding (43 chars).
  * Never log, Bundle, Intent, or persist adjacent to the replay file.
+ *
+ * Implements the API [ReplayPortableKeyMaterial] contract used by encrypted start.
  */
 class ReplayPortableKey private constructor(
     private val secret: ReplaySecret,
-) : AutoCloseable {
+) : ReplayPortableKeyMaterial {
     fun encodeBase64Url(destination: Appendable) {
         secret.withBytes { bytes ->
             ReplayBase64Url.encodeTo(destination, bytes)
@@ -48,7 +41,7 @@ class ReplayPortableKey private constructor(
     }
 
     /** Defensive copy of raw key bytes; caller must [ReplaySecret.wipe] the result. */
-    fun copyBytes(): ByteArray = secret.copyBytes()
+    override fun copyBytes(): ByteArray = secret.copyBytes()
 
     /**
      * Independent key instance with copied material. Caller owns the result and must [destroy] it.
@@ -68,7 +61,7 @@ class ReplayPortableKey private constructor(
         secret.destroy()
     }
 
-    fun destroy() {
+    override fun destroy() {
         secret.destroy()
     }
 

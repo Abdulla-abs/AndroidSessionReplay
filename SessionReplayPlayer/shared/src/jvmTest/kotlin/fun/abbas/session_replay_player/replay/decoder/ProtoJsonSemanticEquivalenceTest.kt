@@ -50,8 +50,8 @@ class ProtoJsonSemanticEquivalenceTest {
 
         val restored = ProtoReplayDecoder.decode(bytes).getOrThrow()
         assertEquals(ReplayValidator.SUPPORTED_FORMAT, restored.format)
-        assertEquals(ReplayValidator.SUPPORTED_VERSION, restored.version)
-        assertEquals(document, restored)
+        assertEquals(ReplayValidator.VERSION_V2, restored.version)
+        assertEquals(document.copy(version = ReplayValidator.VERSION_V2), restored)
     }
 
     @Test
@@ -62,7 +62,7 @@ class ProtoJsonSemanticEquivalenceTest {
             temp.writeBytes(ProtoReplayDecoder.encodeToByteArray(document))
             assertEquals(ReplayContainerKind.PlaintextProtobuf, ReplayContainerDetector.detect(temp))
             val decoded = ReplayContainerDetector.decodeDocument(temp).getOrThrow()
-            assertEquals(document, decoded)
+            assertEquals(document.copy(version = ReplayValidator.VERSION_V2), decoded)
         } finally {
             temp.delete()
         }
@@ -75,7 +75,7 @@ class ProtoJsonSemanticEquivalenceTest {
 
         val fromPb = ProtoReplayDecoder.decode(fixturePath).getOrThrow()
         val fromJson = jsonDecoder.decode(ReplayFixtures.minimalFull).getOrThrow()
-        assertEquals(fromJson, fromPb)
+        assertEquals(fromJson.copy(version = ReplayValidator.VERSION_V2), fromPb)
 
         val timeline = FullSnapshotTimeline.create(fromPb).getOrThrow()
         val resolved = timeline.resolveAt(0).getOrThrow()
@@ -93,7 +93,7 @@ class ProtoJsonSemanticEquivalenceTest {
 
         val document = ReplayContainerDetector.decodeDocument(file).getOrThrow()
         assertEquals(ReplayValidator.SUPPORTED_FORMAT, document.format)
-        assertEquals(1, document.version)
+        assertEquals(ReplayValidator.VERSION_V2, document.version)
         assertEquals("home", (document.frames.first() as FullSnapshotFrame).screenId)
         assertEquals("hi", (document.frames.first() as FullSnapshotFrame).nodes[1].text)
         assertTrue(document.frames.any { it is DiffFrame })
@@ -131,8 +131,8 @@ class ProtoJsonSemanticEquivalenceTest {
         val fromJson = jsonDecoder.decode(json).getOrThrow()
         val bytes = ProtoReplayDecoder.encodeToByteArray(fromJson)
         val fromPb = ProtoReplayDecoder.decode(bytes).getOrThrow()
-        assertEquals(fromJson, fromPb)
-        assertTimelineEquivalence(fromJson, fromPb)
+        assertEquals(fromJson.copy(version = ReplayValidator.VERSION_V2), fromPb)
+        assertTimelineEquivalence(fromJson.copy(version = ReplayValidator.VERSION_V2), fromPb)
     }
 
     private fun assertTimelineEquivalence(a: ReplayDocument, b: ReplayDocument) {
@@ -144,7 +144,12 @@ class ProtoJsonSemanticEquivalenceTest {
         for (frame in a.frames) {
             sampleTimes.add(frame.timestampMs)
             when (frame) {
-                is FullSnapshotFrame, is DiffFrame, is ScreenshotFrame -> Unit
+                is FullSnapshotFrame,
+                is DiffFrame,
+                is ScreenshotFrame,
+                is `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame,
+                is `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame,
+                -> Unit
             }
         }
         for (event in a.events) {

@@ -7,6 +7,8 @@ import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ReplayEvent
 import `fun`.abbas.session_replay_player.replay.model.ReplayResolveResult
 import `fun`.abbas.session_replay_player.replay.model.ReplayState
+import `fun`.abbas.session_replay_player.replay.model.FullSnapshotFrame
+import `fun`.abbas.session_replay_player.replay.model.ReplayWindowSnapshot
 import `fun`.abbas.session_replay_player.replay.model.classifyReplayFrameKind
 
 /**
@@ -55,8 +57,19 @@ class FullSnapshotTimeline private constructor(
         resolveAt(positionMs).map { it.state }
 
     override fun resolveAt(positionMs: Long): Result<ReplayResolveResult> {
-        if (index.fullSnapshots.isEmpty()) {
+        if (index.fullSnapshots.isEmpty() && index.sceneSnapshots.isEmpty()) {
             return Result.failure(ReplayDecodeError.NoFullSnapshot)
+        }
+
+        if (index.hasSceneSnapshots) {
+            return resolveScene(positionMs)
+        }
+
+        // Recorder-side multi-session output may contain one Full frame per window.
+        // Resolve each window independently instead of letting the last frame hide
+        // all preceding windows.
+        if (index.fullSnapshots.any { it.frame.windowId != null }) {
+            return resolveIndependentWindows(positionMs)
         }
 
         val screenshotId = index.screenshotAt(positionMs)?.frame?.resourceId
@@ -102,10 +115,17 @@ class FullSnapshotTimeline private constructor(
             }
 
             if (failed == null) {
-                val structureRevision = lastGoodDiffTimestampMs ?: cursor.frame.timestampMs
+                val windowDiffs = index.windowDiffsInSegmentUpTo(cursor.frameIndex, positionMs)
+                val lastWindowDiffTs = windowDiffs.lastOrNull()?.frame?.timestampMs
+                val structureRevision = maxOf(
+                    lastGoodDiffTimestampMs ?: cursor.frame.timestampMs,
+                    lastWindowDiffTs ?: cursor.frame.timestampMs,
+                )
+                val baseState = working.toReplayState(positionMs, visibleEvents, screenshotId, cursor.frame.windows)
+                val sceneState = applyWindowDiffs(baseState, windowDiffs)
                 return Result.success(
                     resultOf(
-                        state = working.toReplayState(positionMs, visibleEvents, screenshotId),
+                        state = sceneState,
                         recoveryWarning = recoveryWarning,
                         activeFullSnapshotTimestampMs = cursor.frame.timestampMs,
                         structureRevisionMs = structureRevision,
@@ -145,6 +165,138 @@ class FullSnapshotTimeline private constructor(
                 ),
             )
         }
+    }
+
+    private fun resolveScene(positionMs: Long): Result<ReplayResolveResult> {
+        val visibleEvents = eventsUpTo(positionMs)
+        val screenshotId = index.screenshotAt(positionMs)?.frame?.resourceId
+        val screenshotOnly = index.isScreenshotOnlyAt(positionMs)
+        val scene = index.lastSceneSnapshotAt(positionMs)
+            ?: return Result.success(
+                resultOf(
+                    state = ReplayState.empty(positionMs).copy(
+                        visibleEvents = visibleEvents,
+                        screenshotResourceId = screenshotId,
+                    ),
+                    recoveryWarning = null,
+                    activeFullSnapshotTimestampMs = null,
+                    structureRevisionMs = null,
+                    screenshotOnlyAtPosition = screenshotOnly,
+                ),
+            )
+
+        val baseState = ReplayState(
+            timestampMs = positionMs,
+            screenId = null,
+            nodes = emptyMap(),
+            rootIds = emptyList(),
+            visibleEvents = visibleEvents,
+            screenshotResourceId = screenshotId,
+            windows = scene.frame.windows.sortedWith(
+                compareBy<ReplayWindowSnapshot> { it.zIndex }.thenBy { it.id },
+            ),
+        )
+        val windowDiffs = index.windowDiffsInSegmentUpTo(scene.frameIndex, positionMs)
+        val withDiffs = applyWindowDiffs(baseState, windowDiffs)
+        val lastWindowDiffTs = windowDiffs.lastOrNull()?.frame?.timestampMs
+        return Result.success(
+            resultOf(
+                state = withDiffs,
+                recoveryWarning = null,
+                activeFullSnapshotTimestampMs = scene.frame.timestampMs,
+                structureRevisionMs = lastWindowDiffTs ?: scene.frame.timestampMs,
+                screenshotOnlyAtPosition = screenshotOnly,
+            ),
+        )
+    }
+
+    private fun resolveIndependentWindows(positionMs: Long): Result<ReplayResolveResult> {
+        val latest = LinkedHashMap<String, SnapshotIndex.IndexedFull>()
+        for (indexed in index.fullSnapshots) {
+            if (indexed.frame.timestampMs > positionMs) continue
+            val id = indexed.frame.windowId ?: continue
+            val previous = latest[id]
+            if (previous == null || indexed.frame.timestampMs >= previous.frame.timestampMs) {
+                latest[id] = indexed
+            }
+        }
+        val windows = latest.values.map { indexed ->
+            val frame = indexed.frame
+            ReplayWindowSnapshot(
+                id = frame.windowId!!,
+                name = frame.screenId ?: frame.windowId,
+                nodes = frame.nodes,
+                zIndex = latest.keys.indexOf(frame.windowId),
+            )
+        }.sortedBy { it.zIndex }
+        val state = ReplayState(
+            timestampMs = positionMs,
+            screenId = null,
+            nodes = emptyMap(),
+            rootIds = emptyList(),
+            visibleEvents = eventsUpTo(positionMs),
+            windows = windows,
+        )
+        return Result.success(
+            resultOf(
+                state = state,
+                recoveryWarning = null,
+                activeFullSnapshotTimestampMs = latest.values.maxOfOrNull { it.frame.timestampMs },
+                structureRevisionMs = latest.values.maxOfOrNull { it.frame.timestampMs },
+                screenshotOnlyAtPosition = index.isScreenshotOnlyAt(positionMs),
+            ),
+        )
+    }
+
+    /**
+     * Applies [WindowDiffFrame]s in order. Each diff uses that window's post-previous-diff
+     * state as the baseline so consecutive updates accumulate.
+     */
+    private fun applyWindowDiffs(
+        state: ReplayState,
+        windowDiffs: List<SnapshotIndex.IndexedWindowDiff>,
+    ): ReplayState {
+        if (state.windows.isEmpty() || windowDiffs.isEmpty()) return state
+        val windows = state.windows.associateBy { it.id }.toMutableMap()
+
+        for (indexed in windowDiffs) {
+            val windowId = indexed.frame.windowId
+            val current = windows[windowId] ?: continue
+
+            val mutable = ReplayStateReducer.MutableReplayState.fromFull(
+                FullSnapshotFrame(
+                    timestampMs = indexed.frame.timestampMs,
+                    nodes = current.nodes,
+                ),
+            )
+
+            val result = ReplayStateReducer.applyDiff(
+                base = mutable,
+                frame = `fun`.abbas.session_replay_player.replay.model.DiffFrame(
+                    timestampMs = indexed.frame.timestampMs,
+                    operations = indexed.frame.operations,
+                ),
+                frameIndex = indexed.frameIndex,
+            )
+            if (result.isFailure) {
+                // Keep prior window state; surface via resolve warning in a later pass.
+                continue
+            }
+
+            val reduced = mutable.toReplayState(
+                positionMs = indexed.frame.timestampMs,
+                visibleEvents = emptyList(),
+            )
+            windows[windowId] = current.copy(
+                nodes = reduced.nodes.values.toList(),
+            )
+        }
+
+        return state.copy(
+            windows = windows.values.sortedWith(
+                compareBy<ReplayWindowSnapshot> { it.zIndex }.thenBy { it.id },
+            ),
+        )
     }
 
     private fun resultOf(

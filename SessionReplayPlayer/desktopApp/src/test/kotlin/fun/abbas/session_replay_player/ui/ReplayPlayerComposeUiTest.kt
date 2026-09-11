@@ -178,7 +178,7 @@ class ReplayPlayerComposeUiTest {
         }
         waitForIdle()
 
-        assertEquals(node.id, viewModel.state.value.selectedNodeId)
+        assertEquals(node.id, viewModel.state.value.selectedNode?.nodeId)
         onNodeWithTag(PlayerUiTags.INSPECTOR_ID).assertTextEquals(node.id.toString())
         onNodeWithTag(PlayerUiTags.INSPECTOR_TYPE).assertTextEquals(node.type)
         onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals(node.text!!)
@@ -257,10 +257,10 @@ class ReplayPlayerComposeUiTest {
         )
         waitForIdle()
 
-        assertEquals(blockedNode.id, viewModel.state.value.selectedNodeId)
+        assertEquals(blockedNode.id, viewModel.state.value.selectedNode?.nodeId)
         onNodeWithTag(PlayerUiTags.INSPECTOR_ID).assertTextEquals(blockedNode.id.toString())
         onNodeWithTag(PlayerUiTags.INSPECTOR_TYPE).assertTextEquals("Blocked content")
-        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals("—")
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals("\u2014")
 
         val exported = viewModel.state.value.currentState?.nodes?.values
             ?.joinToString { "${it.type}:${it.text}" }
@@ -299,9 +299,9 @@ class ReplayPlayerComposeUiTest {
             ),
         )
         waitForIdle()
-        assertEquals(blocked.id, viewModel.state.value.selectedNodeId)
+        assertEquals(blocked.id, viewModel.state.value.selectedNode?.nodeId)
         onNodeWithTag(PlayerUiTags.INSPECTOR_TYPE).assertTextEquals("Blocked content")
-        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals("—")
+        onNodeWithTag(PlayerUiTags.INSPECTOR_TEXT).assertTextEquals("\u2014")
 
         // Seek forward until the unmasked alias is present in the current state.
         waitUntil(timeoutMillis = 8_000) {

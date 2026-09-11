@@ -7,6 +7,8 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayEvent
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
+import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +26,53 @@ class StreamingReplayIntegrityCheckerTest {
         assertEquals(0, report.resourceCount)
         assertEquals(64, report.fileSha256.length)
         assertTrue(report.fileBytes > 0)
+    }
+
+    @Test
+    fun acceptsSceneSnapshotAsFullSnapshotEquivalent() {
+        val doc = validDocument().copy(
+            version = ReplayWriterValidator.VERSION_V2,
+            frames = listOf(
+                SceneSnapshotFrame(
+                    timestampMs = 0,
+                    windows = listOf(
+                        ReplayWindowSnapshot(
+                            id = "activity:home",
+                            name = "Home",
+                            windowType = "activity",
+                            zIndex = 0,
+                            nodes = listOf(
+                                ReplayNode(
+                                    id = 1,
+                                    parentId = null,
+                                    type = "container",
+                                    left = 0.0,
+                                    top = 0.0,
+                                    right = 100.0,
+                                    bottom = 200.0,
+                                    visibility = "visible",
+                                    alpha = 1.0,
+                                ),
+                            ),
+                        ),
+                        ReplayWindowSnapshot(
+                            id = "popup:menu:1",
+                            name = "menu",
+                            windowType = "popup",
+                            zIndex = 1,
+                            left = 10.0,
+                            top = 20.0,
+                            right = 10.0,
+                            bottom = 20.0,
+                            nodes = emptyList(),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val report = checkOk(doc)
+        assertEquals(1, report.frameCount)
+        assertEquals(1, report.fullSnapshotCount)
     }
 
     @Test
@@ -305,7 +354,7 @@ class StreamingReplayIntegrityCheckerTest {
 
     @Test
     fun rejectsMissingFullSnapshot() {
-        assertFailsWith("Full Snapshot") {
+        assertFailsWith("Full/Scene Snapshot") {
             validDocument().copy(frames = emptyList())
         }
     }
