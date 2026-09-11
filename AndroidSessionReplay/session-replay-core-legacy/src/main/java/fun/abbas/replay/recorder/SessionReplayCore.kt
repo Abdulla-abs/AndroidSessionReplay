@@ -52,6 +52,7 @@ internal class DefaultSessionReplayBackend(
     private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
     private var resumedActivityRef: WeakReference<Activity> = WeakReference(null)
     private var recorder: DefaultReplayRecorder? = null
+    private var pendingStart: PendingStart? = null
     private var screenName: String? = null
     private var autoStopListener: ReplayRecorderListener? = null
 
@@ -74,12 +75,14 @@ internal class DefaultSessionReplayBackend(
                         type = ReplayWindowType.Activity,
                         activity = activity,
                     )
-                    synchronized(lock) {
-                        val active = recorder ?: return
-                        if (active.state == RecorderState.Recording || active.state == RecorderState.Paused) {
+                    val pending = synchronized(lock) {
+                        val active = recorder
+                        if (active?.state == RecorderState.Recording || active?.state == RecorderState.Paused) {
                             active.reattach(activity)
                         }
+                        pendingStart.also { pendingStart = null }
                     }
+                    pending?.start(activity)
                 }
 
                 override fun onActivityPaused(activity: Activity) {
@@ -97,6 +100,7 @@ internal class DefaultSessionReplayBackend(
             lifecycleCallbacks = callbacks
             application.registerActivityLifecycleCallbacks(callbacks)
         }
+        scheduleRecoverPending(resolveDefaultDirectory()) { }
     }
 
     override fun start(session: ReplaySession, callback: (ReplayStartResult) -> Unit) {
@@ -115,20 +119,21 @@ internal class DefaultSessionReplayBackend(
         session: ReplaySession,
         callback: (ReplayStartResult) -> Unit,
     ) {
-        val activity = resumedActivityRef.get()
-        if (activity == null) {
-            callback(
-                ReplayStartResult.Failure(
-                    ReplayError(ReplayError.Code.NoActivity, "No resumed Activity to capture"),
-                ),
-            )
-            return
-        }
-        beginRecording(activity, session) { created ->
-            created.start(output) { result ->
-                deliverStart(result, callback)
+        startWhenActivityReady(PendingStart(output, session, callback))
+    }
+
+    private fun startWhenActivityReady(start: PendingStart) {
+        var acceptedPending = false
+        val activity = synchronized(lock) {
+            val resumed = resumedActivityRef.get()
+            if (resumed == null && pendingStart == null) {
+                pendingStart = start
+                acceptedPending = true
             }
+            resumed
         }
+        if (activity != null) start.start(activity)
+        else if (!acceptedPending) start.fail("A recording start is already waiting for an Activity")
     }
 
     private fun beginRecording(
@@ -207,6 +212,7 @@ internal class DefaultSessionReplayBackend(
 
     override fun release() {
         synchronized(lock) {
+            pendingStart = null
             recorder?.release()
             recorder = null
             lifecycleCallbacks?.let { application.unregisterActivityLifecycleCallbacks(it) }
@@ -277,8 +283,24 @@ internal class DefaultSessionReplayBackend(
 
     private fun resolveDirectory(session: ReplaySession): File {
         config.outputDirectory?.let { return it.also { dir -> dir.mkdirs() } }
-        // noBackupFilesDir requires API 21; use filesDir for API 19.
-        return File(application.filesDir, "replays").also { it.mkdirs() }
+        return resolveDefaultDirectory()
+    }
+
+    // noBackupFilesDir requires API 21; use filesDir for API 19.
+    private fun resolveDefaultDirectory(): File =
+        (config.outputDirectory ?: File(application.filesDir, "replays")).also { it.mkdirs() }
+
+    private inner class PendingStart(
+        private val output: ReplayOutput,
+        private val session: ReplaySession,
+        private val callback: (ReplayStartResult) -> Unit,
+    ) {
+        fun start(activity: Activity) = beginRecording(activity, session) { created ->
+            created.start(output) { deliverStart(it, callback) }
+        }
+
+        fun fail(message: String) =
+            deliverStart(Result.failure(IllegalStateException(message)), callback)
     }
 
     private fun PendingReplayResult.toPublic(): PendingReplayRecoveryResult = when (this) {

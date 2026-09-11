@@ -1,6 +1,9 @@
 package `fun`.abbas.replay.recorder.writer
 
 import `fun`.abbas.replay.recorder.api.ReplayOutput
+import `fun`.abbas.replay.recorder.sink.FileReplaySink
+import `fun`.abbas.replay.recorder.sink.FileReplaySinkConfig
+import `fun`.abbas.replay.recorder.sink.ReplayMessage
 import `fun`.abbas.replay.recorder.writer.model.FullSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import `fun`.abbas.replay.recorder.writer.model.ReplayEvent
@@ -186,6 +189,36 @@ class ReplayFileIntegrityCheckerTest {
 }
 
 class PendingReplayRecoveryTest {
+    @Test
+    fun recoversSyncedSegmentsAfterProcessDeath() {
+        val dir = kotlin.io.path.createTempDirectory(prefix = "recover-segments").toFile()
+        try {
+            val output = ReplayOutput(dir, "session.replay")
+            val document = validDocument()
+            val sink = FileReplaySink(
+                output = output,
+                maxFileBytes = 1024 * 1024,
+                finalizationHeadroomBytes = 8 * 1024,
+                maxDurationMs = 60_000,
+                config = FileReplaySinkConfig(segmentMaxItems = 1),
+            )
+            sink.open(document.header)
+            document.frames.forEach { sink.append(ReplayMessage.Frame(it)) }
+            document.events.forEach { sink.append(ReplayMessage.Event(it)) }
+            sink.flush()
+
+            val results = PendingReplayRecovery(ReplayFileIntegrityChecker(1024 * 1024)).recover(dir)
+
+            assertEquals(1, results.size)
+            assertTrue(results.single() is PendingReplayResult.Recovered)
+            assertTrue(output.finalFile.exists())
+            assertFalse(File(dir, ".session.segments").exists())
+            assertTrue(ReplayFileIntegrityChecker(1024 * 1024).check(output.finalFile).isSuccess)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun recoversValidTempToFinal() {
         val dir = kotlin.io.path.createTempDirectory(prefix = "recover-ok").toFile()

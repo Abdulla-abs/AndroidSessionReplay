@@ -22,6 +22,7 @@ class CrossProjectFixtureTest {
             "recycler-scroll",
             "screen-navigation",
             "screenshot-only",
+            "transparent-overlay",
         )
         for (name in expected) {
             assertTrue(

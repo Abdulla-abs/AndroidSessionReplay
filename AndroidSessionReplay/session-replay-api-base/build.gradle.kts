@@ -7,7 +7,9 @@ plugins {
 }
 
 android {
-    namespace = "fun.abbas.replay.recorder"
+    // Distinct from api / api-legacy (`fun.abbas.replay.recorder`) so R/BuildConfig
+    // do not collide when both runtime lines resolve api-base.
+    namespace = "fun.abbas.replay.recorder.apibase"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -17,6 +19,7 @@ android {
     defaultConfig {
         minSdk = 19
         consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -31,6 +34,11 @@ android {
 
 dependencies {
     // Pure shared contract: no AndroidX / Compose / crypto.
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    // Pulls androidx.test:runner (AndroidJUnitRunner) into the androidTest APK.
+    androidTestImplementation(libs.androidx.espresso.core)
 }
 
 apply(from = rootProject.file("gradle/session-replay-publishing.gradle.kts"))

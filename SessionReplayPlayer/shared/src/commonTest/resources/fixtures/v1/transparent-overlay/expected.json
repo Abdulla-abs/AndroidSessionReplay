@@ -1,0 +1,21 @@
+{
+    "fixtureId": "v1/transparent-overlay",
+    "checkpoints": [
+        {
+            "name": "hall",
+            "positionMs": 0,
+            "requiredNodeTexts": [
+                "Play",
+                "Tip"
+            ],
+            "requiredNodeTypes": [
+                "button",
+                "container",
+                "text"
+            ],
+            "requiredScreenId": "hall"
+        }
+    ],
+    "requiredEventTypes": [],
+    "forbiddenPlainTexts": []
+}

@@ -3,11 +3,14 @@ package `fun`.abbas.session_replay_player.ui
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +22,7 @@ import `fun`.abbas.session_replay_player.player.model.PlayerLoadState
 import `fun`.abbas.session_replay_player.player.renderer.ReplayCoordinateMapper
 import `fun`.abbas.session_replay_player.player.viewmodel.ReplayPlayerViewModel
 import `fun`.abbas.session_replay_player.replay.model.ReplayFrameKind
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -45,6 +49,7 @@ class ReplayPlayerComposeUiTest {
         onNodeWithTag(PlayerUiTags.SOURCE_NAME).assertTextEquals("basic-view.replay")
         onNodeWithTag(PlayerUiTags.PLAY).assertIsEnabled()
         onNodeWithTag(PlayerUiTags.NEXT_FRAME).assertIsEnabled()
+        onNodeWithTag(PlayerUiTags.APP_BACKGROUND).assertIsDisplayed()
         onNodeWithTag(PlayerUiTags.FRAME_STATUS).assertTextContains("Full", substring = true)
         onNodeWithTag(PlayerUiTags.CANVAS).assertIsDisplayed()
         onNodeWithTag(PlayerUiTags.TIMELINE).assertIsDisplayed()
@@ -332,6 +337,90 @@ class ReplayPlayerComposeUiTest {
         assertFalse(exported.contains("SECRET_"))
         assertFalse(exported.contains("ComposeBlockedSecret"))
         assertFalse(exported.contains("ComposeMaskedName"))
+    }
+
+    @Test
+    fun transparentOverlayDoesNotPaintOverButton() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "transparent-overlay")
+        waitUntilReady(viewModel)
+
+        val ready = assertIs<PlayerLoadState.Ready>(viewModel.state.value.loadState)
+        val replayState = assertNotNull(viewModel.state.value.currentState)
+        val button = assertNotNull(
+            replayState.nodes.values.firstOrNull { it.type.equals("button", ignoreCase = true) },
+        )
+
+        onNodeWithTag(PlayerUiTags.CANVAS).assertIsDisplayed()
+        val bitmap = onNodeWithTag(PlayerUiTags.CANVAS).captureToImage()
+        val pixels = bitmap.toPixelMap()
+        val sourceWidth = replayState.renderViewportWidth ?: ready.screenWidthPx
+        val sourceHeight = replayState.renderViewportHeight ?: ready.screenHeightPx
+        val mapper = ReplayCoordinateMapper(
+            sourceWidth = sourceWidth.toFloat(),
+            sourceHeight = sourceHeight.toFloat(),
+            viewportWidth = bitmap.width.toFloat(),
+            viewportHeight = bitmap.height.toFloat(),
+        )
+        val center = mapper.mapPoint(
+            (button.left + button.right) / 2.0,
+            (button.top + button.bottom) / 2.0,
+        )
+        val x = center.x.roundToInt().coerceIn(0, pixels.width - 1)
+        val y = center.y.roundToInt().coerceIn(0, pixels.height - 1)
+        val pixel = pixels[x, y]
+        val expected = Color(0xFF90CAF9)
+        val coveredByContainer = Color(0xFFE8E8E8)
+        assertTrue(
+            colorNear(pixel, expected),
+            "button center should stay button blue, was $pixel (container gray would be $coveredByContainer)",
+        )
+        assertFalse(
+            colorNear(pixel, coveredByContainer),
+            "fullscreen overlay container must not cover the button with #E8E8E8",
+        )
+    }
+
+    @Test
+    fun appBackgroundToggleUsesWhiteBaseUntilEnabled() = runComposeUiTest {
+        val viewModel = newViewModel()
+        setPlayerContent(viewModel)
+        loadFixture(viewModel, "transparent-overlay")
+        waitUntilReady(viewModel)
+
+        fun canvasPixelAt(sourceX: Double, sourceY: Double): Color {
+            val ready = assertIs<PlayerLoadState.Ready>(viewModel.state.value.loadState)
+            val replayState = assertNotNull(viewModel.state.value.currentState)
+            val bitmap = onNodeWithTag(PlayerUiTags.CANVAS).captureToImage()
+            val mapper = ReplayCoordinateMapper(
+                sourceWidth = (replayState.renderViewportWidth ?: ready.screenWidthPx).toFloat(),
+                sourceHeight = (replayState.renderViewportHeight ?: ready.screenHeightPx).toFloat(),
+                viewportWidth = bitmap.width.toFloat(),
+                viewportHeight = bitmap.height.toFloat(),
+            )
+            val point = mapper.mapPoint(sourceX, sourceY)
+            return bitmap.toPixelMap()[
+                point.x.roundToInt().coerceIn(0, bitmap.width - 1),
+                point.y.roundToInt().coerceIn(0, bitmap.height - 1),
+            ]
+        }
+
+        assertFalse(viewModel.state.value.useAppBackgroundColor)
+        assertTrue(colorNear(canvasPixelAt(1_000.0, 800.0), Color.White))
+
+        onNodeWithTag(PlayerUiTags.APP_BACKGROUND).performClick()
+        waitForIdle()
+
+        assertTrue(viewModel.state.value.useAppBackgroundColor)
+        assertTrue(colorNear(canvasPixelAt(1_000.0, 800.0), Color.Black))
+    }
+
+    private fun colorNear(actual: Color, expected: Color, tolerance: Float = 0.08f): Boolean {
+        return kotlin.math.abs(actual.red - expected.red) <= tolerance &&
+            kotlin.math.abs(actual.green - expected.green) <= tolerance &&
+            kotlin.math.abs(actual.blue - expected.blue) <= tolerance &&
+            kotlin.math.abs(actual.alpha - expected.alpha) <= tolerance
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.setPlayerContent(

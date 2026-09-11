@@ -52,10 +52,14 @@ data class PlayerUiState(
     val showEvents: Boolean = true,
     val showScreenshotBase: Boolean = true,
     val showStructuredOverlay: Boolean = true,
+    /** Whether captured solid node backgrounds should be drawn instead of the white replay base. */
+    val useAppBackgroundColor: Boolean = false,
     val selectedNode: ReplayNodeRef? = null,
     val unreachableNodeRefs: List<ReplayNodeRef> = emptyList(),
     val resourceStates: Map<String, ResourceLoadState> = emptyMap(),
     val recoveryWarning: DiffRecoveryWarning? = null,
+    /** Non-blocking note when a historical invalid Full Snapshot was skipped. */
+    val skippedInvalidSnapshotMessage: String? = null,
 ) {
     val selectedReplayNode: ReplayNode?
         get() {
@@ -118,6 +122,7 @@ sealed interface PlayerAction {
     data object ToggleEvents : PlayerAction
     data object ToggleScreenshotBase : PlayerAction
     data object ToggleStructuredOverlay : PlayerAction
+    data object ToggleAppBackgroundColor : PlayerAction
     data object DismissRecoveryWarning : PlayerAction
     data class SelectNode(val node: ReplayNodeRef?) : PlayerAction
     data class SelectAtSource(val x: Double, val y: Double) : PlayerAction

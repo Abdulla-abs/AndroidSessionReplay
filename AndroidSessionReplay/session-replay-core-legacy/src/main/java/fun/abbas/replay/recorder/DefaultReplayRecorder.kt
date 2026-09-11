@@ -1,11 +1,12 @@
 package `fun`.abbas.replay.recorder
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
+import android.view.ViewTreeObserver
 import `fun`.abbas.replay.recorder.api.RecorderError
 import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.RecordingStopReason
@@ -65,6 +66,8 @@ internal class DefaultReplayRecorder(
     private val config: ReplayRecorderConfig = ReplayRecorderConfig(),
     private val listener: ReplayRecorderListener = ReplayRecorderListener { _, _ -> },
     private val storageProbe: ReplayStorageProbe = AndroidReplayStorageProbe(),
+    /** Shared by sync [start] and async [start] pending-layout waits. */
+    private val initialLayoutWaitTimeoutMs: Long = INITIAL_LAYOUT_WAIT_TIMEOUT_MS,
 ) : ReplayRecorder {
     private var activityRef = WeakReference(activity)
     private val lock = Any()
@@ -97,6 +100,12 @@ internal class DefaultReplayRecorder(
     private var metrics: RecordingPerformanceMetrics? = null
     private var limitMonitor: RecordingLimitMonitor? = null
     private val writerFailure = AtomicReference<Throwable?>(null)
+
+    /** Temporary OnPreDraw wait before opening the sink with a real decor viewport. */
+    private var pendingLayoutListener: ViewTreeObserver.OnPreDrawListener? = null
+    private var pendingLayoutDecor: View? = null
+    private var pendingLayoutTimeout: Runnable? = null
+    private var pendingStartCallback: ((Result<Unit>) -> Unit)? = null
 
 
     /**
@@ -203,8 +212,11 @@ internal class DefaultReplayRecorder(
                     return@Thread
                 }
                 mainHandler.post {
-                    val result = synchronized(lock) { beginRecordingSafelyLocked(destination, token) }
-                    onComplete(result)
+                    synchronized(lock) {
+                        scheduleOrBeginRecordingLocked(destination, token) { result ->
+                            onComplete(result)
+                        }
+                    }
                 }
             },
             "replay-start-prepare",
@@ -227,6 +239,9 @@ internal class DefaultReplayRecorder(
 
         val shouldFinalize: Boolean
         synchronized(lock) {
+            cancelPendingLayoutWaitLocked(
+                Result.failure(RecorderError.InvalidState(stateValue, "release")),
+            )
             startPrepareInFlight.set(false)
             activeStartGeneration = 0L
             limitMonitor?.cancel()
@@ -274,6 +289,9 @@ internal class DefaultReplayRecorder(
             else -> return null
         }
         if (!startPrepareInFlight.compareAndSet(false, true)) return null
+        cancelPendingLayoutWaitLocked(
+            Result.failure(RecorderError.AlreadyStarted()),
+        )
         stateBeforePrepare = stateValue
         stateValue = RecorderState.Preparing
         val token = startGeneration.incrementAndGet()
@@ -283,6 +301,9 @@ internal class DefaultReplayRecorder(
 
     private fun abandonStartPrepare(token: Long) = synchronized(lock) {
         if (activeStartGeneration != token) return
+        cancelPendingLayoutWaitLocked(
+            Result.failure(RecorderError.InvalidState(stateValue, "start")),
+        )
         startPrepareInFlight.set(false)
         activeStartGeneration = 0L
         if (stateValue == RecorderState.Preparing) {
@@ -293,11 +314,22 @@ internal class DefaultReplayRecorder(
     private fun awaitBeginRecordingOnMain(destination: RecordingDestination, token: Long): Result<Unit> {
         val box = AtomicReference<Result<Unit>>()
         val latch = CountDownLatch(1)
+        val completed = AtomicBoolean(false)
+        fun complete(result: Result<Unit>) {
+            if (completed.compareAndSet(false, true)) {
+                box.set(result)
+                latch.countDown()
+            }
+        }
         val posted = mainHandler.post {
             try {
-                box.set(synchronized(lock) { beginRecordingSafelyLocked(destination, token) })
-            } finally {
-                latch.countDown()
+                synchronized(lock) {
+                    scheduleOrBeginRecordingLocked(destination, token, ::complete)
+                }
+            } catch (error: Exception) {
+                destination.destroySecrets()
+                abandonStartPrepare(token)
+                complete(Result.failure(RecorderError.WriteFailed("start bind failed", error)))
             }
         }
         if (!posted) {
@@ -310,6 +342,9 @@ internal class DefaultReplayRecorder(
             val cancelledBeforeCommit = synchronized(lock) {
                 if (activeStartGeneration == token && stateValue == RecorderState.Preparing) {
                     destination.destroySecrets()
+                    cancelPendingLayoutWaitLocked(
+                        Result.failure(RecorderError.WriteFailed("Timed out waiting for initial layout")),
+                    )
                     abandonStartPrepare(token)
                     true
                 } else {
@@ -317,23 +352,143 @@ internal class DefaultReplayRecorder(
                 }
             }
             if (cancelledBeforeCommit) {
-                return Result.failure(
-                    RecorderError.StorageCheckFailed("Timed out waiting for main-thread start bind"),
-                )
+                complete(Result.failure(RecorderError.WriteFailed("Timed out waiting for initial layout")))
+            } else if (released.get()) {
+                complete(Result.failure(RecorderError.InvalidState(stateValue, "start")))
+            } else {
+                // Bind may still be finishing on main; wait without a second timeout.
+                latch.await()
             }
-            if (released.get()) {
-                return Result.failure(RecorderError.InvalidState(stateValue, "start"))
-            }
-            latch.await()
         }
         return box.get()
             ?: Result.failure(RecorderError.WriteFailed("Missing main-thread start result"))
     }
 
+    /**
+     * Waits for a non-zero decor viewport before opening the sink / writing header.
+     * Must be called with [lock] held on the main thread.
+     */
+    private fun scheduleOrBeginRecordingLocked(
+        destination: RecordingDestination,
+        token: Long,
+        onComplete: (Result<Unit>) -> Unit,
+    ) {
+        if (released.get() || activeStartGeneration != token || stateValue != RecorderState.Preparing) {
+            destination.destroySecrets()
+            onComplete(Result.failure(RecorderError.AlreadyStarted()))
+            return
+        }
+        val activity = activityRef.get()
+        if (activity == null) {
+            abandonStartPrepare(token)
+            destination.destroySecrets()
+            onComplete(Result.failure(RecorderError.NoActivity()))
+            return
+        }
+        val window = activity.window
+        if (window == null) {
+            abandonStartPrepare(token)
+            destination.destroySecrets()
+            onComplete(Result.failure(RecorderError.NoActivity()))
+            return
+        }
+        val decorView = window.decorView
+        if (decorView.width > 0 && decorView.height > 0) {
+            onComplete(beginRecordingSafelyLocked(destination, token))
+            return
+        }
+
+        cancelPendingLayoutWaitLocked(null)
+        pendingStartCallback = onComplete
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                synchronized(lock) {
+                    if (pendingLayoutListener !== this) return true
+                    if (decorView.width <= 0 || decorView.height <= 0) return true
+                    clearPendingLayoutWaitLocked()
+                    val callback = pendingStartCallback
+                    pendingStartCallback = null
+                    if (callback == null) return true
+                    if (released.get() || activeStartGeneration != token || stateValue != RecorderState.Preparing) {
+                        destination.destroySecrets()
+                        callback(Result.failure(RecorderError.InvalidState(stateValue, "start")))
+                        return true
+                    }
+                    callback(beginRecordingSafelyLocked(destination, token))
+                }
+                return true
+            }
+        }
+        pendingLayoutListener = listener
+        pendingLayoutDecor = decorView
+        decorView.viewTreeObserver.addOnPreDrawListener(listener)
+        val timeout = object : Runnable {
+            override fun run() {
+                var callback: ((Result<Unit>) -> Unit)? = null
+                synchronized(lock) {
+                    if (pendingLayoutTimeout !== this) return
+                    if (pendingLayoutListener == null) return
+                    if (released.get() || activeStartGeneration != token || stateValue != RecorderState.Preparing) {
+                        clearPendingLayoutWaitLocked()
+                        pendingStartCallback = null
+                        return
+                    }
+                    destination.destroySecrets()
+                    // Take callback first, clear wait, then revert Preparing → Idle/Stopped
+                    // before the failure is delivered so callers can read a stable state
+                    // and retry start immediately.
+                    callback = pendingStartCallback
+                    pendingStartCallback = null
+                    clearPendingLayoutWaitLocked()
+                    abandonStartPrepare(token)
+                }
+                val toNotify = callback ?: return
+                val failure = Result.failure<Unit>(
+                    RecorderError.WriteFailed("Timed out waiting for initial layout"),
+                )
+                mainHandler.post { toNotify.invoke(failure) }
+            }
+        }
+        pendingLayoutTimeout = timeout
+        mainHandler.postDelayed(timeout, initialLayoutWaitTimeoutMs.coerceAtLeast(1L))
+    }
+
+    private fun clearPendingLayoutWaitLocked() {
+        val timeout = pendingLayoutTimeout
+        pendingLayoutTimeout = null
+        if (timeout != null) {
+            mainHandler.removeCallbacks(timeout)
+        }
+        val listener = pendingLayoutListener
+        val decor = pendingLayoutDecor
+        pendingLayoutListener = null
+        pendingLayoutDecor = null
+        if (listener != null && decor != null) {
+            try {
+                val observer = decor.viewTreeObserver
+                if (observer.isAlive) {
+                    observer.removeOnPreDrawListener(listener)
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed to remove pending layout listener", error)
+            }
+        }
+    }
+
+    /** Clears layout wait and optionally delivers [result] to the pending start callback. */
+    private fun cancelPendingLayoutWaitLocked(result: Result<Unit>?) {
+        clearPendingLayoutWaitLocked()
+        val callback = pendingStartCallback
+        pendingStartCallback = null
+        if (result != null) {
+            callback?.invoke(result)
+        }
+    }
+
     /** Must be called with [lock] held. */
     private fun beginRecordingSafelyLocked(destination: RecordingDestination, token: Long): Result<Unit> {
         return try {
-            val result = beginRecordingAfterPrepared(destination, token)
+            val result = beginRecordingWithViewport(destination, token)
             if (result.isFailure) {
                 // Always wipe secrets that were not successfully retained by a live session.
                 // destroy() is idempotent if cleanupSession also runs.
@@ -353,6 +508,9 @@ internal class DefaultReplayRecorder(
     }
 
     private fun emergencyTeardownLocked() {
+        cancelPendingLayoutWaitLocked(
+            Result.failure(RecorderError.InvalidState(stateValue, "start")),
+        )
         startPrepareInFlight.set(false)
         activeStartGeneration = 0L
         limitMonitor?.cancel()
@@ -400,7 +558,7 @@ internal class DefaultReplayRecorder(
         return requireUsableSpace(storageProbe, directory, requiredAtStart).map { }
     }
 
-    private fun beginRecordingAfterPrepared(destination: RecordingDestination, token: Long): Result<Unit> {
+    private fun beginRecordingWithViewport(destination: RecordingDestination, token: Long): Result<Unit> {
         if (released.get()) {
             abandonStartPrepare(token)
             return Result.failure(RecorderError.InvalidState(stateValue, "start"))
@@ -419,6 +577,11 @@ internal class DefaultReplayRecorder(
                 abandonStartPrepare(token)
                 return Result.failure(RecorderError.NoActivity())
             }
+        val decorView = window.decorView
+        if (decorView.width <= 0 || decorView.height <= 0) {
+            abandonStartPrepare(token)
+            return Result.failure(RecorderError.WriteFailed("Activity decorView has no layout size"))
+        }
 
         val jsonBudget = destination.jsonBudgetMaxFileBytes(config.maxFileBytes)
         if (jsonBudget <= config.finalizationHeadroomBytes) {
@@ -445,7 +608,7 @@ internal class DefaultReplayRecorder(
             capacity = config.queueCapacity,
             onSizeChanged = { metrics.noteQueueSize(it) },
         )
-        val header = buildHeader(activity)
+        val header = buildHeader(activity, decorView)
         val scratchOutput = segmentScratchOutput(destination)
         val sink = FileReplaySink(
             output = scratchOutput,
@@ -988,18 +1151,22 @@ internal class DefaultReplayRecorder(
         return (deltaNanos / 1_000_000L).coerceAtLeast(0L).coerceAtMost(config.maxDurationMs)
     }
 
-    private fun buildHeader(activity: Activity): ReplayHeader {
+    private fun buildHeader(
+        activity: Activity,
+        decorView: View,
+    ): ReplayHeader {
         val metrics = activity.resources.displayMetrics
-        val orientation = when (activity.resources.configuration.orientation) {
-            Configuration.ORIENTATION_LANDSCAPE -> "landscape"
-            else -> "portrait"
-        }
         return ReplayHeader(
             createdAtMs = System.currentTimeMillis().coerceAtLeast(0L),
-            screenWidthPx = metrics.widthPixels.coerceAtLeast(1),
-            screenHeightPx = metrics.heightPixels.coerceAtLeast(1),
-            density = metrics.density.toDouble().let { if (it.isFinite() && it > 0) it else 1.0 },
-            orientation = orientation,
+            screenWidthPx = decorView.width.coerceAtLeast(1),
+            screenHeightPx = decorView.height.coerceAtLeast(1),
+            density = metrics.density.toDouble()
+                .takeIf { it.isFinite() && it > 0.0 } ?: 1.0,
+            orientation = if (decorView.width >= decorView.height) {
+                "landscape"
+            } else {
+                "portrait"
+            },
             recorderVersion = config.recorderVersion,
         )
     }
@@ -1044,5 +1211,6 @@ internal class DefaultReplayRecorder(
 
     companion object {
         private const val TAG = "ReplayRecorder"
+        internal const val INITIAL_LAYOUT_WAIT_TIMEOUT_MS = 30_000L
     }
 }

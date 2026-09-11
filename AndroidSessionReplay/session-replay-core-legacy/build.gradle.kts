@@ -42,3 +42,4 @@ dependencies {
 
 apply(from = rootProject.file("gradle/session-replay-publishing.gradle.kts"))
 apply(from = rootProject.file("gradle/session-replay-dokka.gradle.kts"))
+apply(from = rootProject.file("gradle/session-replay-runtime-capability.gradle.kts"))

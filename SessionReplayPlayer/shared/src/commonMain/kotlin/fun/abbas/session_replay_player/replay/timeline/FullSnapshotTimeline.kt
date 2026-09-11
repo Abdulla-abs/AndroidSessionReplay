@@ -75,18 +75,24 @@ class FullSnapshotTimeline private constructor(
         val screenshotId = index.screenshotAt(positionMs)?.frame?.resourceId
         val visibleEvents = eventsUpTo(positionMs)
         val screenshotOnly = index.isScreenshotOnlyAt(positionMs)
+        val skippedInvalid = index.skippedInvalidFullAt(positionMs)
+        val skippedMessage = skippedInvalid?.let { skipped ->
+            "Skipped invalid zero-sized snapshot @ ${formatReplayClock(skipped.frame.timestampMs)}"
+        }
 
-        var cursor: SnapshotIndex.IndexedFull = index.lastFullSnapshotAt(positionMs)
+        var cursor: SnapshotIndex.IndexedFull = index.lastRenderableFullSnapshotAt(positionMs)
             ?: return Result.success(
                 resultOf(
                     state = ReplayState.empty(positionMs).copy(
                         visibleEvents = visibleEvents,
                         screenshotResourceId = screenshotId,
+                        screenId = skippedInvalid?.frame?.screenId,
                     ),
                     recoveryWarning = null,
                     activeFullSnapshotTimestampMs = null,
                     structureRevisionMs = null,
                     screenshotOnlyAtPosition = screenshotOnly,
+                    skippedInvalidSnapshotMessage = skippedMessage,
                 ),
             )
 
@@ -123,6 +129,7 @@ class FullSnapshotTimeline private constructor(
                 )
                 val baseState = working.toReplayState(positionMs, visibleEvents, screenshotId, cursor.frame.windows)
                 val sceneState = applyWindowDiffs(baseState, windowDiffs)
+                    .withSkippedScreenId(skippedInvalid)
                 return Result.success(
                     resultOf(
                         state = sceneState,
@@ -130,11 +137,12 @@ class FullSnapshotTimeline private constructor(
                         activeFullSnapshotTimestampMs = cursor.frame.timestampMs,
                         structureRevisionMs = structureRevision,
                         screenshotOnlyAtPosition = screenshotOnly,
+                        skippedInvalidSnapshotMessage = skippedMessage,
                     ),
                 )
             }
 
-            val next = index.nextFullSnapshotAfter(failed.frameIndex)
+            val next = index.nextRenderableFullSnapshotAfter(failed.frameIndex)
             // Never jump to a Full Snapshot that is still in the future relative to positionMs.
             if (next != null && next.frame.timestampMs <= positionMs) {
                 recoveryWarning = DiffRecoveryWarning(
@@ -157,11 +165,13 @@ class FullSnapshotTimeline private constructor(
             val structureRevision = lastGoodDiffTimestampMs ?: cursor.frame.timestampMs
             return Result.success(
                 resultOf(
-                    state = working.toReplayState(positionMs, visibleEvents, screenshotId),
+                    state = working.toReplayState(positionMs, visibleEvents, screenshotId)
+                        .withSkippedScreenId(skippedInvalid),
                     recoveryWarning = recoveryWarning,
                     activeFullSnapshotTimestampMs = cursor.frame.timestampMs,
                     structureRevisionMs = structureRevision,
                     screenshotOnlyAtPosition = screenshotOnly,
+                    skippedInvalidSnapshotMessage = skippedMessage,
                 ),
             )
         }
@@ -305,8 +315,12 @@ class FullSnapshotTimeline private constructor(
         activeFullSnapshotTimestampMs: Long?,
         structureRevisionMs: Long?,
         screenshotOnlyAtPosition: Boolean,
+        skippedInvalidSnapshotMessage: String? = null,
     ): ReplayResolveResult = ReplayResolveResult(
-        state = state,
+        state = state.withLegacyViewportFallback(
+            headerWidth = document.header.screenWidthPx,
+            headerHeight = document.header.screenHeightPx,
+        ),
         recoveryWarning = recoveryWarning,
         activeFullSnapshotTimestampMs = activeFullSnapshotTimestampMs,
         structureRevisionMs = structureRevisionMs,
@@ -316,6 +330,7 @@ class FullSnapshotTimeline private constructor(
             structureRevisionMs = structureRevisionMs,
             screenshotOnlyAtPosition = screenshotOnlyAtPosition,
         ),
+        skippedInvalidSnapshotMessage = skippedInvalidSnapshotMessage,
     )
 
     /**
@@ -346,4 +361,47 @@ class FullSnapshotTimeline private constructor(
             return Result.success(FullSnapshotTimeline(document))
         }
     }
+}
+
+/**
+ * When a newer Full is skipped as non-renderable (typical 0×0 decor during Activity
+ * switch), keep the previous visual tree but adopt that skipped frame's [screenId]
+ * so the player still reports the navigated-to screen.
+ */
+internal fun ReplayState.withSkippedScreenId(
+    skipped: SnapshotIndex.IndexedFull?,
+): ReplayState {
+    val nextScreenId = skipped?.frame?.screenId ?: return this
+    return if (screenId == nextScreenId) this else copy(screenId = nextScreenId)
+}
+
+/**
+ * For single-window v1 files whose header used displayMetrics while the decor root
+ * was a different size, map using the root bounds instead of the header.
+ */
+internal fun ReplayState.withLegacyViewportFallback(
+    headerWidth: Int,
+    headerHeight: Int,
+): ReplayState {
+    if (windows.isNotEmpty()) return this
+    if (rootIds.size != 1) return this
+    val root = nodes[rootIds.single()] ?: return this
+    if (root.left != 0.0 || root.top != 0.0) return this
+    val width = (root.right - root.left).toInt()
+    val height = (root.bottom - root.top).toInt()
+    if (width <= 0 || height <= 0) return this
+    if (width == headerWidth && height == headerHeight) return this
+    return copy(renderViewportWidth = width, renderViewportHeight = height)
+}
+
+internal fun formatReplayClock(timestampMs: Long): String {
+    val clamped = timestampMs.coerceAtLeast(0L)
+    val totalSeconds = clamped / 1_000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    val millis = clamped % 1_000L
+    val mm = minutes.toString().padStart(2, '0')
+    val ss = seconds.toString().padStart(2, '0')
+    val mmm = millis.toString().padStart(3, '0')
+    return "$mm:$ss.$mmm"
 }

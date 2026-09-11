@@ -104,7 +104,12 @@ class ReplayPlayerViewModel(
             PlayerAction.ToggleStructuredOverlay -> _state.update {
                 it.copy(showStructuredOverlay = !it.showStructuredOverlay)
             }
-            PlayerAction.DismissRecoveryWarning -> _state.update { it.copy(recoveryWarning = null) }
+            PlayerAction.ToggleAppBackgroundColor -> _state.update {
+                it.copy(useAppBackgroundColor = !it.useAppBackgroundColor)
+            }
+            PlayerAction.DismissRecoveryWarning -> _state.update {
+                it.copy(recoveryWarning = null, skippedInvalidSnapshotMessage = null)
+            }
             is PlayerAction.SelectNode -> _state.update { it.copy(selectedNode = action.node) }
             is PlayerAction.SelectAtSource -> selectAtSource(action.x, action.y)
             PlayerAction.CopyCurrentFrameJson -> copyCurrentFrameJson()
@@ -152,6 +157,7 @@ class ReplayPlayerViewModel(
                 unreachableNodeRefs = emptyList(),
                 resourceStates = emptyMap(),
                 recoveryWarning = null,
+                skippedInvalidSnapshotMessage = null,
                 timelineMarkers = emptyList(),
                 nodeAppearances = emptyMap(),
             )
@@ -207,6 +213,7 @@ class ReplayPlayerViewModel(
                 showEvents = it.showEvents,
                 showScreenshotBase = it.showScreenshotBase,
                 showStructuredOverlay = it.showStructuredOverlay,
+                useAppBackgroundColor = it.useAppBackgroundColor,
             )
         }
         loadJob = viewModelScope.launch {
@@ -257,6 +264,7 @@ class ReplayPlayerViewModel(
                         unreachableNodeRefs = resolved?.state?.unreachableNodeRefs().orEmpty(),
                         resourceStates = emptyMap(),
                         recoveryWarning = resolved?.recoveryWarning,
+                        skippedInvalidSnapshotMessage = resolved?.skippedInvalidSnapshotMessage,
                     )
                 }
                 ensureResourcesFor(resolved?.state)
@@ -287,6 +295,7 @@ class ReplayPlayerViewModel(
                         unreachableNodeRefs = emptyList(),
                         resourceStates = emptyMap(),
                         recoveryWarning = null,
+                        skippedInvalidSnapshotMessage = null,
                     )
                 }
             },
@@ -422,6 +431,7 @@ class ReplayPlayerViewModel(
                     emptyList()
                 },
                 recoveryWarning = resolved?.recoveryWarning ?: it.recoveryWarning,
+                skippedInvalidSnapshotMessage = resolved?.skippedInvalidSnapshotMessage,
             )
         }
         ensureResourcesFor(replayState)

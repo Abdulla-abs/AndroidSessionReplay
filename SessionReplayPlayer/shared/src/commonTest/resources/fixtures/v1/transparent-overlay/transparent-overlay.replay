@@ -1,0 +1,88 @@
+{
+  "format": "android-session-replay",
+  "version": 1,
+  "header": {
+    "createdAtMs": 1710000000000,
+    "screenWidthPx": 1920,
+    "screenHeightPx": 1080,
+    "density": 1.0,
+    "orientation": "landscape",
+    "recorderVersion": "0.1.0-test"
+  },
+  "frames": [
+    {
+      "type": "full",
+      "timestampMs": 0,
+      "screenId": "hall",
+      "nodes": [
+        {
+          "id": 1,
+          "parentId": null,
+          "type": "container",
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "backgroundColorArgb": 4278190080,
+          "text": null,
+          "children": [2, 4]
+        },
+        {
+          "id": 2,
+          "parentId": 1,
+          "type": "container",
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "text": null,
+          "children": [3]
+        },
+        {
+          "id": 3,
+          "parentId": 2,
+          "type": "button",
+          "left": 100,
+          "top": 300,
+          "right": 400,
+          "bottom": 500,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "text": "Play",
+          "children": []
+        },
+        {
+          "id": 4,
+          "parentId": 1,
+          "type": "container",
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "text": null,
+          "children": [5]
+        },
+        {
+          "id": 5,
+          "parentId": 4,
+          "type": "text",
+          "left": 1600,
+          "top": 40,
+          "right": 1880,
+          "bottom": 100,
+          "visibility": "visible",
+          "alpha": 1.0,
+          "text": "Tip",
+          "children": []
+        }
+      ]
+    }
+  ],
+  "events": []
+}

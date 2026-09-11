@@ -2,7 +2,7 @@ package `fun`.abbas.replay.recorder.api
 
 import android.util.Log
 import android.view.View
-import `fun`.abbas.replay.recorder.R
+import `fun`.abbas.replay.recorder.apibase.R
 
 /**
  * Public privacy controls for traditional Android Views.

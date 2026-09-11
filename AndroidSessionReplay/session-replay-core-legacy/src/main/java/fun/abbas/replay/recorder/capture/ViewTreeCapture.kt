@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.capture
 
+import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.view.ViewGroup
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
@@ -50,6 +51,11 @@ class ViewTreeCapture(
         val top = location[1].toDouble()
         val right = left + view.width
         val bottom = top + view.height
+        val backgroundColorArgb = if (isAppearanceProtected(resolved)) {
+            null
+        } else {
+            view.backgroundColorArgbOrNull()
+        }
 
         if (!content.traverseChildren) {
             nodes += ReplayNode(
@@ -65,6 +71,7 @@ class ViewTreeCapture(
                 text = null,
                 children = emptyList(),
                 resourceId = null,
+                backgroundColorArgb = null,
             )
             return
         }
@@ -89,6 +96,7 @@ class ViewTreeCapture(
             text = content.text,
             children = childIds,
             resourceId = content.resourceId,
+            backgroundColorArgb = backgroundColorArgb,
         )
 
         if (view is ViewGroup) {
@@ -112,7 +120,20 @@ class ViewTreeCapture(
         View.GONE -> "gone"
         else -> "visible"
     }
+
+    /** Block / Mask / password nodes must not leak source appearance attributes. */
+    private fun isAppearanceProtected(resolved: ResolvedPrivacy): Boolean =
+        resolved.mode == ReplayPrivacyMode.Block ||
+            resolved.mode == ReplayPrivacyMode.Mask ||
+            resolved.isPassword
 }
+
+/** Only solid [ColorDrawable] backgrounds are recorded; gradients / ripples stay null. */
+private fun View.backgroundColorArgbOrNull(): Long? =
+    (background as? ColorDrawable)
+        ?.color
+        ?.toLong()
+        ?.and(0xFFFF_FFFFL)
 
 data class CapturedTree(
     val screenId: String?,

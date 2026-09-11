@@ -75,10 +75,12 @@ fun ReplayCanvas(
 
         val viewportW = constraints.maxWidth.toFloat()
         val viewportH = constraints.maxHeight.toFloat()
-        val mapper = remember(ready.screenWidthPx, ready.screenHeightPx, viewportW, viewportH) {
+        val sourceWidth = replayState.renderViewportWidth ?: ready.screenWidthPx
+        val sourceHeight = replayState.renderViewportHeight ?: ready.screenHeightPx
+        val mapper = remember(sourceWidth, sourceHeight, viewportW, viewportH) {
             ReplayCoordinateMapper(
-                sourceWidth = ready.screenWidthPx.toFloat(),
-                sourceHeight = ready.screenHeightPx.toFloat(),
+                sourceWidth = sourceWidth.toFloat(),
+                sourceHeight = sourceHeight.toFloat(),
                 viewportWidth = viewportW,
                 viewportHeight = viewportH,
             )
@@ -105,7 +107,7 @@ fun ReplayCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(mapper, ready.screenWidthPx, ready.screenHeightPx) {
+                .pointerInput(mapper, sourceWidth, sourceHeight) {
                     detectTapGestures { offset ->
                         val source = mapper.sourcePosition(offset)
                         onSelectAtSource(source.x, source.y)
@@ -113,7 +115,7 @@ fun ReplayCanvas(
                 },
         ) {
             drawRect(
-                color = Color(0xFFF5F5F5),
+                color = Color.White,
                 topLeft = Offset(mapper.offsetX, mapper.offsetY),
                 size = Size(mapper.contentWidth, mapper.contentHeight),
             )
@@ -149,6 +151,7 @@ fun ReplayCanvas(
                         replayState = replayState,
                         mapper = mapper,
                         showBounds = state.showBounds,
+                        useAppBackgroundColor = state.useAppBackgroundColor,
                         selectedNode = state.selectedNode,
                         textMeasurer = textMeasurer,
                         imageBitmaps = imageBitmaps,
@@ -168,6 +171,7 @@ fun ReplayCanvas(
                             ),
                             mapper = mapper,
                             showBounds = state.showBounds,
+                            useAppBackgroundColor = state.useAppBackgroundColor,
                             selectedNode = state.selectedNode?.takeIf { it.windowId == window.id },
                             windowId = window.id,
                             textMeasurer = textMeasurer,
@@ -182,6 +186,7 @@ fun ReplayCanvas(
                         replayState = replayState,
                         mapper = mapper,
                         showBounds = state.showBounds,
+                        useAppBackgroundColor = state.useAppBackgroundColor,
                         selectedNode = state.selectedNode,
                         textMeasurer = textMeasurer,
                         imageBitmaps = emptyMap(),
@@ -201,6 +206,7 @@ fun ReplayCanvas(
                             ),
                             mapper = mapper,
                             showBounds = state.showBounds,
+                            useAppBackgroundColor = state.useAppBackgroundColor,
                             selectedNode = state.selectedNode?.takeIf { it.windowId == window.id },
                             windowId = window.id,
                             textMeasurer = textMeasurer,
@@ -234,6 +240,7 @@ private fun DrawScope.drawNodeTree(
     replayState: ReplayState,
     mapper: ReplayCoordinateMapper,
     showBounds: Boolean,
+    useAppBackgroundColor: Boolean,
     selectedNode: ReplayNodeRef?,
     textMeasurer: TextMeasurer,
     imageBitmaps: Map<String, androidx.compose.ui.graphics.ImageBitmap?>,
@@ -271,20 +278,17 @@ private fun DrawScope.drawNodeTree(
 
         clipRect(left = left, top = top, right = right, bottom = bottom) {
             if (!boundsOnly) {
+                node.backgroundColorArgb?.takeIf { useAppBackgroundColor }?.let { argb ->
+                    val color = Color(argb.toInt())
+                    drawRect(
+                        color = color.copy(alpha = color.alpha * effectiveAlpha),
+                        topLeft = Offset(rect.left, rect.top),
+                        size = Size(rect.width, rect.height),
+                    )
+                }
                 when (node.type.lowercase()) {
-                    "container" -> {
-                        drawRect(
-                            color = Color(0xFFE8E8E8).copy(alpha = effectiveAlpha),
-                            topLeft = Offset(rect.left, rect.top),
-                            size = Size(rect.width, rect.height),
-                        )
-                        drawRect(
-                            color = Color(0xFFBDBDBD).copy(alpha = effectiveAlpha),
-                            topLeft = Offset(rect.left, rect.top),
-                            size = Size(rect.width, rect.height),
-                            style = Stroke(width = 1f),
-                        )
-                    }
+                    // Structural hosts: recurse only; optional backgroundColorArgb above.
+                    "container", "recyclerView", "view" -> Unit
                     "button" -> {
                         drawRect(
                             color = Color(0xFF90CAF9).copy(alpha = effectiveAlpha),
@@ -306,6 +310,27 @@ private fun DrawScope.drawNodeTree(
                                 label,
                                 rect,
                                 Color.Black.copy(alpha = effectiveAlpha),
+                                textMeasurer,
+                            )
+                        }
+                    }
+                    "editText" -> {
+                        drawRect(
+                            color = Color(0xFFE3F2FD).copy(alpha = effectiveAlpha * 0.55f),
+                            topLeft = Offset(rect.left, rect.top),
+                            size = Size(rect.width, rect.height),
+                        )
+                        drawRect(
+                            color = Color(0xFF90CAF9).copy(alpha = effectiveAlpha),
+                            topLeft = Offset(rect.left, rect.top),
+                            size = Size(rect.width, rect.height),
+                            style = Stroke(width = 1f),
+                        )
+                        node.text?.let { label ->
+                            drawNodeText(
+                                label,
+                                rect,
+                                Color(0xFF1565C0).copy(alpha = effectiveAlpha),
                                 textMeasurer,
                             )
                         }
@@ -349,19 +374,7 @@ private fun DrawScope.drawNodeTree(
                     "blocked" -> {
                         drawBlockedPlaceholder(rect, effectiveAlpha, textMeasurer)
                     }
-                    else -> {
-                        drawRect(
-                            color = Color(0x66FF9800).copy(alpha = effectiveAlpha * 0.4f),
-                            topLeft = Offset(rect.left, rect.top),
-                            size = Size(rect.width, rect.height),
-                        )
-                        drawNodeText(
-                            node.type,
-                            rect,
-                            Color(0xFFE65100).copy(alpha = effectiveAlpha),
-                            textMeasurer,
-                        )
-                    }
+                    else -> Unit
                 }
             }
 

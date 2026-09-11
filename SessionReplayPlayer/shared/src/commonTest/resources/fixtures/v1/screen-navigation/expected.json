@@ -12,7 +12,7 @@
         },
         {
             "name": "detail",
-            "positionMs": 1046,
+            "positionMs": 1147,
             "requiredNodeTexts": [
                 "Screen: Detail"
             ],
@@ -21,7 +21,7 @@
         },
         {
             "name": "home-return",
-            "positionMs": 2290,
+            "positionMs": 3373,
             "requiredNodeTexts": [
                 "Screen: Home"
             ],

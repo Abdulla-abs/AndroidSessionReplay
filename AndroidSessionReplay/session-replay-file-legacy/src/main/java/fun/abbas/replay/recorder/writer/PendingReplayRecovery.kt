@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.writer
 
+import `fun`.abbas.replay.recorder.sink.StreamingV1JsonWriter
 import java.io.File
 
 /**
@@ -49,6 +50,15 @@ class PendingReplayRecovery(
             results += recoverPlaintextTemp(directory, temp)
         }
 
+        // FileReplaySink synchronizes recording data into this work directory before a
+        // normal close assembles it. A hard process death leaves it behind without a .tmp.
+        val segments = listed
+            .filter { it.isDirectory && it.name.startsWith(".") && it.name.endsWith(".segments") }
+            .sortedBy { it.name }
+        for (workDir in segments) {
+            results += recoverSegments(directory, workDir)
+        }
+
         val backups = files
             .filter { it.name.endsWith(REPLAY_BAK_SUFFIX) && !it.name.endsWith(REPLAY_PREVIOUS_BAK_SUFFIX) }
             .sortedBy { it.name }
@@ -67,6 +77,41 @@ class PendingReplayRecovery(
         }
 
         return results
+    }
+
+    private fun recoverSegments(directory: File, workDir: File): PendingReplayResult {
+        val baseName = workDir.name.removePrefix(".").removeSuffix(".segments")
+        if (baseName.isBlank() || baseName == workDir.name) {
+            return PendingReplayResult.Ignored(workDir, "name does not match hidden *.segments work dir")
+        }
+        val finalFile = File(directory, "$baseName.replay")
+        val staged = File(directory, "${finalFile.name}.tmp")
+        if (finalFile.exists() && checker.check(finalFile).isSuccess) {
+            return PendingReplayResult.Ignored(workDir, "valid final file already exists", finalFile)
+        }
+        val assembled = StreamingV1JsonWriter(maxFileBytes).write(workDir, staged)
+        if (assembled.isFailure) {
+            return PendingReplayResult.Rejected(
+                workDir,
+                assembled.exceptionOrNull()?.message ?: "segment recovery failed",
+            )
+        }
+        val stagedCheck = checker.check(staged)
+        if (stagedCheck.isFailure) {
+            return PendingReplayResult.Rejected(
+                workDir,
+                stagedCheck.exceptionOrNull()?.message ?: "recovered segments failed integrity check",
+            )
+        }
+        return atomicPromote(staged, finalFile) { promoted ->
+            val recheck = checker.check(promoted)
+            if (recheck.isFailure) {
+                PendingReplayResult.Rejected(workDir, "recovered segment file failed revalidation", promoted)
+            } else {
+                workDir.deleteRecursively()
+                PendingReplayResult.Recovered(promoted, recheck.getOrThrow())
+            }
+        }
     }
 
     private fun recoverPlaintextTemp(directory: File, temp: File): PendingReplayResult {

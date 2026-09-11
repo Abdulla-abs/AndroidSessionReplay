@@ -1,0 +1,17 @@
+{
+    "fixtureId": "v1/transparent-overlay",
+    "format": "android-session-replay",
+    "version": 1,
+    "producer": {
+        "project": "SessionReplayPlayer",
+        "recorderVersion": "0.1.0-test",
+        "scenario": "transparent-overlay"
+    },
+    "replayFile": "transparent-overlay.replay",
+    "requirements": {
+        "minimumFullSnapshots": 1,
+        "minimumDiffFrames": 0,
+        "requiredEvents": [],
+        "timestampsNonDecreasing": true
+    }
+}

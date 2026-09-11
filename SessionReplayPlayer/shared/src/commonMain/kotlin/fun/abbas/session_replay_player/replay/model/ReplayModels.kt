@@ -224,6 +224,8 @@ data class ReplayNode(
     val text: String? = null,
     val children: List<Long> = emptyList(),
     val resourceId: String? = null,
+    /** Optional solid ARGB fill captured by the recorder; null means transparent / unknown. */
+    val backgroundColorArgb: Long? = null,
 )
 
 @Serializable
@@ -267,6 +269,13 @@ data class ReplayState(
     val visibleEvents: List<ReplayEvent>,
     val screenshotResourceId: String? = null,
     val windows: List<ReplayWindowSnapshot> = emptyList(),
+    /**
+     * When set, the canvas should map coordinates with this size instead of the
+     * document header (legacy files whose header used displayMetrics while the
+     * decor root was a different size).
+     */
+    val renderViewportWidth: Int? = null,
+    val renderViewportHeight: Int? = null,
 ) {
     companion object {
         fun empty(positionMs: Long): ReplayState = ReplayState(
@@ -324,6 +333,12 @@ data class ReplayResolveResult(
      * Priority: Recovery → Screenshot-only → Diff → Full → None.
      */
     val frameKind: ReplayFrameKind = ReplayFrameKind.None,
+    /**
+     * Non-blocking note when a historical zero-sized Full Snapshot was skipped
+     * in favor of the previous renderable Full (e.g. "Skipped invalid zero-sized snapshot @ 00:40.204").
+     * [ReplayState.screenId] still adopts the skipped frame's screenId when present.
+     */
+    val skippedInvalidSnapshotMessage: String? = null,
 )
 
 /**

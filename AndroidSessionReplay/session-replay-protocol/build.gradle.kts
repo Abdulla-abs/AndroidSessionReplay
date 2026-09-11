@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.github.abdulla-abs"
-version = "0.1.3"
+version = "0.2.0"
 
 // This module is included from both AndroidSessionReplay and SessionReplayPlayer
 // via the same projectDir. Isolate build outputs so the two Gradle hosts do not

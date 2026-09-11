@@ -51,6 +51,8 @@ data class ReplayNode(
     val text: String? = null,
     val children: List<Long> = emptyList(),
     val resourceId: String? = null,
+    /** Optional solid ARGB fill; null for gradients / drawables / unknown. */
+    val backgroundColorArgb: Long? = null,
 )
 
 @Serializable

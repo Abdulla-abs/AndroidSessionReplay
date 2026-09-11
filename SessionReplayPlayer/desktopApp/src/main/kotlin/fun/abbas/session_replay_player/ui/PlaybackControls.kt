@@ -1,8 +1,10 @@
 package `fun`.abbas.session_replay_player.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -44,133 +46,168 @@ fun PlaybackControls(
     onToggleEvents: () -> Unit,
     onToggleScreenshotBase: () -> Unit = {},
     onToggleStructuredOverlay: () -> Unit = {},
+    onToggleAppBackgroundColor: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var speedMenuOpen by remember { mutableStateOf(false) }
     val ready = state.isReady
 
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Button(
-            onClick = onOpen,
-            modifier = Modifier.testTag(PlayerUiTags.OPEN),
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Open")
-        }
-
-        OutlinedButton(
-            onClick = onPreviousFrame,
-            enabled = ready && state.canGoPreviousFrame,
-            modifier = Modifier.testTag(PlayerUiTags.PREV_FRAME),
-        ) {
-            Text("◀ Frame")
-        }
-
-        if (state.isPlaying) {
             Button(
-                onClick = onPause,
-                enabled = ready,
-                modifier = Modifier.testTag(PlayerUiTags.PAUSE),
-            ) { Text("Pause") }
-        } else {
-            Button(
-                onClick = onPlay,
-                enabled = ready,
-                modifier = Modifier.testTag(PlayerUiTags.PLAY),
+                onClick = onOpen,
+                modifier = Modifier.testTag(PlayerUiTags.OPEN),
             ) {
-                Text(if (state.isCompleted) "Replay" else "Play")
+                Text("Open")
             }
-        }
 
-        OutlinedButton(
-            onClick = onNextFrame,
-            enabled = ready && state.canGoNextFrame,
-            modifier = Modifier.testTag(PlayerUiTags.NEXT_FRAME),
-        ) {
-            Text("Frame ▶")
-        }
-
-        OutlinedButton(
-            onClick = onStop,
-            enabled = ready,
-            modifier = Modifier.testTag(PlayerUiTags.STOP),
-        ) {
-            Text("Stop")
-        }
-
-        Box {
-            TextButton(onClick = { speedMenuOpen = true }, enabled = ready, modifier = Modifier.testTag(PlayerUiTags.SPEED)) {
-                Text("${formatSpeed(state.speed)} ▾")
+            OutlinedButton(
+                onClick = onPreviousFrame,
+                enabled = ready && state.canGoPreviousFrame,
+                modifier = Modifier.testTag(PlayerUiTags.PREV_FRAME),
+            ) {
+                Text("◀ Frame")
             }
-            DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
-                PlayerSettings.playbackSpeeds.forEach { speed ->
-                    DropdownMenuItem(text = { Text(formatSpeed(speed)) }, onClick = { onSpeed(speed); speedMenuOpen = false }, modifier = Modifier.testTag(PlayerUiTags.speedOption(speed)))
+
+            if (state.isPlaying) {
+                Button(
+                    onClick = onPause,
+                    enabled = ready,
+                    modifier = Modifier.testTag(PlayerUiTags.PAUSE),
+                ) { Text("Pause") }
+            } else {
+                Button(
+                    onClick = onPlay,
+                    enabled = ready,
+                    modifier = Modifier.testTag(PlayerUiTags.PLAY),
+                ) {
+                    Text(if (state.isCompleted) "Replay" else "Play")
                 }
             }
+
+            OutlinedButton(
+                onClick = onNextFrame,
+                enabled = ready && state.canGoNextFrame,
+                modifier = Modifier.testTag(PlayerUiTags.NEXT_FRAME),
+            ) {
+                Text("Frame ▶")
+            }
+
+            OutlinedButton(
+                onClick = onStop,
+                enabled = ready,
+                modifier = Modifier.testTag(PlayerUiTags.STOP),
+            ) {
+                Text("Stop")
+            }
+
+            Box {
+                TextButton(
+                    onClick = { speedMenuOpen = true },
+                    enabled = ready,
+                    modifier = Modifier.testTag(PlayerUiTags.SPEED),
+                ) {
+                    Text("${formatSpeed(state.speed)} ▾")
+                }
+                DropdownMenu(
+                    expanded = speedMenuOpen,
+                    onDismissRequest = { speedMenuOpen = false },
+                ) {
+                    PlayerSettings.playbackSpeeds.forEach { speed ->
+                        DropdownMenuItem(
+                            text = { Text(formatSpeed(speed)) },
+                            onClick = {
+                                onSpeed(speed)
+                                speedMenuOpen = false
+                            },
+                            modifier = Modifier.testTag(PlayerUiTags.speedOption(speed)),
+                        )
+                    }
+                }
+            }
+
+            FrameStatusLabel(state = state)
         }
 
-        FrameStatusLabel(state = state)
-
-        FilterChip(
-            selected = state.showEvents,
-            onClick = onToggleEvents,
-            label = { Text("Events") },
-            enabled = ready,
-        )
-        FilterChip(
-            selected = state.showScreenshotBase,
-            onClick = onToggleScreenshotBase,
-            label = { Text("Screenshot") },
-            enabled = ready,
-        )
-        FilterChip(
-            selected = state.showStructuredOverlay,
-            onClick = onToggleStructuredOverlay,
-            label = { Text("Nodes") },
-            enabled = ready,
-        )
-        FilterChip(
-            selected = state.showBounds,
-            onClick = onToggleBounds,
-            label = { Text("Bounds") },
-            enabled = ready,
-        )
-
-        val readyState = state.loadState as? PlayerLoadState.Ready
-        val sourceName = readyState?.sourceName
-        if (sourceName != null) {
-            Text(
-                text = sourceName,
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .testTag(PlayerUiTags.SOURCE_NAME),
+        // Separate wrapping row so option chips (incl. App background) are not clipped.
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = state.showEvents,
+                onClick = onToggleEvents,
+                label = { Text("Events") },
+                enabled = ready,
             )
-        }
-        when (readyState?.protection) {
-            ReplayFileProtection.EncryptedAuthenticated -> {
+            FilterChip(
+                selected = state.showScreenshotBase,
+                onClick = onToggleScreenshotBase,
+                label = { Text("Screenshot") },
+                enabled = ready,
+            )
+            FilterChip(
+                selected = state.showStructuredOverlay,
+                onClick = onToggleStructuredOverlay,
+                label = { Text("Nodes") },
+                enabled = ready,
+            )
+            FilterChip(
+                selected = state.useAppBackgroundColor,
+                onClick = onToggleAppBackgroundColor,
+                label = { Text("App background") },
+                enabled = ready,
+                modifier = Modifier.testTag(PlayerUiTags.APP_BACKGROUND),
+            )
+            FilterChip(
+                selected = state.showBounds,
+                onClick = onToggleBounds,
+                label = { Text("Bounds") },
+                enabled = ready,
+            )
+
+            val readyState = state.loadState as? PlayerLoadState.Ready
+            val sourceName = readyState?.sourceName
+            if (sourceName != null) {
                 Text(
-                    text = "Encrypted / authenticated",
-                    color = Color(0xFF81C784),
+                    text = sourceName,
                     modifier = Modifier
                         .padding(start = 8.dp)
-                        .testTag(PlayerUiTags.PROTECTION_STATUS),
+                        .testTag(PlayerUiTags.SOURCE_NAME),
                 )
             }
-            ReplayFileProtection.Unencrypted -> {
-                if (sourceName != null) {
+            when (readyState?.protection) {
+                ReplayFileProtection.EncryptedAuthenticated -> {
                     Text(
-                        text = "Unencrypted replay",
-                        color = Color(0xFFFFB74D),
+                        text = "Encrypted / authenticated",
+                        color = Color(0xFF81C784),
                         modifier = Modifier
                             .padding(start = 8.dp)
                             .testTag(PlayerUiTags.PROTECTION_STATUS),
                     )
                 }
+                ReplayFileProtection.Unencrypted -> {
+                    if (sourceName != null) {
+                        Text(
+                            text = "Unencrypted replay",
+                            color = Color(0xFFFFB74D),
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .testTag(PlayerUiTags.PROTECTION_STATUS),
+                        )
+                    }
+                }
+                null -> Unit
             }
-            null -> Unit
         }
     }
 }
@@ -229,3 +266,4 @@ private fun formatSpeed(speed: Float): String =
     } else {
         "${speed}x"
     }
+

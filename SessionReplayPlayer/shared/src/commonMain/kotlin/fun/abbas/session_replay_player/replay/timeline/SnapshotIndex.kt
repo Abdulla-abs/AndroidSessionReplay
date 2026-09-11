@@ -39,6 +39,9 @@ class SnapshotIndex(
         (frame as? FullSnapshotFrame)?.let { IndexedFull(index, it) }
     }
 
+    /** Full Snapshots that have at least one renderable root (non-zero visible area). */
+    val renderableFullSnapshots: List<IndexedFull> = fullSnapshots.filter { it.frame.hasRenderableRoot() }
+
     val sceneSnapshots: List<IndexedScene> = frames.mapIndexedNotNull { index, frame ->
         (frame as? SceneSnapshotFrame)?.let { IndexedScene(index, it) }
     }
@@ -100,6 +103,29 @@ class SnapshotIndex(
         return if (index < 0) null else fullSnapshots[index]
     }
 
+    /**
+     * Latest Full Snapshot at or before [positionMs] that has a renderable root.
+     * Historical zero-sized Full frames fall back to the previous valid scene
+     * (while [skippedInvalidFullAt] still exposes the newer screenId for the player).
+     */
+    fun lastRenderableFullSnapshotAt(positionMs: Long): IndexedFull? {
+        val index = findLastIndex(renderableFullSnapshots, positionMs) { it.frame.timestampMs }
+        return if (index < 0) null else renderableFullSnapshots[index]
+    }
+
+    /**
+     * When [positionMs] lands on (or after) a non-renderable Full that is newer than the
+     * last renderable Full, returns that skipped frame so callers can adopt its screenId
+     * and surface a diagnostic banner.
+     */
+    fun skippedInvalidFullAt(positionMs: Long): IndexedFull? {
+        val lastAny = lastFullSnapshotAt(positionMs) ?: return null
+        if (lastAny.frame.hasRenderableRoot()) return null
+        val lastGood = lastRenderableFullSnapshotAt(positionMs)
+        if (lastGood != null && lastGood.frameIndex >= lastAny.frameIndex) return null
+        return lastAny
+    }
+
     fun lastSceneSnapshotAt(positionMs: Long): IndexedScene? {
         val index = findLastIndex(sceneSnapshots, positionMs) { it.frame.timestampMs }
         return if (index < 0) null else sceneSnapshots[index]
@@ -107,6 +133,9 @@ class SnapshotIndex(
 
     fun nextFullSnapshotAfter(frameIndex: Int): IndexedFull? =
         fullSnapshots.firstOrNull { it.frameIndex > frameIndex }
+
+    fun nextRenderableFullSnapshotAfter(frameIndex: Int): IndexedFull? =
+        renderableFullSnapshots.firstOrNull { it.frameIndex > frameIndex }
 
     /**
      * Diff frames after [fullFrameIndex] and before the next Full Snapshot,
@@ -209,5 +238,24 @@ class SnapshotIndex(
             }
         }
         return result
+    }
+}
+
+/**
+ * True when this Full should drive timeline resolution.
+ *
+ * Only historical "roots exist but none are drawable" frames (typical 0×0 decor)
+ * are treated as non-renderable. Empty `nodes` / multi-window scaffolding must
+ * remain valid so future protocol semantics and WindowDiff bases are preserved.
+ */
+internal fun FullSnapshotFrame.hasRenderableRoot(): Boolean {
+    if (windows.isNotEmpty() || windowId != null) return true
+    val roots = nodes.filter { it.parentId == null }
+    if (roots.isEmpty()) return true
+    return roots.any { node ->
+        node.visibility.equals("visible", ignoreCase = true) &&
+            node.right > node.left &&
+            node.bottom > node.top &&
+            node.alpha > 0.0
     }
 }

@@ -47,6 +47,9 @@ class WindowCaptureSession(
         true
     }
 
+    private fun hasRenderableDecor(): Boolean =
+        decorView.width > 0 && decorView.height > 0
+
     fun start() {
         decorView.viewTreeObserver.addOnPreDrawListener(preDrawListener)
         originalCallback = window.callback
@@ -61,7 +64,11 @@ class WindowCaptureSession(
                 }
             }
         }
-        captureFullSnapshot(critical = true)
+        // Only capture immediately when layout is complete; otherwise the first
+        // OnPreDraw with a non-zero decor size writes the critical Full Snapshot.
+        if (hasRenderableDecor()) {
+            captureFullSnapshot(critical = true)
+        }
     }
 
     fun stop() {
@@ -83,6 +90,7 @@ class WindowCaptureSession(
      */
     fun captureFullSnapshot(critical: Boolean): Boolean {
         if (!isRecording() && !critical) return true
+        if (!hasRenderableDecor()) return true // Never write an invalid 0×0 Full
         val timestampMs = elapsedMs()
         val tree = timedCapture()
         lastSignature = timedSignature()
@@ -98,7 +106,7 @@ class WindowCaptureSession(
     }
 
     private fun onPreDraw() {
-        if (!isRecording()) return
+        if (!isRecording() || !hasRenderableDecor()) return
         val preDrawStartNs = SystemClock.elapsedRealtimeNanos()
         try {
             val now = elapsedMs()
@@ -106,20 +114,22 @@ class WindowCaptureSession(
 
             val signature = timedSignature()
             val periodicDue = now - lastFullSnapshotMs >= fullSnapshotIntervalMs
-            val changed = lastSignature == null || signature != lastSignature
+            val firstRenderable = lastSignature == null
+            val changed = firstRenderable || signature != lastSignature
             if (!changed && !periodicDue) return
 
             lastSampleMs = now
             lastSignature = signature
             val tree = timedCapture()
-            if (periodicDue) {
+            val critical = periodicDue || firstRenderable
+            if (critical) {
                 lastFullSnapshotMs = now
             }
             offerTask(
                 RecorderTask.FullSnapshot(
                     timestampMs = now,
                     tree = tree,
-                    critical = periodicDue,
+                    critical = critical,
                 ),
             )
         } finally {

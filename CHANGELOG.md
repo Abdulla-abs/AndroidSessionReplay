@@ -13,7 +13,9 @@
   corrupt temp retention, backup recovery, and idempotent recovery.
 - Modern `session-replay-*` artifacts remain minSdk 24 and unchanged.
 
-## Unreleased
+## [0.2.0] — 2026-09-11
+
+这是一项功能版本：modern Recorder 默认写入多窗口 JSON Format v2；Player 保持读取 v1 与 v2 的兼容性。SDK 公共 ABI 已按 API 19 / API 24+ 运行时线拆分，接入方升级前请阅读模块架构说明。
 
 ### Changed
 

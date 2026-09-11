@@ -5,6 +5,7 @@ import `fun`.abbas.replay.recorder.crypto.EnvelopeError
 import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeIntegrityChecker
 import `fun`.abbas.replay.recorder.crypto.ReplayEnvelopeV1
 import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
+import `fun`.abbas.replay.recorder.sink.StreamingV1JsonWriter
 import java.io.File
 
 /**
@@ -45,15 +46,55 @@ class PendingReplayRecovery(
                     file.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)
             }
             .sortedBy { it.name }
-        if (temps.isEmpty()) return emptyList()
-
-        return temps.map { temp ->
+        val tempResults = temps.map { temp ->
             if (temp.name.endsWith(ReplayEnvelopeV1.ENC_TEMP_SUFFIX)) {
                 recoverEncrypted(directory, temp)
             } else if (temp.name.endsWith(".replay.pb.tmp")) {
                 recoverProto(directory, temp)
             } else {
                 recoverPlaintext(directory, temp)
+            }
+        }
+        // JSON recording is stored as synced segments until finalization. A hard process
+        // death leaves that work directory instead of a final .tmp file.
+        val segmentResults = listed
+            .filter { it.isDirectory && it.name.startsWith(".") && it.name.endsWith(".segments") }
+            .sortedBy { it.name }
+            .map { recoverSegments(directory, it) }
+        return tempResults + segmentResults
+    }
+
+    private fun recoverSegments(directory: File, workDir: File): PendingReplayResult {
+        val baseName = workDir.name.removePrefix(".").removeSuffix(".segments")
+        if (baseName.isBlank() || baseName == workDir.name) {
+            return PendingReplayResult.Ignored(workDir, "name does not match hidden *.segments work dir")
+        }
+        val finalFile = File(directory, "$baseName.replay")
+        val staged = File(directory, "${finalFile.name}.tmp")
+        if (finalFile.exists() && checker.check(finalFile).isSuccess) {
+            return PendingReplayResult.Ignored(workDir, "valid final file already exists", finalFile)
+        }
+        val assembled = StreamingV1JsonWriter(maxFileBytes).write(workDir, staged)
+        if (assembled.isFailure) {
+            return PendingReplayResult.Rejected(
+                workDir,
+                assembled.exceptionOrNull()?.message ?: "segment recovery failed",
+            )
+        }
+        val stagedCheck = checker.check(staged)
+        if (stagedCheck.isFailure) {
+            return PendingReplayResult.Rejected(
+                workDir,
+                stagedCheck.exceptionOrNull()?.message ?: "recovered segments failed integrity check",
+            )
+        }
+        return atomicPromote(staged, finalFile, replaceExisting = true) { promoted ->
+            val recheck = checker.check(promoted)
+            if (recheck.isFailure) {
+                PendingReplayResult.Rejected(workDir, "recovered segment file failed revalidation", promoted)
+            } else {
+                workDir.deleteRecursively()
+                PendingReplayResult.Recovered(promoted, recheck.getOrThrow())
             }
         }
     }

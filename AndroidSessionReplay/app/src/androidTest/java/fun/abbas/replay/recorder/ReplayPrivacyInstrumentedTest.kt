@@ -82,6 +82,7 @@ class ReplayPrivacyInstrumentedTest {
 
                 val blocked = FrameLayout(activity).apply {
                     layoutParams = ViewGroup.LayoutParams(1000, 300)
+                    setBackgroundColor(0xFFCC0000.toInt())
                 }
                 ReplayPrivacy.set(blocked, ReplayPrivacyMode.Block)
                 val blockedChild = TextView(activity).apply {
@@ -125,6 +126,7 @@ class ReplayPrivacyInstrumentedTest {
                 val blockedNode = tree.nodes.single { it.type == PrivacySanitizer.BLOCKED_TYPE }
                 assertNull(blockedNode.text)
                 assertNull(blockedNode.resourceId)
+                assertNull(blockedNode.backgroundColorArgb)
                 assertTrue(blockedNode.children.isEmpty())
                 assertTrue(blockedNode.right > blockedNode.left)
                 assertTrue(blockedNode.bottom > blockedNode.top)

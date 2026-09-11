@@ -232,6 +232,7 @@ fun ReplayPlayerContent(
                 onToggleEvents = { onAction(PlayerAction.ToggleEvents) },
                 onToggleScreenshotBase = { onAction(PlayerAction.ToggleScreenshotBase) },
                 onToggleStructuredOverlay = { onAction(PlayerAction.ToggleStructuredOverlay) },
+                onToggleAppBackgroundColor = { onAction(PlayerAction.ToggleAppBackgroundColor) },
             )
 
             when (val load = state.loadState) {
@@ -269,6 +270,20 @@ fun ReplayPlayerContent(
                         Text("Dismiss")
                     }
                 }
+            }
+
+            state.skippedInvalidSnapshotMessage?.let { message ->
+                Text(
+                    text = message,
+                    color = Color(0xFFFFCC80),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                        .background(Color(0x33FFC107))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag(PlayerUiTags.SKIPPED_INVALID_BANNER),
+                )
             }
 
             Row(
