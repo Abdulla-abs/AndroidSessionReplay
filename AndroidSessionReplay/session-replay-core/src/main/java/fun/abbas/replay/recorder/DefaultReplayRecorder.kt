@@ -36,6 +36,7 @@ import `fun`.abbas.replay.recorder.crypto.mapEnvelopeError
 import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.replay.recorder.capture.CapturedTree
 import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
+import `fun`.abbas.replay.recorder.api.ReplayImageMode
 import `fun`.abbas.replay.recorder.capture.image.ImageCaptureBudget
 import `fun`.abbas.replay.recorder.capture.image.ImageResourceWriter
 import `fun`.abbas.replay.recorder.capture.image.imageOnlyWindowDiff
@@ -787,7 +788,8 @@ internal class DefaultReplayRecorder(
             },
         )
         val capture = ViewTreeCapture(identityMap, privacyMask, composeRegistry).apply {
-            if (config.imageCaptureEnabled) imageBudget = ImageCaptureBudget()
+            imageObservationEnabled = config.effectiveImageMode != ReplayImageMode.OFF
+            if (config.effectiveImageMode == ReplayImageMode.CAPTURE) imageBudget = ImageCaptureBudget()
         }
         val metrics = RecordingPerformanceMetrics(queueCapacity = config.queueCapacity)
         val queue = RecordingTaskQueue(
@@ -1158,7 +1160,7 @@ internal class DefaultReplayRecorder(
         sink: RecordingReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
-        val imageWriter = if (config.imageCaptureEnabled) ImageResourceWriter(sink) else null
+        val imageWriter = if (config.effectiveImageMode == ReplayImageMode.CAPTURE) ImageResourceWriter(sink) else null
         var acceptedScene: List<ReplayWindowSnapshot>? = null
         val aggregator = SceneSnapshotAggregator(bucketMs = 16L) { timestampMs, windows, forceFull ->
             val diff = if (forceFull) null else acceptedScene?.let {
@@ -1217,6 +1219,24 @@ internal class DefaultReplayRecorder(
         metrics: RecordingPerformanceMetrics,
         imageWriter: ImageResourceWriter?,
     ) {
+        val observation = when (task) {
+            is RecorderTask.FullSnapshot -> task.tree to task.timestampMs
+            is RecorderTask.WindowAttached -> task.tree to task.timestampMs
+            else -> null
+        }
+        val observedTree = observation?.first
+        observedTree?.images?.changes?.forEach { change ->
+            applyTask(sink, aggregator, RecorderTask.Event(
+                type = "imageAppearanceChanged",
+                timestampMs = observation.second,
+                payload = JsonObject(mapOf(
+                    "windowId" to JsonPrimitive(observedTree.windowId ?: observedTree.screenId ?: "activity"),
+                    "nodeId" to JsonPrimitive(change.nodeId),
+                    "change" to JsonPrimitive(change.kind),
+                )),
+                critical = false,
+            ), metrics, imageWriter)
+        }
         when (task) {
             is RecorderTask.FullSnapshot -> {
                 val images = task.tree.images

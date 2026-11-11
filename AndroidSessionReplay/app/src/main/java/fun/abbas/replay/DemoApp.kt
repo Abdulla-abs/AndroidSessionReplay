@@ -7,6 +7,7 @@ import `fun`.abbas.replay.recorder.DemoReplayArtifacts
 import `fun`.abbas.replay.recorder.SessionReplayCoreBootstrap
 import `fun`.abbas.replay.recorder.api.ReplayEncoding
 import `fun`.abbas.replay.recorder.api.SessionReplay
+import `fun`.abbas.replay.recorder.api.ReplayImageMode
 import `fun`.abbas.replay.recorder.api.SessionReplayConfig
 import java.io.File
 
@@ -35,7 +36,7 @@ class DemoApp : Application() {
                 fullSnapshotIntervalMs = 1_000L,
                 outputDirectory = File(cacheDir, "replays").also { it.mkdirs() },
                 encoding = ReplayEncoding.PROTOBUF_V1,
-                imageCaptureEnabled = true,
+                imageMode = ReplayImageMode.CAPTURE,
             ),
         )
     }

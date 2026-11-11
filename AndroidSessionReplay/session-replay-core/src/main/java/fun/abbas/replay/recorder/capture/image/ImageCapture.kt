@@ -41,14 +41,17 @@ internal class ImageSample(
     }
 }
 
+internal data class ImageAppearanceChange(val nodeId: Long, val kind: String)
+
 internal data class CapturedImages(
     val references: Map<Long, ImageReference>,
     val sample: ImageSample?,
     val polling: Boolean,
+    val changes: List<ImageAppearanceChange> = emptyList(),
 )
 
 /** Main-thread state for one window. Queued snapshots carry only revision handles and pixels. */
-internal class ImageCapture(private val budget: ImageCaptureBudget) {
+internal class ImageCapture(private val budget: ImageCaptureBudget?) {
     private data class Appearance(
         val width: Int,
         val height: Int,
@@ -73,12 +76,21 @@ internal class ImageCapture(private val budget: ImageCaptureBudget) {
         var lastSampleMs: Long = Long.MIN_VALUE / 2,
     )
 
+    private val changes = ArrayList<ImageAppearanceChange>()
     private val candidates = LinkedHashMap<Long, Candidate>()
     private val visibleBounds = Rect()
     private val resolver = PrivacyPolicyResolver()
 
     fun observe(view: ImageView, id: Long, references: MutableMap<Long, ImageReference>) {
-        val drawable = eligibleDrawable(view) ?: return
+        val drawable = eligibleDrawable(view) ?: run {
+            if (view.drawable == null) {
+                candidates.remove(id)?.let {
+                    it.reference.valid = false
+                    changes += ImageAppearanceChange(id, "cleared")
+                }
+            }
+            return
+        }
         val appearance = appearance(view, drawable)
         val previous = candidates[id]
         val candidate = if (previous?.view?.get() === view &&
@@ -86,6 +98,7 @@ internal class ImageCapture(private val budget: ImageCaptureBudget) {
         ) {
             previous
         } else {
+            changes += ImageAppearanceChange(id, if (previous == null) "appeared" else "changed")
             previous?.reference?.valid = false
             Candidate(WeakReference(view), WeakReference(drawable), appearance).also {
                 candidates[id] = it
@@ -102,15 +115,22 @@ internal class ImageCapture(private val budget: ImageCaptureBudget) {
         mayCapture: () -> Boolean,
     ): CapturedImages {
         candidates.entries.removeAll { (id, candidate) ->
-            (id !in references).also { if (it) candidate.reference.valid = false }
+            (id !in references).also {
+                if (it) {
+                    candidate.reference.valid = false
+                    // Includes hidden, removed, unsupported and privacy-protected images.
+                    changes += ImageAppearanceChange(id, "unavailable")
+                }
+            }
         }
-        val sample = if (polling) sample(root, elapsedMs, mayCapture) else null
-        return CapturedImages(references, sample, polling)
+        val sample = if (polling && budget != null) sample(root, elapsedMs, mayCapture) else null
+        return CapturedImages(references, sample, polling, changes.toList()).also { changes.clear() }
     }
 
     fun stop() {
         candidates.values.forEach { it.reference.valid = false }
         candidates.clear()
+        changes.clear()
     }
 
     private fun sample(
@@ -118,6 +138,7 @@ internal class ImageCapture(private val budget: ImageCaptureBudget) {
         elapsedMs: () -> Long,
         mayCapture: () -> Boolean,
     ): ImageSample? {
+        val budget = budget ?: return null
         val now = SystemClock.uptimeMillis()
         val candidate = candidates.values.minByOrNull { it.lastSampleMs } ?: return null
         if (now - candidate.lastSampleMs < 250L) return null

@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import `fun`.abbas.replay.recorder.api.ReplayImageMode
 import `fun`.abbas.replay.recorder.api.ReplayEncoding
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayPrivacy
@@ -22,6 +23,7 @@ import `fun`.abbas.replay.recorder.writer.model.WindowDiffFrame
 import `fun`.abbas.replay.recorder.writer.protobuf.ProtoFramedDocumentCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlinx.serialization.json.jsonObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -36,7 +38,19 @@ class ImageCaptureInstrumentedTest {
     @Test
     fun protobufCapturesBitmapThenInPlaceChangeAndClear() = verify(ReplayEncoding.PROTOBUF_V1)
 
-    private fun verify(encoding: ReplayEncoding) {
+    @Test
+    fun jsonObservesWithoutPixels() = verify(ReplayEncoding.JSON_V1, ReplayImageMode.OBSERVE_ONLY)
+
+    @Test
+    fun protobufObservesWithoutPixels() = verify(ReplayEncoding.PROTOBUF_V1, ReplayImageMode.OBSERVE_ONLY)
+
+    @Test
+    fun offOverridesLegacyCaptureSwitch() = verify(ReplayEncoding.JSON_V1, ReplayImageMode.OFF)
+
+    @Test
+    fun explicitCaptureSamplesPixels() = verify(ReplayEncoding.JSON_V1, ReplayImageMode.CAPTURE)
+
+    private fun verify(encoding: ReplayEncoding, mode: ReplayImageMode? = null) {
         ActivityScenario.launch(CoreTestActivity::class.java).use { scenario ->
             lateinit var recorder: DefaultReplayRecorder
             lateinit var output: ReplayOutput
@@ -62,6 +76,7 @@ class ImageCaptureInstrumentedTest {
                     config = ReplayRecorderConfig(
                         encoding = encoding,
                         imageCaptureEnabled = true,
+                        imageMode = mode,
                         fullSnapshotIntervalMs = 30_000,
                         minFreeDiskBytes = 1,
                     ),
@@ -103,6 +118,24 @@ class ImageCaptureInstrumentedTest {
                         ProtoFramedDocumentCodec.decode(it)
                     }
                 }
+                val imageEvents = document.events.filter { it.type == "imageAppearanceChanged" }
+                if (mode == ReplayImageMode.OFF || mode == ReplayImageMode.OBSERVE_ONLY) {
+                    assertTrue(document.resources.isEmpty())
+                    assertTrue(document.frames.filterIsInstance<SceneSnapshotFrame>().all { frame ->
+                        frame.windows.all { window -> window.nodes.all { it.resourceId == null } }
+                    })
+                    if (mode == ReplayImageMode.OFF) {
+                        assertTrue(imageEvents.isEmpty())
+                    } else {
+                        val changes = imageEvents.map { it.payload?.jsonObject?.get("change").toString().trim('"') }
+                        assertTrue("appeared" in changes)
+                        assertEquals(2, changes.count { it == "changed" })
+                        assertTrue("cleared" in changes)
+                        assertTrue("unavailable" in changes)
+                    }
+                    return
+                }
+                assertTrue(imageEvents.isNotEmpty())
                 val colorsById = document.resources.associate { resource ->
                     val bytes = Base64.decode(resource.data, Base64.DEFAULT)
                     val bitmap = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))

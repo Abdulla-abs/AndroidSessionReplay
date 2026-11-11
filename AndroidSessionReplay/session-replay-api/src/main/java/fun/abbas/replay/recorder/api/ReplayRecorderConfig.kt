@@ -20,9 +20,14 @@ data class ReplayRecorderConfig(
      */
     val finalizationHeadroomBytes: Long = 8L * 1024L,
     val encoding: ReplayEncoding = ReplayEncoding.JSON_V1,
-    /** Enables sampling of supported ImageView content, subject to replay privacy rules. */
+    /** Legacy switch, used only when [imageMode] is null. Prefer [imageMode]. */
     val imageCaptureEnabled: Boolean = false,
+    /** Explicit mode overrides [imageCaptureEnabled]. Null preserves legacy configuration. */
+    val imageMode: ReplayImageMode? = null,
 ) {
+    val effectiveImageMode: ReplayImageMode
+        get() = imageMode ?: if (imageCaptureEnabled) ReplayImageMode.CAPTURE else ReplayImageMode.OFF
+
     init {
         require(sampleIntervalMs > 0) { "sampleIntervalMs must be > 0" }
         require(fullSnapshotIntervalMs > 0) { "fullSnapshotIntervalMs must be > 0" }

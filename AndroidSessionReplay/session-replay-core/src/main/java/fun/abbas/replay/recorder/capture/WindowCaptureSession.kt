@@ -64,7 +64,7 @@ class WindowCaptureSession(
     private var installedCallback: Window.Callback? = null
     private var rootTouchInstalled = false
     private var stopped = false
-    private val imageCapture = capture.imageBudget?.takeIf { window != null }?.let(::ImageCapture)
+    private val imageCapture = if (capture.imageObservationEnabled && window != null) ImageCapture(capture.imageBudget) else null
     private val imageHandler = imageCapture?.let { Handler(Looper.getMainLooper()) }
     private val validateImageWindow = imageCapture?.let {
         val session = WeakReference(this)

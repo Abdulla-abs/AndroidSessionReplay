@@ -23,6 +23,7 @@ class ViewTreeCapture(
     private val privacy: PrivacySanitizer,
     private val composeRegistry: ReplayComposeRegistry? = null,
 ) {
+    internal var imageObservationEnabled: Boolean = false
     internal var imageBudget: ImageCaptureBudget? = null
 
     fun capture(root: View, screenId: String? = null): CapturedTree =
