@@ -91,3 +91,7 @@ Android 集成（`ReplayPendingRecoveryInstrumentedTest`）：
 - API 28 真机 instrumentation 验证时长、低空间 fake probe 和自动停止后的再次录制（见专项文档验证记录）。
 
 低空间测试使用可注入 fake storage probe，不通过填满真实设备磁盘实施。
+
+## ImageView 采集专项
+
+Recorder 的 `ImageCaptureInstrumentedTest` 使用同一场景分别录制 JSON 和 Protobuf。测试检查 FIT_CENTER 留白、Drawable 原地更新、继承 Mask、资源去重、窗口增量替换和清空引用，以及帧时间顺序。

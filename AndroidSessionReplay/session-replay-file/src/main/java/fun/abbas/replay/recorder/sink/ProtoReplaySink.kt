@@ -15,6 +15,7 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
 import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.WindowDiffFrame
 import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
 import `fun`.abbas.replay.recorder.writer.protobuf.ProtoDocumentMapper
 import `fun`.abbas.replay.recorder.writer.protobuf.ProtoResourceDeduper
@@ -147,6 +148,19 @@ class ProtoReplaySink(
         timestampMs: Long,
         windows: List<ReplayWindowSnapshot>,
         reserveHeadroom: Boolean,
+    ): BudgetAppendResult = appendTimedFrame(timestampMs, reserveHeadroom) { normalized ->
+        SceneSnapshotFrame(timestampMs = normalized, windows = windows)
+    }
+
+    override fun tryAddWindowDiff(frame: WindowDiffFrame): BudgetAppendResult =
+        appendTimedFrame(frame.timestampMs, reserveHeadroom = true) { normalized ->
+            frame.copy(timestampMs = normalized)
+        }
+
+    private fun appendTimedFrame(
+        timestampMs: Long,
+        reserveHeadroom: Boolean,
+        frame: (Long) -> ReplayFrame,
     ): BudgetAppendResult {
         checkOpen()
         if (writeFailed != null) {
@@ -158,10 +172,7 @@ class ProtoReplaySink(
             markFailed(error.message ?: "Invalid frame timestamp", error)
             return BudgetAppendResult.Accepted(estimatedDocumentBytes)
         }
-        return appendFrame(
-            SceneSnapshotFrame(timestampMs = normalized, windows = windows),
-            reserveHeadroom = reserveHeadroom,
-        )
+        return appendFrame(frame(normalized), reserveHeadroom)
     }
 
     override fun tryAddEvent(

@@ -18,8 +18,10 @@ composeBom = "2025.10.01"
 dokka = "2.2.0"
 protobuf = "4.29.3"
 protobufPlugin = "0.10.0"
+glide = "4.16.0"
 
 [libraries]
+glide = { module = "com.github.bumptech.glide:glide", version.ref = "glide" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

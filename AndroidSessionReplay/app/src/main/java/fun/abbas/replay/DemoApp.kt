@@ -23,6 +23,7 @@ import java.io.File
 class DemoApp : Application() {
     val portableKeySession = DemoPortableKeySession()
     val replayArtifacts = DemoReplayArtifacts()
+    val glideReplayArtifacts = DemoReplayArtifacts()
 
     override fun onCreate() {
         super.onCreate()
@@ -34,6 +35,7 @@ class DemoApp : Application() {
                 fullSnapshotIntervalMs = 1_000L,
                 outputDirectory = File(cacheDir, "replays").also { it.mkdirs() },
                 encoding = ReplayEncoding.PROTOBUF_V1,
+                imageCaptureEnabled = true,
             ),
         )
     }

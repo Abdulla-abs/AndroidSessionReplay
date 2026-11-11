@@ -20,6 +20,8 @@ data class ReplayRecorderConfig(
      */
     val finalizationHeadroomBytes: Long = 8L * 1024L,
     val encoding: ReplayEncoding = ReplayEncoding.JSON_V1,
+    /** Enables sampling of supported ImageView content, subject to replay privacy rules. */
+    val imageCaptureEnabled: Boolean = false,
 ) {
     init {
         require(sampleIntervalMs > 0) { "sampleIntervalMs must be > 0" }

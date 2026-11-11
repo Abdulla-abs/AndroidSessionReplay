@@ -28,6 +28,8 @@ data class SessionReplayConfig(
      * [ReplayEncoding.PROTOBUF_V1] writes `.replay.pb` plaintext or Protobuf-inner `.replay.enc`.
      */
     val encoding: ReplayEncoding = ReplayEncoding.JSON_V1,
+    /** Enables sampling of supported ImageView content, subject to replay privacy rules. */
+    val imageCaptureEnabled: Boolean = false,
 ) {
     init {
         require(sampleIntervalMs > 0) { "sampleIntervalMs must be > 0" }
@@ -59,5 +61,6 @@ data class SessionReplayConfig(
         diskCheckIntervalMs = diskCheckIntervalMs,
         finalizationHeadroomBytes = finalizationHeadroomBytes,
         encoding = encoding,
+        imageCaptureEnabled = imageCaptureEnabled,
     )
 }

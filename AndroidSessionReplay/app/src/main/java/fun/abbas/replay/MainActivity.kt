@@ -29,6 +29,7 @@ import `fun`.abbas.replay.recorder.api.ReplayFile
 import `fun`.abbas.replay.recorder.api.ReplayPrivacy
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
 import `fun`.abbas.replay.recorder.api.ReplayProtection
+import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.ReplaySession
 import `fun`.abbas.replay.recorder.api.ReplayStartResult
 import `fun`.abbas.replay.recorder.api.ReplayStopResult
@@ -72,21 +73,6 @@ class MainActivity : AppCompatActivity() {
 
         autoTickOnStart = intent.getBooleanExtra(EXTRA_AUTO_TICK, true)
 
-        SessionReplay.setAutoStopListener { reason, result ->
-            runOnUiThread {
-                autoTickEnabled = false
-                mainHandler.removeCallbacks(autoTickRunnable)
-                result.onSuccess { file ->
-                    statusText.text = formatStopped("Auto-stopped (${reasonLabel(reason)})", file)
-                    btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
-                    replayExport.onFinished(file)
-                    toast("Auto-stopped: ${reasonLabel(reason)}")
-                }.onFailure { error ->
-                    statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
-                    toast(error.message ?: "auto-stop failed")
-                }
-            }
-        }
         SessionReplay.scheduleRecoverPending(resolveOutputDirectory()) { results ->
             runOnUiThread { reportPendingRecovery(results) }
         }
@@ -117,6 +103,13 @@ class MainActivity : AppCompatActivity() {
             dynamicText.text = "Dynamic text: $tick"
         }
 
+        findViewById<Button>(R.id.btnOpenGlideReplay).setOnClickListener {
+            when (SessionReplay.state()) {
+                null, RecorderState.Idle, RecorderState.Stopped ->
+                    startActivity(android.content.Intent(this, GlideReplayActivity::class.java))
+                else -> toast(getString(R.string.glide_replay_finish_current))
+            }
+        }
         btnOpenDetail.setOnClickListener {
             startActivity(android.content.Intent(this, DetailActivity::class.java))
         }
@@ -252,6 +245,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        SessionReplay.setAutoStopListener { reason, result ->
+            runOnUiThread {
+                autoTickEnabled = false
+                mainHandler.removeCallbacks(autoTickRunnable)
+                result.onSuccess { file ->
+                    statusText.text = formatStopped("Auto-stopped (${reasonLabel(reason)})", file)
+                    btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
+                    replayExport.onFinished(file)
+                    toast("Auto-stopped: ${reasonLabel(reason)}")
+                }.onFailure { error ->
+                    statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
+                    toast(error.message ?: "auto-stop failed")
+                }
+            }
+        }
         SessionReplay.setScreen("MainActivity")
     }
 

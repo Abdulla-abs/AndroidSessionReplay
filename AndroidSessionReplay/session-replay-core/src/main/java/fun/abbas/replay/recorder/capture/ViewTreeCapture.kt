@@ -3,6 +3,9 @@ package `fun`.abbas.replay.recorder.capture
 import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
+import `fun`.abbas.replay.recorder.capture.image.CapturedImages
+import `fun`.abbas.replay.recorder.capture.image.ImageCaptureBudget
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
 import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeRegistry
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
@@ -20,7 +23,16 @@ class ViewTreeCapture(
     private val privacy: PrivacySanitizer,
     private val composeRegistry: ReplayComposeRegistry? = null,
 ) {
-    fun capture(root: View, screenId: String? = null): CapturedTree {
+    internal var imageBudget: ImageCaptureBudget? = null
+
+    fun capture(root: View, screenId: String? = null): CapturedTree =
+        capture(root, screenId, null)
+
+    internal fun capture(
+        root: View,
+        screenId: String?,
+        imageCandidate: ((ImageView, Long) -> Unit)?,
+    ): CapturedTree {
         identityMap.pruneDetached(root)
         val nodes = ArrayList<ReplayNode>()
         val decorLocation = IntArray(2)
@@ -30,6 +42,7 @@ class ViewTreeCapture(
             parentId = null,
             inherited = ReplayPrivacyMode.Default,
             nodes = nodes,
+            imageCandidate = imageCandidate,
             decorOriginX = decorLocation[0].toDouble(),
             decorOriginY = decorLocation[1].toDouble(),
         )
@@ -41,6 +54,7 @@ class ViewTreeCapture(
         parentId: Long?,
         inherited: ReplayPrivacyMode,
         nodes: MutableList<ReplayNode>,
+        imageCandidate: ((ImageView, Long) -> Unit)?,
         decorOriginX: Double,
         decorOriginY: Double,
     ) {
@@ -79,6 +93,9 @@ class ViewTreeCapture(
             return
         }
 
+        if (imageCandidate != null && view is ImageView && !isAppearanceProtected(resolved)) {
+            imageCandidate(view, id)
+        }
         val childIds = ArrayList<Long>()
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
@@ -126,6 +143,7 @@ class ViewTreeCapture(
                     parentId = id,
                     inherited = childInherited,
                     nodes = nodes,
+                    imageCandidate = imageCandidate,
                     decorOriginX = decorOriginX,
                     decorOriginY = decorOriginY,
                 )
@@ -169,4 +187,6 @@ data class CapturedTree(
     val right: Double = 0.0,
     val bottom: Double = 0.0,
     val dimAmount: Double = 0.0,
-)
+) {
+    internal var images: CapturedImages? = null
+}

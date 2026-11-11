@@ -37,6 +37,10 @@ sealed interface RecorderTask {
     ) : RecorderTask
 }
 
+private fun RecorderTask.releaseImageSample() {
+    (this as? RecorderTask.FullSnapshot)?.tree?.images?.sample?.release()
+}
+
 sealed interface OfferResult {
     data object Accepted : OfferResult
     data object DroppedSample : OfferResult
@@ -80,6 +84,7 @@ class RecordingTaskQueue(
 
     fun offer(task: RecorderTask): OfferResult = synchronized(lock) {
         if (shutdownRequested) {
+            task.releaseImageSample()
             return if (task.critical) {
                 rejectedCritical.incrementAndGet()
                 OfferResult.RejectedCritical
@@ -89,6 +94,7 @@ class RecordingTaskQueue(
         }
         if (!task.critical) {
             if (deque.size >= capacity) {
+                task.releaseImageSample()
                 droppedSamples.incrementAndGet()
                 return OfferResult.DroppedSample
             }
@@ -111,12 +117,14 @@ class RecordingTaskQueue(
             val existing = iterator.next()
             if (!existing.critical) {
                 iterator.remove()
+                existing.releaseImageSample()
                 droppedSamples.incrementAndGet()
                 evicted = true
                 break
             }
         }
         if (!evicted) {
+            task.releaseImageSample()
             rejectedCritical.incrementAndGet()
             return OfferResult.RejectedCritical
         }
@@ -162,6 +170,7 @@ class RecordingTaskQueue(
     fun isShutdownRequested(): Boolean = shutdownRequested
 
     fun clear() = synchronized(lock) {
+        deque.forEach { it.releaseImageSample() }
         deque.clear()
         peakSize = 0
         shutdownRequested = false

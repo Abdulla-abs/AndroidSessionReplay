@@ -14,19 +14,25 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
  *   bucket (not bucket start), so Player seek aligns with the last sampled state
  */
 internal class SceneSnapshotAggregator(
-    private val bucketMs: Long = 16L,
-    private val emit: (timestampMs: Long, windows: List<ReplayWindowSnapshot>) -> Unit,
+    private val bucketMs: Long,
+    private val emit: (timestampMs: Long, windows: List<ReplayWindowSnapshot>, forceFull: Boolean) -> Unit,
 ) {
+    constructor(
+        bucketMs: Long = 16L,
+        emit: (timestampMs: Long, windows: List<ReplayWindowSnapshot>) -> Unit,
+    ) : this(bucketMs, { timestampMs, windows, _ -> emit(timestampMs, windows) })
+
     private val lastKnown = LinkedHashMap<String, ReplayWindowSnapshot>()
     private val pending = LinkedHashMap<String, ReplayWindowSnapshot>()
     private var bucketStart = Long.MIN_VALUE
     private var bucketLatest = Long.MIN_VALUE
+    private var forceFull = false
 
     init {
         require(bucketMs > 0L)
     }
 
-    fun accept(snapshot: ReplayWindowSnapshot, timestampMs: Long) {
+    fun accept(snapshot: ReplayWindowSnapshot, timestampMs: Long, requireFull: Boolean = false) {
         if (bucketStart == Long.MIN_VALUE) {
             bucketStart = timestampMs
             bucketLatest = timestampMs
@@ -38,14 +44,19 @@ internal class SceneSnapshotAggregator(
             bucketLatest = timestampMs
         }
         pending[snapshot.id] = snapshot
+        forceFull = forceFull || requireFull
+    }
+
+    fun acceptIfChanged(snapshot: ReplayWindowSnapshot, timestampMs: Long) {
+        if ((pending[snapshot.id] ?: lastKnown[snapshot.id]) != snapshot) {
+            accept(snapshot, timestampMs)
+        }
     }
 
     /** Attach starts a new scene immediately so the player can seek to the attach instant. */
     fun onAttach(snapshot: ReplayWindowSnapshot, timestampMs: Long) {
         flush()
-        pending[snapshot.id] = snapshot
-        bucketStart = timestampMs
-        bucketLatest = timestampMs
+        accept(snapshot, timestampMs, requireFull = true)
         flush()
     }
 
@@ -54,15 +65,7 @@ internal class SceneSnapshotAggregator(
         flush()
         lastKnown.remove(windowId)
         pending.remove(windowId)
-        bucketStart = timestampMs
-        bucketLatest = timestampMs
-        if (lastKnown.isNotEmpty()) {
-            emit(timestampMs, lastKnown.values.toList())
-        } else {
-            emit(timestampMs, emptyList())
-        }
-        bucketStart = Long.MIN_VALUE
-        bucketLatest = Long.MIN_VALUE
+        emit(timestampMs, lastKnown.values.toList(), true)
     }
 
     fun flush() {
@@ -87,7 +90,8 @@ internal class SceneSnapshotAggregator(
             bucketStart != Long.MIN_VALUE -> bucketStart
             else -> 0L
         }
-        emit(timestamp, merged.values.toList())
+        emit(timestamp, merged.values.toList(), forceFull)
+        forceFull = false
         lastKnown.clear()
         lastKnown.putAll(merged)
         pending.clear()

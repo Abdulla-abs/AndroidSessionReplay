@@ -9,6 +9,7 @@ import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayResource
 import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.WindowDiffFrame
 import kotlinx.serialization.json.JsonElement
 import java.io.File
 
@@ -52,6 +53,10 @@ interface RecordingReplaySink : ReplaySink {
         windows: List<ReplayWindowSnapshot>,
         reserveHeadroom: Boolean = true,
     ): BudgetAppendResult
+
+    /** Adds a window delta on the same frame timeline as scene snapshots. */
+    fun tryAddWindowDiff(frame: WindowDiffFrame): BudgetAppendResult =
+        append(ReplayMessage.Frame(frame))
 
     fun tryAddEvent(
         type: String,

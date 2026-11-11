@@ -42,3 +42,7 @@ Screenshot frames are visual fallbacks for Canvas, complex animations and indepe
 ## Inspector
 
 Selecting a node should show its ID, type, bounds, text mask status, visibility and timestamp. The inspector is diagnostic and must not change replay state.
+
+## Captured ImageView content
+
+The PNG spans the node bounds and includes the transparent area around the drawable. The desktop player places it over the node background and applies the effective node alpha once. Resource decoding reports the player's ability to display the recording.

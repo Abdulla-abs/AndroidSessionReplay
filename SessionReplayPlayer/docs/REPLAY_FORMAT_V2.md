@@ -134,3 +134,7 @@ SessionReplayPlayer/shared/src/commonTest/resources/fixtures/v2/<scenario>/
 - 最小 scene
 - scene → windowDiff → scene
 - 非法：v1 含 scene；windowDiff 无 windowId；windowDiff 指向未知窗口；windowDiff 出现在任何恢复点之前
+
+## ImageView 资源
+
+启用图片采集后，Recorder 将受支持的 ImageView 内容采样为透明 PNG。资源写入成功后，完整快照和窗口增量才可引用对应的 `resourceId`。增量通过 `clearResourceId` 显式清空图片引用，后续完整快照省略该引用。

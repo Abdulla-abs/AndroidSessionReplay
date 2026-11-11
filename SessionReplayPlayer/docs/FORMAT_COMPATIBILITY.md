@@ -88,3 +88,7 @@ SessionReplayPlayer/shared/src/commonTest/resources/fixtures/v2/<scenario>/
 说明：在 Android Recorder 尚未输出 Diff/Screenshot 前，Diff / Recovery / Screenshot-only
 包允许使用 Player 合成（`producer.project = SessionReplayPlayer`）并纳入同一 runner。
 设备生成的 Full-only 包仍通过 promote 流水线提交。
+
+## ImageView capture
+
+Modern Recorder image capture uses the existing image resource and node reference fields in JSON v2 and Protobuf. The capture flag defaults to off.

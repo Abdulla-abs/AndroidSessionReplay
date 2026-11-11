@@ -3,6 +3,7 @@ package `fun`.abbas.session_replay_player.replay.timeline
 import `fun`.abbas.session_replay_player.replay.model.ReplayDocument
 import `fun`.abbas.session_replay_player.replay.model.ReplayHeader
 import `fun`.abbas.session_replay_player.replay.model.ReplayNode
+import `fun`.abbas.session_replay_player.replay.model.ReplayResource
 import `fun`.abbas.session_replay_player.replay.model.ReplayWindowSnapshot
 import `fun`.abbas.session_replay_player.replay.model.SceneSnapshotFrame
 import `fun`.abbas.session_replay_player.replay.model.WindowDiffFrame
@@ -81,6 +82,44 @@ class SceneSnapshotTimelineTest {
         )
         val before = FullSnapshotTimeline.create(document).getOrThrow().resolveAt(10).getOrThrow().state
         assertTrue(before.windows.isEmpty())
+    }
+
+    @Test
+    fun seekRestoresImageContentAndClearsItAtTheRecordedTime() {
+        val activity = window("activity", 0)
+        val image = activity.nodes.single().copy(type = "image", text = null)
+        val timeline = FullSnapshotTimeline.create(
+            ReplayDocument(
+                format = "android-session-replay",
+                version = 2,
+                header = header(),
+                frames = listOf(
+                    SceneSnapshotFrame(0, listOf(activity.copy(nodes = listOf(image.copy(resourceId = "a"))))),
+                    WindowDiffFrame(50, activity.id, listOf(UpdateNode(image.id, NodeChanges(resourceId = "b")))),
+                    SceneSnapshotFrame(100, listOf(activity.copy(nodes = listOf(image.copy(resourceId = "b"))))),
+                    WindowDiffFrame(150, activity.id, listOf(UpdateNode(image.id, NodeChanges(clearResourceId = true)))),
+                    SceneSnapshotFrame(200, listOf(activity.copy(nodes = listOf(image)))),
+                ),
+                resources = listOf(
+                    ReplayResource(
+                        "a", "image", "image/png", 1, 1, 69,
+                        data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+                    ),
+                    ReplayResource(
+                        "b", "image", "image/png", 1, 1, 69,
+                        data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC",
+                    ),
+                ),
+            ),
+        ).getOrThrow()
+
+        val positions = listOf(150L, 49L, 100L, 50L, 200L, 149L, 0L)
+        assertEquals(
+            listOf(null, "a", "b", "b", null, "b", "a"),
+            positions.map { position ->
+                timeline.resolveAt(position).getOrThrow().state.windows.single().nodes.single().resourceId
+            },
+        )
     }
 
     private fun header() = ReplayHeader(

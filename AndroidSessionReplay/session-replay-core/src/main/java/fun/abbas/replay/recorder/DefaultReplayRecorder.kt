@@ -36,6 +36,9 @@ import `fun`.abbas.replay.recorder.crypto.mapEnvelopeError
 import `fun`.abbas.replay.protocol.ReplayPayloadFormat
 import `fun`.abbas.replay.recorder.capture.CapturedTree
 import `fun`.abbas.replay.recorder.capture.PrivacySanitizer
+import `fun`.abbas.replay.recorder.capture.image.ImageCaptureBudget
+import `fun`.abbas.replay.recorder.capture.image.ImageResourceWriter
+import `fun`.abbas.replay.recorder.capture.image.imageOnlyWindowDiff
 import `fun`.abbas.replay.recorder.capture.TextPrivacyPolicy
 import `fun`.abbas.replay.recorder.capture.ViewIdentityMap
 import `fun`.abbas.replay.recorder.capture.ViewTreeCapture
@@ -65,6 +68,7 @@ import `fun`.abbas.replay.recorder.writer.PendingReplayResult
 import `fun`.abbas.replay.recorder.writer.ReplayFileIntegrityChecker
 import `fun`.abbas.replay.recorder.writer.model.ReplayHeader
 import `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot
+import `fun`.abbas.replay.recorder.writer.model.WindowDiffFrame
 import `fun`.abbas.replay.recorder.writer.safeRecoverPending
 import android.view.MotionEvent
 import kotlinx.serialization.json.JsonElement
@@ -782,7 +786,9 @@ internal class DefaultReplayRecorder(
                 activityRef.get()?.window?.decorView?.postInvalidateOnAnimation()
             },
         )
-        val capture = ViewTreeCapture(identityMap, privacyMask, composeRegistry)
+        val capture = ViewTreeCapture(identityMap, privacyMask, composeRegistry).apply {
+            if (config.imageCaptureEnabled) imageBudget = ImageCaptureBudget()
+        }
         val metrics = RecordingPerformanceMetrics(queueCapacity = config.queueCapacity)
         val queue = RecordingTaskQueue(
             capacity = config.queueCapacity,
@@ -1152,22 +1158,26 @@ internal class DefaultReplayRecorder(
         sink: RecordingReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
-        val aggregator = SceneSnapshotAggregator(bucketMs = 16L) { timestampMs, windows ->
-            appendSceneSnapshot(sink, metrics, timestampMs, windows)
+        val imageWriter = if (config.imageCaptureEnabled) ImageResourceWriter(sink) else null
+        var acceptedScene: List<ReplayWindowSnapshot>? = null
+        val aggregator = SceneSnapshotAggregator(bucketMs = 16L) { timestampMs, windows, forceFull ->
+            val diff = if (forceFull) null else acceptedScene?.let {
+                imageOnlyWindowDiff(timestampMs, previous = it, current = windows)
+            }
+            if (appendSceneFrame(sink, metrics, timestampMs, windows, diff) && imageWriter != null) {
+                acceptedScene = windows
+            }
         }
         try {
             while (true) {
                 val task = queue.poll(200)
                 if (task == null) {
                     if (queue.isShutdownRequested()) {
-                        val remaining = ArrayList<RecorderTask>()
-                        queue.drainTo(remaining)
-                        applyTasks(sink, aggregator, remaining, metrics)
                         break
                     }
                     continue
                 }
-                applyTask(sink, aggregator, task, metrics)
+                applyTask(sink, aggregator, task, metrics, imageWriter)
             }
         } catch (error: Exception) {
             writerFailure.compareAndSet(null, error)
@@ -1200,26 +1210,25 @@ internal class DefaultReplayRecorder(
         }
     }
 
-    private fun applyTasks(
-        sink: RecordingReplaySink,
-        aggregator: SceneSnapshotAggregator,
-        tasks: List<RecorderTask>,
-        metrics: RecordingPerformanceMetrics,
-    ) {
-        for (task in tasks) {
-            applyTask(sink, aggregator, task, metrics)
-        }
-    }
-
     private fun applyTask(
         sink: RecordingReplaySink,
         aggregator: SceneSnapshotAggregator,
         task: RecorderTask,
         metrics: RecordingPerformanceMetrics,
+        imageWriter: ImageResourceWriter?,
     ) {
         when (task) {
             is RecorderTask.FullSnapshot -> {
-                aggregator.accept(task.tree.toWindowSnapshot(), task.timestampMs)
+                val images = task.tree.images
+                images?.sample?.let { sample ->
+                    checkNotNull(imageWriter).write(sample)
+                }
+                val snapshot = task.tree.toWindowSnapshot()
+                if (images?.polling == true && !task.critical) {
+                    aggregator.acceptIfChanged(snapshot, task.timestampMs)
+                } else {
+                    aggregator.accept(snapshot, task.timestampMs, requireFull = task.critical)
+                }
             }
 
             is RecorderTask.WindowAttached -> {
@@ -1259,21 +1268,24 @@ internal class DefaultReplayRecorder(
         }
     }
 
-    private fun appendSceneSnapshot(
+    private fun appendSceneFrame(
         sink: RecordingReplaySink,
         metrics: RecordingPerformanceMetrics,
         timestampMs: Long,
         windows: List<ReplayWindowSnapshot>,
-    ) {
+        diff: WindowDiffFrame?,
+    ): Boolean {
         val hadFullSnapshot = sink.hasFullSnapshot
-        val result = sink.tryAddSceneSnapshot(
-            timestampMs = timestampMs,
-            windows = windows,
-            reserveHeadroom = true,
-        )
-        if (result is BudgetAppendResult.Accepted) {
-            metrics.noteFullSnapshot()
-        } else if (result is BudgetAppendResult.WouldExceed) {
+        val result = if (diff == null) {
+            sink.tryAddSceneSnapshot(timestampMs, windows, reserveHeadroom = true)
+        } else {
+            sink.tryAddWindowDiff(diff)
+        }
+        if (result is BudgetAppendResult.Accepted && sink.failure == null) {
+            if (diff == null) metrics.noteFullSnapshot()
+            return true
+        }
+        if (result is BudgetAppendResult.WouldExceed) {
             if (!hadFullSnapshot) {
                 sink.markFailed(
                     RecorderError.FileSizeLimitReached(
@@ -1284,6 +1296,7 @@ internal class DefaultReplayRecorder(
             }
             postAutoStop(RecordingStopReason.FileSizeLimit)
         }
+        return false
     }
 
     private fun CapturedTree.toWindowSnapshot(): ReplayWindowSnapshot =
@@ -1298,7 +1311,11 @@ internal class DefaultReplayRecorder(
             right = right,
             bottom = bottom,
             dimAmount = dimAmount,
-            nodes = nodes,
+            nodes = images?.references?.takeIf { it.isNotEmpty() }?.let { references ->
+                nodes.map { node ->
+                    references[node.id]?.resourceId?.let { node.copy(resourceId = it) } ?: node
+                }
+            } ?: nodes,
         )
 
     private fun completeFinalize(

@@ -4,6 +4,7 @@ import android.widget.Button
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import `fun`.abbas.replay.recorder.DemoReplayArtifacts
 import `fun`.abbas.replay.recorder.DemoReplayFileExport
 import `fun`.abbas.replay.recorder.api.ReplayFile
 
@@ -13,6 +14,7 @@ import `fun`.abbas.replay.recorder.api.ReplayFile
  */
 class DemoReplayExportHost(
     private val activity: ComponentActivity,
+    private val artifacts: DemoReplayArtifacts = activity.demoReplayArtifacts(),
     private val onMessage: (String) -> Unit,
 ) {
     private var exportButton: Button? = null
@@ -21,7 +23,7 @@ class DemoReplayExportHost(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        val file = activity.demoReplayArtifacts().lastFinishedFile
+        val file = artifacts.lastFinishedFile
         if (file == null || !file.isFile) {
             onMessage("No replay file to export")
             return@registerForActivityResult
@@ -38,22 +40,22 @@ class DemoReplayExportHost(
     }
 
     fun onRecordingStarted() {
-        activity.demoReplayArtifacts().clear()
+        artifacts.clear()
         refreshEnabled()
     }
 
     fun onFinished(file: ReplayFile) {
-        activity.demoReplayArtifacts().remember(file)
+        artifacts.remember(file)
         refreshEnabled()
     }
 
     fun refreshEnabled() {
-        val ok = activity.demoReplayArtifacts().lastFinishedFile?.isFile == true
+        val ok = artifacts.lastFinishedFile?.isFile == true
         exportButton?.isEnabled = ok
     }
 
     private fun showChooser() {
-        val file = activity.demoReplayArtifacts().lastFinishedFile
+        val file = artifacts.lastFinishedFile
         if (file == null || !file.isFile) {
             onMessage("No replay file yet — stop a recording first")
             return

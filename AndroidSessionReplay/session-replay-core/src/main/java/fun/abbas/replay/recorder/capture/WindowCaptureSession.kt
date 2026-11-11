@@ -1,10 +1,16 @@
 package `fun`.abbas.replay.recorder.capture
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
+import android.view.WindowManager
+import `fun`.abbas.replay.recorder.capture.image.CapturedImages
+import `fun`.abbas.replay.recorder.capture.image.ImageCapture
+import `fun`.abbas.replay.recorder.capture.image.ImageReference
 import androidx.recyclerview.widget.RecyclerView
 import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeRegistry
 import `fun`.abbas.replay.recorder.internal.OfferResult
@@ -15,6 +21,7 @@ import `fun`.abbas.replay.recorder.internal.WindowDescriptor
 import `fun`.abbas.replay.recorder.internal.wireName
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 
 /**
@@ -57,6 +64,44 @@ class WindowCaptureSession(
     private var installedCallback: Window.Callback? = null
     private var rootTouchInstalled = false
     private var stopped = false
+    private val imageCapture = capture.imageBudget?.takeIf { window != null }?.let(::ImageCapture)
+    private val imageHandler = imageCapture?.let { Handler(Looper.getMainLooper()) }
+    private val validateImageWindow = imageCapture?.let {
+        val session = WeakReference(this)
+        val validate: () -> Boolean = { session.get()?.canCaptureImages() == true }
+        validate
+    }
+    private var lastImagePollMs = Long.MIN_VALUE / 2
+    private var nextImagePollMs = Long.MAX_VALUE
+    private val imagePoll = Runnable {
+        nextImagePollMs = Long.MAX_VALUE
+        if (!stopped && isRecording()) {
+            lastImagePollMs = SystemClock.uptimeMillis()
+            if (decorView.isAttachedToWindow && decorView.windowVisibility == View.VISIBLE) {
+                val tree = timedCapture(pollImages = true)
+                val timestampMs = tree.images?.sample?.capturedAtMs ?: elapsedMs()
+                val periodicDue = timestampMs - lastFullSnapshotMs >= fullSnapshotIntervalMs
+                if (periodicDue) lastFullSnapshotMs = timestampMs
+                offerTask(RecorderTask.FullSnapshot(timestampMs, tree, critical = periodicDue))
+            }
+            scheduleImagePoll(active = false)
+        }
+    }
+
+    private fun canCaptureImages(): Boolean =
+        !stopped && isRecording() && decorView.isAttachedToWindow &&
+            decorView.windowVisibility == View.VISIBLE &&
+            window != null && window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0
+
+    private fun scheduleImagePoll(active: Boolean) {
+        val handler = imageHandler ?: return
+        val now = SystemClock.uptimeMillis()
+        val whenMs = if (active) maxOf(now, lastImagePollMs + 250L) else now + 1_000L
+        if (whenMs >= nextImagePollMs) return
+        nextImagePollMs = whenMs
+        handler.removeCallbacks(imagePoll)
+        handler.postAtTime(imagePoll, whenMs)
+    }
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         onPreDraw()
@@ -110,6 +155,7 @@ class WindowCaptureSession(
         } else {
             captureFullSnapshot(critical = true)
         }
+        scheduleImagePoll(active = true)
         // PopupWindow content views can still be zero-sized immediately after
         // showAsDropDown/showAtLocation. A 0x0 view may also skip draw/preDraw,
         // so keep posting a few critical captures until bounds become non-zero.
@@ -132,6 +178,8 @@ class WindowCaptureSession(
     fun stop() {
         if (stopped) return
         stopped = true
+        imageHandler?.removeCallbacks(imagePoll)
+        imageCapture?.stop()
         val observer = decorView.viewTreeObserver
         if (observer.isAlive) {
             observer.removeOnPreDrawListener(preDrawListener)
@@ -205,6 +253,7 @@ class WindowCaptureSession(
 
     private fun onPreDraw() {
         if (!isRecording()) return
+        scheduleImagePoll(active = true)
         val preDrawStartNs = SystemClock.elapsedRealtimeNanos()
         try {
             val now = elapsedMs()
@@ -240,11 +289,18 @@ class WindowCaptureSession(
         return signature
     }
 
-    private fun timedCapture(): CapturedTree {
+    private fun timedCapture(pollImages: Boolean = false): CapturedTree {
         val startNs = SystemClock.elapsedRealtimeNanos()
         val location = IntArray(2)
         decorView.getLocationOnScreen(location)
-        val base = capture.capture(decorView, screenId)
+        val images = imageCapture?.takeIf { canCaptureImages() }
+        val references = images?.let { HashMap<Long, ImageReference>() }
+        val base = if (images != null && references != null) {
+            capture.capture(decorView, screenId) { view, id -> images.observe(view, id, references) }
+        } else {
+            imageCapture?.stop()
+            capture.capture(decorView, screenId)
+        }
         val tree = base.copy(
             windowId = descriptor.id,
             windowName = descriptor.name,
@@ -257,6 +313,13 @@ class WindowCaptureSession(
             bottom = (location[1] + decorView.height).toDouble(),
             dimAmount = dimAmountProvider().toDouble().coerceIn(0.0, 1.0),
         )
+        if (images != null && references != null) {
+            tree.images = images.finish(
+                decorView, references, pollImages, elapsedMs, checkNotNull(validateImageWindow),
+            )
+        } else if (pollImages) {
+            tree.images = CapturedImages(emptyMap(), sample = null, polling = true)
+        }
         metrics?.capture?.record(SystemClock.elapsedRealtimeNanos() - startNs)
         return tree
     }

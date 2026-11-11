@@ -44,13 +44,10 @@ class PrivacySanitizer(
 
         val type = structuralType(view)
         val text = textFor(view, resolved)
-        // Structured capture does not yet emit image resources; when it does,
-        // mask/block/password nodes must still force resourceId = null.
-        val resourceId: String? = if (isResourceProtected(resolved)) null else null
         return SanitizedNodeContent(
             type = type,
             text = text,
-            resourceId = resourceId,
+            resourceId = null,
             traverseChildren = true,
         )
     }
@@ -93,11 +90,6 @@ class PrivacySanitizer(
         }
         return textPolicy.textFor(role, resolved.mode, content.toString())
     }
-
-    private fun isResourceProtected(resolved: ResolvedPrivacy): Boolean =
-        resolved.mode == ReplayPrivacyMode.Mask ||
-            resolved.mode == ReplayPrivacyMode.Block ||
-            resolved.isPassword
 
     companion object {
         const val BLOCKED_TYPE = "blocked"

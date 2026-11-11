@@ -15,6 +15,14 @@
         android:text="Idle"
         android:textAppearance="?attr/textAppearanceBodyMedium" />
 
+    <Button
+        android:id="@+id/btnOpenGlideReplay"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/glide_replay_title" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

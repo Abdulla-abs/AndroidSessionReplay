@@ -18,11 +18,19 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        manifestPlaceholders["demoAppLabel"] = "@string/app_name"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            // Allow the verification APK to coexist with an independently signed demo.
+            if (providers.gradleProperty("glideReplayTestInstall").orNull == "true") {
+                applicationIdSuffix = ".glidetest"
+                manifestPlaceholders["demoAppLabel"] = "@string/glide_replay_title"
+            }
+        }
         release {
             // Production hardening: R8 full mode via AGP defaults.
             isMinifyEnabled = true
@@ -55,6 +63,7 @@ androidComponents {
 dependencies {
     implementation(project(":session-replay-core"))
 
+    implementation(libs.glide)
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.constraintlayout)

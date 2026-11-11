@@ -2,6 +2,7 @@ package `fun`.abbas.replay.recorder.api
 
 import android.util.Log
 import android.view.View
+import java.util.concurrent.atomic.AtomicLong
 import `fun`.abbas.replay.recorder.apibase.R
 
 /**
@@ -12,14 +13,21 @@ import `fun`.abbas.replay.recorder.apibase.R
  */
 object ReplayPrivacy {
     private const val TAG = "ReplayPrivacy"
+    private val changes = AtomicLong()
+
+    /** Monotonic revision for invalidating pending captures after a privacy edit. */
+    @JvmStatic
+    fun revision(): Long = changes.get()
 
     @JvmStatic
     fun set(view: View, mode: ReplayPrivacyMode) {
+        changes.incrementAndGet()
         view.setTag(R.id.replay_privacy_mode, mode)
     }
 
     @JvmStatic
     fun clear(view: View) {
+        changes.incrementAndGet()
         view.setTag(R.id.replay_privacy_mode, null)
     }
 
