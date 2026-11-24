@@ -111,6 +111,7 @@ class ImageCaptureInstrumentedTest {
                 checkNotNull(stop.poll(15, TimeUnit.SECONDS)).getOrThrow()
 
                 val document = when (encoding) {
+                    ReplayEncoding.VISUAL_V2 -> error("Visual streams are covered by VisualLiveInstrumentedTest")
                     ReplayEncoding.JSON_V1 -> ReplayJson.format.decodeFromString(
                         ReplayDocument.serializer(), output.finalFile.readText(),
                     )

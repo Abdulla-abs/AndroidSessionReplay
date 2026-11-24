@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder
 
+import `fun`.abbas.replay.recorder.api.replayTrace
 import android.app.Activity
 import android.widget.PopupWindow
 import android.app.Dialog
@@ -20,6 +21,7 @@ import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.ReplayRecorder
 import `fun`.abbas.replay.recorder.api.ReplayRecorderConfig
+import `fun`.abbas.replay.recorder.core.BuildConfig
 import `fun`.abbas.replay.recorder.api.ReplayRecorderListener
 import `fun`.abbas.replay.recorder.api.ReplayWindowBinding
 import `fun`.abbas.replay.recorder.api.ReplayWindowType
@@ -798,7 +800,8 @@ internal class DefaultReplayRecorder(
         )
         val header = buildHeader(activity)
         val scratchOutput = createSinkOutput(destination)
-        val sink: RecordingReplaySink = when (config.encoding) {
+        val sink: RecordingReplaySink = `fun`.abbas.replay.recorder.sink.LiveVisualProbe.wrap(when (config.encoding) {
+            ReplayEncoding.VISUAL_V2 -> `fun`.abbas.replay.recorder.sink.VisualReplaySink(scratchOutput,jsonBudget,config.maxDurationMs)
             ReplayEncoding.JSON_V1 -> FileReplaySink(
                 output = scratchOutput,
                 maxFileBytes = jsonBudget,
@@ -812,7 +815,7 @@ internal class DefaultReplayRecorder(
                 maxDurationMs = config.maxDurationMs,
                 runId = recordingId,
             )
-        }
+        })
         sink.open(header)
         writerFailure.set(null)
         pendingFinalize = null
@@ -1160,14 +1163,18 @@ internal class DefaultReplayRecorder(
         sink: RecordingReplaySink,
         metrics: RecordingPerformanceMetrics,
     ) {
-        val imageWriter = if (config.effectiveImageMode == ReplayImageMode.CAPTURE) ImageResourceWriter(sink) else null
+        val imageWriter = if (config.effectiveImageMode == ReplayImageMode.CAPTURE) {
+            val useWebp = config.encoding == ReplayEncoding.VISUAL_V2 && !BuildConfig.VSC3_BASELINE_PNG
+            ImageResourceWriter(sink, losslessWebp = useWebp)
+        } else null
         var acceptedScene: List<ReplayWindowSnapshot>? = null
         val aggregator = SceneSnapshotAggregator(bucketMs = 16L) { timestampMs, windows, forceFull ->
-            val diff = if (forceFull) null else acceptedScene?.let {
+            val diff = if (forceFull || config.encoding == ReplayEncoding.VISUAL_V2) null else acceptedScene?.let {
                 imageOnlyWindowDiff(timestampMs, previous = it, current = windows)
             }
-            if (appendSceneFrame(sink, metrics, timestampMs, windows, diff) && imageWriter != null) {
-                acceptedScene = windows
+            if (appendSceneFrame(sink, metrics, timestampMs, windows, diff)) {
+                `fun`.abbas.replay.recorder.sink.LiveVisualProbe.scene(sink, timestampMs, windows)
+                if (imageWriter != null && config.encoding != ReplayEncoding.VISUAL_V2) acceptedScene = windows
             }
         }
         try {
@@ -1179,7 +1186,7 @@ internal class DefaultReplayRecorder(
                     }
                     continue
                 }
-                applyTask(sink, aggregator, task, metrics, imageWriter)
+                replayTrace("Replay.writerTask") { applyTask(sink, aggregator, task, metrics, imageWriter) }
             }
         } catch (error: Exception) {
             writerFailure.compareAndSet(null, error)
@@ -1238,21 +1245,29 @@ internal class DefaultReplayRecorder(
             ), metrics, imageWriter)
         }
         when (task) {
+            is RecorderTask.ImageUpdate -> {
+                task.images.samples.forEach { sample -> checkNotNull(imageWriter).write(sample) }
+                val id = task.tree.windowId ?: task.tree.screenId ?: "activity"
+                // A dropped/replaced full snapshot must never be resurrected by an image task.
+                if (aggregator.isCurrentSource(id, task.tree)) {
+                    aggregator.acceptIfChanged(task.tree.toWindowSnapshot(), task.timestampMs)
+                }
+            }
             is RecorderTask.FullSnapshot -> {
                 val images = task.tree.images
-                images?.sample?.let { sample ->
+                images?.samples?.forEach { sample ->
                     checkNotNull(imageWriter).write(sample)
                 }
                 val snapshot = task.tree.toWindowSnapshot()
                 if (images?.polling == true && !task.critical) {
-                    aggregator.acceptIfChanged(snapshot, task.timestampMs)
+                    aggregator.acceptIfChanged(snapshot, task.timestampMs, source = task.tree)
                 } else {
-                    aggregator.accept(snapshot, task.timestampMs, requireFull = task.critical)
+                    aggregator.accept(snapshot, task.timestampMs, requireFull = task.critical, source = task.tree)
                 }
             }
 
             is RecorderTask.WindowAttached -> {
-                aggregator.onAttach(task.tree.toWindowSnapshot(), task.timestampMs)
+                aggregator.onAttach(task.tree.toWindowSnapshot(), task.timestampMs, source = task.tree)
                 metrics.noteFullSnapshot()
             }
 
@@ -1319,8 +1334,8 @@ internal class DefaultReplayRecorder(
         return false
     }
 
-    private fun CapturedTree.toWindowSnapshot(): ReplayWindowSnapshot =
-        ReplayWindowSnapshot(
+    private fun CapturedTree.toWindowSnapshot(): ReplayWindowSnapshot {
+        val base = resolvedSnapshot ?: ReplayWindowSnapshot(
             id = windowId ?: screenId ?: "activity",
             name = windowName ?: screenId ?: windowId ?: "activity",
             windowType = windowType,
@@ -1331,12 +1346,25 @@ internal class DefaultReplayRecorder(
             right = right,
             bottom = bottom,
             dimAmount = dimAmount,
-            nodes = images?.references?.takeIf { it.isNotEmpty() }?.let { references ->
-                nodes.map { node ->
-                    references[node.id]?.resourceId?.let { node.copy(resourceId = it) } ?: node
-                }
-            } ?: nodes,
+            nodes = nodes,
         )
+        val references = images?.references.orEmpty()
+        val indices = imageNodeIndices ?: buildMap {
+            nodes.forEachIndexed { index, node -> if (node.id in references) put(node.id, index) }
+        }.also { imageNodeIndices = it }
+        var changed: MutableList<`fun`.abbas.replay.recorder.writer.model.ReplayNode>? = null
+        val revision = `fun`.abbas.replay.recorder.api.ReplayPrivacy.revision()
+        for ((id, index) in indices) {
+            val reference = references[id]
+            val resource = reference?.takeIf { it.privacyRevision == revision }?.resourceId
+            val node = base.nodes[index]
+            if (node.resourceId != resource) {
+                if (changed == null) changed = base.nodes.toMutableList()
+                changed[index] = node.copy(resourceId = resource)
+            }
+        }
+        return (changed?.let { base.copy(nodes = it) } ?: base).also { resolvedSnapshot = it }
+    }
 
     private fun completeFinalize(
         queue: RecordingTaskQueue,
@@ -1516,8 +1544,9 @@ internal class DefaultReplayRecorder(
 
     private fun validateEncodingOutput(output: ReplayOutput): Result<Unit> {
         return when (config.encoding) {
+            ReplayEncoding.VISUAL_V2 -> if(output.isVisual) Result.success(Unit) else Result.failure(RecorderError.WriteFailed("VISUAL_V2 requires .replay.vsc"))
             ReplayEncoding.JSON_V1 -> {
-                if (output.isProtobuf) {
+                if (output.isProtobuf || output.isVisual) {
                     Result.failure(
                         RecorderError.WriteFailed(
                             "JSON_V1 encoding requires a .replay output, got ${output.fileName}",
@@ -1543,6 +1572,7 @@ internal class DefaultReplayRecorder(
 
     private fun createSinkOutput(destination: RecordingDestination): ReplayOutput {
         return when (config.encoding) {
+            ReplayEncoding.VISUAL_V2 -> (destination as? RecordingDestination.Plaintext)?.output ?: error("VISUAL_V2 supports plaintext output only")
             ReplayEncoding.JSON_V1 -> segmentScratchOutput(destination)
             ReplayEncoding.PROTOBUF_V1 -> when (destination) {
                 is RecordingDestination.Plaintext -> destination.output

@@ -7,11 +7,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import `fun`.abbas.replay.recorder.api.SessionReplay
+import android.view.MotionEvent
 
 /**
  * Second screen for `screen-navigation` fixtures.
- * [SessionReplay] lifecycle callbacks reattach capture; hosts only set a stable screen name.
+ * Shares the process-owned VSC3 session with the native home screen.
  */
 class DetailActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,12 +25,25 @@ class DetailActivity : AppCompatActivity() {
         }
 
         findViewById<TextView>(R.id.detailTitle).text = TITLE
-        findViewById<Button>(R.id.btnBackHome).setOnClickListener { finish() }
+        findViewById<Button>(R.id.btnBackHome).setOnClickListener {
+            (application as DemoApp).nativeReplay.event("action:back-home")
+            finish()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        SessionReplay.setScreen("DetailActivity")
+        (application as DemoApp).nativeReplay.show(this)
+    }
+
+    override fun onStop() {
+        (application as DemoApp).nativeReplay.hide(this)
+        super.onStop()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        (application as DemoApp).nativeReplay.recordTouch(event)
+        return super.dispatchTouchEvent(event)
     }
 
     companion object {

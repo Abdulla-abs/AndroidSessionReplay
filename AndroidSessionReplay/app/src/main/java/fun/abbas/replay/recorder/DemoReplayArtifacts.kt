@@ -15,7 +15,11 @@ class DemoReplayArtifacts {
         private set
 
     fun remember(file: ReplayFile) {
-        lastFinishedFile = file.file
+        remember(file.file)
+    }
+
+    fun remember(file: File) {
+        lastFinishedFile = file
     }
 
     fun clear() {

@@ -8,6 +8,8 @@ plugins {
 
 dependencies {
     implementation(project(":shared"))
+    implementation(project(":replay-format"))
+    implementation(project(":replay-crypto"))
 
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
@@ -23,12 +25,15 @@ dependencies {
     testImplementation(compose.desktop.currentOs)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.kotlinx.serialization.json)
+    testImplementation(project(":replay-import"))
 }
 
 // Reuse shared v1 fixtures (device + synthetic) for desktop Compose UI tests.
 sourceSets {
     named("test") {
         resources.srcDir(project(":shared").file("src/commonTest/resources"))
+        resources.srcDir(project(":shared").file("src/jvmTest/resources/fixtures/protobuf"))
     }
 }
 

@@ -98,7 +98,7 @@ class AtomicReplayFileWriter(
                 }
                 AtomicFileMoves.replace(staged, temp)
             }
-            promoteValidatedTemp(temp, finalFile, protobuf = output.isProtobuf)
+            promoteValidatedTemp(temp, finalFile, protobuf = output.isProtobuf, visual = output.isVisual)
         } catch (error: Exception) {
             Result.failure(RecorderError.WriteFailed("Failed to promote staged replay file", error))
         }
@@ -107,14 +107,16 @@ class AtomicReplayFileWriter(
     /** @deprecated Use [promoteStaged]. */
     fun promoteStagedJson(staged: File, output: ReplayOutput): Result<File> = promoteStaged(staged, output)
 
-    private fun promoteValidatedTemp(temp: File, finalFile: File, protobuf: Boolean): Result<File> {
+    private fun promoteValidatedTemp(temp: File, finalFile: File, protobuf: Boolean, visual: Boolean = false): Result<File> {
         if (temp.parentFile?.canonicalFile != finalFile.parentFile?.canonicalFile) {
             return Result.failure(
                 RecorderError.WriteFailed("Temp and final replay files must share the same directory"),
             )
         }
 
-        val tempCheck = if (protobuf) {
+        val tempCheck = if (visual) {
+            `fun`.abbas.replay.recorder.sink.VisualStreamIntegrity.check(temp,maxFileBytes)
+        } else if (protobuf) {
             protoIntegrityChecker.check(temp)
         } else {
             integrityChecker.check(temp)
@@ -140,7 +142,9 @@ class AtomicReplayFileWriter(
             )
         }
 
-        val finalCheck = if (protobuf) {
+        val finalCheck = if (visual) {
+            `fun`.abbas.replay.recorder.sink.VisualStreamIntegrity.check(finalFile,maxFileBytes)
+        } else if (protobuf) {
             protoIntegrityChecker.check(finalFile)
         } else {
             integrityChecker.check(finalFile)

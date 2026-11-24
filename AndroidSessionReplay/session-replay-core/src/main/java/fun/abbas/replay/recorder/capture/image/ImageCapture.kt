@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.capture.image
 
+import `fun`.abbas.replay.recorder.api.replayTrace
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -21,9 +22,11 @@ internal class ImageCaptureBudget {
 }
 
 internal class ImageReference {
+    val privacyRevision = ReplayPrivacy.revision()
     @Volatile var valid = true
-    // Only the writer reads and updates this field.
-    var resourceId: String? = null
+    // Published only after the writer has committed and validated the resource.
+    @Volatile var resourceId: String? = null
+    @Volatile var pending = false
 }
 
 internal class ImageSample(
@@ -37,6 +40,7 @@ internal class ImageSample(
 ) {
     fun release() {
         bitmap?.recycle()
+        reference.pending = false
         budget.release()
     }
 }
@@ -45,9 +49,10 @@ internal data class ImageAppearanceChange(val nodeId: Long, val kind: String)
 
 internal data class CapturedImages(
     val references: Map<Long, ImageReference>,
-    val sample: ImageSample?,
+    val samples: List<ImageSample>,
     val polling: Boolean,
     val changes: List<ImageAppearanceChange> = emptyList(),
+    val sceneChanged: Boolean = false,
 )
 
 /** Main-thread state for one window. Queued snapshots carry only revision handles and pixels. */
@@ -78,10 +83,21 @@ internal class ImageCapture(private val budget: ImageCaptureBudget?) {
 
     private val changes = ArrayList<ImageAppearanceChange>()
     private val candidates = LinkedHashMap<Long, Candidate>()
+    private val watched = LinkedHashMap<Long, WeakReference<ImageView>>()
+    private val observed = HashSet<Long>()
     private val visibleBounds = Rect()
     private val resolver = PrivacyPolicyResolver()
+    private var privacyRevision = ReplayPrivacy.revision()
+
+    fun hasPendingImages(): Boolean = budget != null && candidates.values.any { it.reference.resourceId == null }
 
     fun observe(view: ImageView, id: Long, references: MutableMap<Long, ImageReference>) {
+        if(privacyRevision != ReplayPrivacy.revision()) {
+            stop()
+            privacyRevision=ReplayPrivacy.revision()
+        }
+        observed.add(id)
+        if (watched[id]?.get() !== view) watched[id] = WeakReference(view)
         val drawable = eligibleDrawable(view) ?: run {
             if (view.drawable == null) {
                 candidates.remove(id)?.let {
@@ -114,6 +130,8 @@ internal class ImageCapture(private val budget: ImageCaptureBudget?) {
         elapsedMs: () -> Long,
         mayCapture: () -> Boolean,
     ): CapturedImages {
+        watched.keys.retainAll(observed)
+        observed.clear()
         candidates.entries.removeAll { (id, candidate) ->
             (id !in references).also {
                 if (it) {
@@ -123,14 +141,40 @@ internal class ImageCapture(private val budget: ImageCaptureBudget?) {
                 }
             }
         }
-        val sample = if (polling && budget != null) sample(root, elapsedMs, mayCapture) else null
-        return CapturedImages(references, sample, polling, changes.toList()).also { changes.clear() }
+        val samples=mutableListOf<ImageSample>()
+        if(polling && budget != null) repeat(2) { sample(root,elapsedMs,mayCapture)?.let(samples::add) }
+        return CapturedImages(references, samples, polling, changes.toList()).also { changes.clear() }
     }
 
     fun stop() {
         candidates.values.forEach { it.reference.valid = false }
         candidates.clear()
+        watched.clear()
+        observed.clear()
         changes.clear()
+    }
+
+    /** Revalidate only known image candidates. Never walks or recaptures the scene tree. */
+    fun poll(root: View, references: Map<Long, ImageReference>, elapsedMs: () -> Long, mayCapture: () -> Boolean): CapturedImages {
+        if (privacyRevision != ReplayPrivacy.revision()) {
+            candidates.values.forEach { it.reference.valid = false }
+            return CapturedImages(emptyMap(), emptyList(), true, sceneChanged = true)
+        }
+        for ((id, weakView) in watched) {
+            val view = weakView.get()
+            val candidate = candidates[id]
+            val drawable = view?.takeIf { isAllowed(it, root) }?.let(::eligibleDrawable)
+            val changed = if (candidate == null) drawable != null else
+                references[id] !== candidate.reference || view == null || drawable == null ||
+                    candidate.drawable.get() !== drawable || appearance(view, drawable) != candidate.appearance
+            if (changed) {
+                candidate?.reference?.valid = false
+                return CapturedImages(references, emptyList(), true, sceneChanged = true)
+            }
+        }
+        val samples = ArrayList<ImageSample>(2)
+        if (budget != null) repeat(2) { sample(root, elapsedMs, mayCapture)?.let(samples::add) }
+        return CapturedImages(references, samples, true)
     }
 
     private fun sample(
@@ -140,16 +184,27 @@ internal class ImageCapture(private val budget: ImageCaptureBudget?) {
     ): ImageSample? {
         val budget = budget ?: return null
         val now = SystemClock.uptimeMillis()
-        val candidate = candidates.values.minByOrNull { it.lastSampleMs } ?: return null
-        if (now - candidate.lastSampleMs < 250L) return null
+        // Missing images take priority. Already captured drawables are refreshed slowly:
+        // tint/paint mutations are not all observable through public Drawable properties.
+        var missing: Candidate? = null
+        var refresh: Candidate? = null
+        for (candidate in candidates.values) {
+            if (candidate.reference.pending) continue
+            if (candidate.reference.resourceId == null && now - candidate.lastSampleMs >= 100L &&
+                (missing == null || candidate.lastSampleMs < missing.lastSampleMs)) missing = candidate
+            if (now - candidate.lastSampleMs >= 1000L &&
+                (refresh == null || candidate.lastSampleMs < refresh.lastSampleMs)) refresh = candidate
+        }
+        val candidate = missing ?: refresh ?: return null
         val view = candidate.view.get() ?: return null
         val drawable = candidate.drawable.get() ?: return null
         if (!budget.reserve()) return null
+        candidate.reference.pending = true
         candidate.lastSampleMs = now
         val privacyRevision = ReplayPrivacy.revision()
         val capturedAtMs = elapsedMs()
         val bitmap = try {
-            ImageViewRasterizer.rasterize(view, drawable)
+            replayTrace("Replay.imageRaster") { ImageViewRasterizer.rasterize(view, drawable) }
         } catch (_: RuntimeException) {
             null
         }

@@ -5,11 +5,15 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -21,40 +25,28 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import `fun`.abbas.replay.recorder.DemoReplayDestination
 import `fun`.abbas.replay.recorder.DemoReplayDestinations
-import `fun`.abbas.replay.recorder.api.PendingReplayRecoveryResult
-import `fun`.abbas.replay.recorder.api.RecordingStopReason
-import `fun`.abbas.replay.recorder.api.ReplayFile
-import `fun`.abbas.replay.recorder.api.ReplayPrivacy
 import `fun`.abbas.replay.recorder.api.ReplayPrivacyMode
-import `fun`.abbas.replay.recorder.api.ReplayProtection
 import `fun`.abbas.replay.recorder.api.RecorderState
-import `fun`.abbas.replay.recorder.api.ReplaySession
-import `fun`.abbas.replay.recorder.api.ReplayStartResult
-import `fun`.abbas.replay.recorder.api.ReplayStopResult
-import `fun`.abbas.replay.recorder.api.ReplayWindowBinding
 import `fun`.abbas.replay.recorder.api.SessionReplay
 import `fun`.abbas.replay.recorder.api.setReplayPrivacy
+import `fun`.abbas.replay.recorder.crypto.ReplayPortableKey
+import `fun`.abbas.replay.sdk.VisualRecording
+import `fun`.abbas.replay.sdk.VisualRecordingResult
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
+    private val session get() = (application as DemoApp).nativeReplay
     private lateinit var statusText: TextView
     private lateinit var dynamicText: TextView
-    private lateinit var btnExportPak: Button
-    private val keySession get() = demoPortableKeySession()
     private lateinit var replayExport: DemoReplayExportHost
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tick = 0
-    private var autoTickEnabled = false
-    /** When false, Start only records intentional UI changes (stable fixtures). */
     private var autoTickOnStart = true
-    private var lastRecordingEncrypted = false
-
     private val autoTickRunnable = object : Runnable {
         override fun run() {
-            if (!autoTickEnabled) return
-            tick += 1
+            if (session.state != NativeReplaySession.State.Recording || !autoTickOnStart) return
+            tick++
             dynamicText.text = "Dynamic text: $tick"
             mainHandler.postDelayed(this, 750L)
         }
@@ -62,284 +54,169 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        replayExport = DemoReplayExportHost(this) { toast(it) }
+        replayExport = DemoReplayExportHost(this, session.artifacts) { toast(it) }
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-
         autoTickOnStart = intent.getBooleanExtra(EXTRA_AUTO_TICK, true)
-
-        SessionReplay.scheduleRecoverPending(resolveOutputDirectory()) { results ->
-            runOnUiThread { reportPendingRecovery(results) }
-        }
-
         statusText = findViewById(R.id.statusText)
         dynamicText = findViewById(R.id.dynamicText)
-        val btnStart = findViewById<Button>(R.id.btnStart)
-        val btnPause = findViewById<Button>(R.id.btnPause)
-        val btnResume = findViewById<Button>(R.id.btnResume)
-        val btnStop = findViewById<Button>(R.id.btnStop)
-        btnExportPak = findViewById(R.id.btnExportPak)
-        btnExportPak.isEnabled = keySession.hasKey()
         replayExport.bind(findViewById(R.id.btnExportReplay))
-        val btnBumpText = findViewById<Button>(R.id.btnBumpText)
-        val btnOpenDetail = findViewById<Button>(R.id.btnOpenDetail)
-        val demoList = findViewById<RecyclerView>(R.id.demoList)
-
         findViewById<View>(R.id.privacyMaskCard).setReplayPrivacy(ReplayPrivacyMode.Mask)
         findViewById<View>(R.id.privacyUnmaskAlias).setReplayPrivacy(ReplayPrivacyMode.Unmask)
         findViewById<View>(R.id.privacyBlockCard).setReplayPrivacy(ReplayPrivacyMode.Block)
-        ReplayPrivacy.set(findViewById(R.id.demoImage), ReplayPrivacyMode.Default)
-
-        demoList.layoutManager = LinearLayoutManager(this)
-        demoList.adapter = DemoAdapter((1..40).map { "Item $it" })
-
-        btnBumpText.setOnClickListener {
-            tick += 1
+        findViewById<RecyclerView>(R.id.demoList).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = DemoAdapter((1..40).map { "Item $it" })
+        }
+        findViewById<Button>(R.id.btnBumpText).setOnClickListener {
+            session.event("action:bump-text")
+            tick++
             dynamicText.text = "Dynamic text: $tick"
         }
-
-        findViewById<Button>(R.id.btnOpenGlideReplay).setOnClickListener {
-            when (SessionReplay.state()) {
-                null, RecorderState.Idle, RecorderState.Stopped ->
-                    startActivity(android.content.Intent(this, GlideReplayActivity::class.java))
-                else -> toast(getString(R.string.glide_replay_finish_current))
-            }
-        }
-        btnOpenDetail.setOnClickListener {
+        findViewById<Button>(R.id.btnOpenDetail).setOnClickListener {
+            session.event("action:open-detail")
             startActivity(android.content.Intent(this, DetailActivity::class.java))
         }
-        findViewById<Button>(R.id.btnOpenComposeControls).setOnClickListener {
-            startActivity(android.content.Intent(this, ComposeControlsActivity::class.java))
-        }
-        findViewById<Button>(R.id.btnOpenMixedViewCompose).setOnClickListener {
-            startActivity(android.content.Intent(this, MixedViewComposeActivity::class.java))
-        }
+        findViewById<Button>(R.id.btnOpenGlideReplay).setOnClickListener { openIndependentPage(GlideReplayActivity::class.java) }
+        findViewById<Button>(R.id.btnOpenComposeControls).setOnClickListener { openIndependentPage(ComposeControlsActivity::class.java) }
+        findViewById<Button>(R.id.btnOpenMixedViewCompose).setOnClickListener { openIndependentPage(MixedViewComposeActivity::class.java) }
         findViewById<Button>(R.id.btnShowDialog).setOnClickListener {
+            session.event("action:show-dialog")
             showTestDialog()
         }
-        findViewById<Button>(R.id.btnShowPopup).setOnClickListener { anchor ->
-            showTestPopup(anchor)
+        findViewById<Button>(R.id.btnShowPopup).setOnClickListener {
+            session.event("action:show-popup")
+            showTestPopup(it)
         }
-
-        btnExportPak.setOnClickListener {
-            if (keySession.copyEncodedToClipboard(this)) {
-                toast("PAK copied to clipboard. Paste into a safe channel now; do not leave it there.")
-            } else {
-                toast("No portable key available")
-            }
+        findViewById<Button>(R.id.btnExportPak).setOnClickListener {
+            if (session.keys.copyEncodedToClipboard(this)) toast("Key copied. Save it separately from the replay.")
         }
-
-        btnStart.setOnClickListener {
-            val destination = resolveDestination()
-            statusText.text = "Preparing…"
-            btnExportPak.isEnabled = false
-            replayExport.onRecordingStarted()
-            SessionReplay.setScreen("MainActivity")
-            when (destination) {
-                is DemoReplayDestination.Encrypted -> {
-                    lastRecordingEncrypted = true
-                    SessionReplay.startEncrypted(
-                        output = destination.output,
-                        session = ReplaySession(
-                            screenName = "MainActivity",
-                            fileName = destination.output.fileName,
-                        ),
-                    ) { result ->
-                        when (result) {
-                            is ReplayStartResult.Success -> {
-                                if (autoTickOnStart) {
-                                    autoTickEnabled = true
-                                    mainHandler.removeCallbacks(autoTickRunnable)
-                                    mainHandler.post(autoTickRunnable)
-                                }
-                                statusText.text =
-                                    "Encrypted · Recording → ${destination.output.finalFile.absolutePath}"
-                            }
-                            is ReplayStartResult.Failure -> {
-                                keySession.destroy()
-                                lastRecordingEncrypted = false
-                                toast(result.error.message)
-                                statusText.text = "Start failed: ${result.error.message}"
-                            }
-                        }
-                    }
-                }
-                is DemoReplayDestination.Plaintext -> {
-                    lastRecordingEncrypted = false
-                    keySession.destroy()
-                    SessionReplay.start(
-                        output = destination.output,
-                        session = ReplaySession(
-                            screenName = "MainActivity",
-                            fileName = destination.output.fileName,
-                        ),
-                    ) { result ->
-                        when (result) {
-                            is ReplayStartResult.Success -> {
-                                if (autoTickOnStart) {
-                                    autoTickEnabled = true
-                                    mainHandler.removeCallbacks(autoTickRunnable)
-                                    mainHandler.post(autoTickRunnable)
-                                }
-                                statusText.text =
-                                    "Unencrypted · Recording → ${destination.output.finalFile.absolutePath}"
-                            }
-                            is ReplayStartResult.Failure -> {
-                                toast(result.error.message)
-                                statusText.text = "Start failed: ${result.error.message}"
-                            }
-                        }
-                    }
-                }
-            }
+        findViewById<Button>(R.id.btnStart).setOnClickListener {
+            if (session.busy || session.recovering || legacyBusy()) return@setOnClickListener
+            val plaintext = intent.getBooleanExtra(EXTRA_PLAINTEXT_RECORDING, false)
+            if (!session.start(resolveOutputDirectory(), encrypted = !plaintext)) {
+                toast("Encryption unavailable; no plaintext recording was created")
+            } else replayExport.onRecordingStarted()
         }
-
-        btnPause.setOnClickListener {
-            val error = SessionReplay.pause()
-            if (error == null) {
-                autoTickEnabled = false
-                statusText.text = if (lastRecordingEncrypted) "Encrypted · Paused" else "Paused"
-            } else {
-                toast(error.message)
-            }
-        }
-
-        btnResume.setOnClickListener {
-            val error = SessionReplay.resume()
-            if (error == null) {
-                autoTickEnabled = true
-                mainHandler.removeCallbacks(autoTickRunnable)
-                mainHandler.post(autoTickRunnable)
-                statusText.text =
-                    if (lastRecordingEncrypted) "Encrypted · Recording (resumed)" else "Recording (resumed)"
-            } else {
-                toast(error.message)
-            }
-        }
-
-        btnStop.setOnClickListener {
-            autoTickEnabled = false
-            mainHandler.removeCallbacks(autoTickRunnable)
-            statusText.text = "Stopping…"
-            SessionReplay.stop { result ->
-                when (result) {
-                    is ReplayStopResult.Success -> {
-                        statusText.text = formatStopped("Stopped", result.file)
-                        btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
-                        replayExport.onFinished(result.file)
-                        toast("Saved ${result.file.file.name}")
-                    }
-                    is ReplayStopResult.Failure -> {
-                        statusText.text = "Stop failed: ${result.error.message}"
-                        toast(result.error.message)
-                    }
-                }
-            }
-        }
+        findViewById<Button>(R.id.btnPause).setOnClickListener { session.pause() }
+        findViewById<Button>(R.id.btnResume).setOnClickListener { session.resume() }
+        findViewById<Button>(R.id.btnStop).setOnClickListener { session.stop() }
+        findViewById<Button>(R.id.btnRecoverNativeReplay).setOnClickListener { promptForRecoveryKey() }
+        refresh()
     }
 
     override fun onResume() {
         super.onResume()
-        SessionReplay.setAutoStopListener { reason, result ->
-            runOnUiThread {
-                autoTickEnabled = false
-                mainHandler.removeCallbacks(autoTickRunnable)
-                result.onSuccess { file ->
-                    statusText.text = formatStopped("Auto-stopped (${reasonLabel(reason)})", file)
-                    btnExportPak.isEnabled = lastRecordingEncrypted && keySession.hasKey()
-                    replayExport.onFinished(file)
-                    toast("Auto-stopped: ${reasonLabel(reason)}")
-                }.onFailure { error ->
-                    statusText.text = "Auto-stop failed (${reasonLabel(reason)}): ${error.message}"
-                    toast(error.message ?: "auto-stop failed")
-                }
-            }
-        }
-        SessionReplay.setScreen("MainActivity")
+        session.observer = ::refresh
+        session.show(this)
+        refresh()
+    }
+
+    override fun onStop() {
+        session.observer = null
+        session.hide(this)
+        mainHandler.removeCallbacks(autoTickRunnable)
+        super.onStop()
     }
 
     override fun onDestroy() {
-        autoTickEnabled = false
         mainHandler.removeCallbacks(autoTickRunnable)
-        // Process-scoped SessionReplay owns the recorder; do not release on Activity destroy.
         super.onDestroy()
     }
 
-    private fun resolveOutputDirectory(): File {
-        val subdir = intent.getStringExtra(EXTRA_REPLAY_SUBDIR) ?: "replays"
-        val useExternal = intent.getBooleanExtra(EXTRA_USE_EXTERNAL_FILES, false)
-        val base = if (useExternal) {
-            getExternalFilesDir(null) ?: cacheDir
-        } else {
-            cacheDir
-        }
-        return File(base, subdir).also { it.mkdirs() }
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        session.recordTouch(event)
+        return super.dispatchTouchEvent(event)
     }
 
-    private fun resolveDestination(): DemoReplayDestination =
-        DemoReplayDestinations.resolve(
-            intent = intent,
-            directory = resolveOutputDirectory(),
-            defaultEncryptedFileName = "demo-session.replay.enc",
-            defaultPlaintextFileName = "demo-session.replay.pb",
-            keySession = keySession,
-            fileNameExtra = EXTRA_REPLAY_FILE_NAME,
-        )
-
-    private fun formatStopped(prefix: String, file: ReplayFile): String {
-        val protection = when (file.protection) {
-            ReplayProtection.EncryptedPortable -> "Encrypted"
-            ReplayProtection.Plaintext -> "Unencrypted"
-        }
-        return buildString {
-            append(prefix)
-            append(" · ")
-            append(protection)
-            append(" → ")
-            append(file.file.absolutePath)
-            append("\nframes=")
-            append(file.frameCount)
-            append(" events=")
-            append(file.eventCount)
-            append(" dropped=")
-            append(file.droppedSampleCount)
-            if (file.protection == ReplayProtection.EncryptedPortable) {
-                append("\nExport replay file + PAK separately for Desktop Player.")
-            } else {
-                append("\nUse Export replay file to copy out of app storage.")
+    private fun refresh() {
+        val state = session.state
+        val protection = if (session.encrypted) "Encrypted" else "Unencrypted"
+        statusText.text = if (session.recovering) "Recovering…" else when (state) {
+            NativeReplaySession.State.Recording -> "$protection · Recording"
+            NativeReplaySession.State.Paused -> "$protection · Paused"
+            NativeReplaySession.State.Saving -> "Saving…"
+            NativeReplaySession.State.Idle -> session.recoveryMessage ?: when (val result = session.result) {
+                is VisualRecordingResult.Published -> "Saved (${result.reason}) → ${result.file.absolutePath}"
+                is VisualRecordingResult.Failed -> "${result.stage} failed: ${result.cause.message}"
+                null -> session.recovery?.let { "Recovered (${it.completion}) → ${it.file.absolutePath}" } ?: "Idle"
             }
         }
+        findViewById<Button>(R.id.btnStart).isEnabled = !session.busy && !session.recovering
+        findViewById<Button>(R.id.btnPause).isEnabled = state == NativeReplaySession.State.Recording
+        findViewById<Button>(R.id.btnResume).isEnabled = state == NativeReplaySession.State.Paused
+        findViewById<Button>(R.id.btnStop).isEnabled = state == NativeReplaySession.State.Recording || state == NativeReplaySession.State.Paused
+        findViewById<Button>(R.id.btnExportPak).isEnabled = session.keys.hasKey()
+        findViewById<Button>(R.id.btnRecoverNativeReplay).isEnabled = !session.busy && !session.recovering
+        replayExport.refreshEnabled()
+        mainHandler.removeCallbacks(autoTickRunnable)
+        if (state == NativeReplaySession.State.Recording && autoTickOnStart) mainHandler.postDelayed(autoTickRunnable, 750L)
     }
 
-    private fun reportPendingRecovery(results: List<PendingReplayRecoveryResult>) {
-        val needsKey = results.filterIsInstance<PendingReplayRecoveryResult.NeedsPortableKey>()
-        if (needsKey.isEmpty()) return
-        statusText.text =
-            "NeedsPortableKey: ${needsKey.size} encrypted pending file(s) — no plaintext fallback"
+    private fun legacyBusy(): Boolean = when (SessionReplay.state()) {
+        null, RecorderState.Idle, RecorderState.Stopped -> false
+        else -> { toast("Finish the current recording first"); true }
+    }
+
+    private fun openIndependentPage(page: Class<out AppCompatActivity>) {
+        if (session.busy || session.recovering || legacyBusy()) {
+            toast("Finish the current recording first")
+            return
+        }
+        startActivity(android.content.Intent(this, page))
+    }
+
+    private fun resolveOutputDirectory(): File {
+        val subdir = intent.getStringExtra(EXTRA_REPLAY_SUBDIR) ?: "native-replays-v3"
+        val base = if (intent.getBooleanExtra(EXTRA_USE_EXTERNAL_FILES, false)) getExternalFilesDir(null) ?: filesDir else filesDir
+        return File(base, subdir)
+    }
+
+    private fun promptForRecoveryKey() {
+        if (session.busy || session.recovering) return
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = "Access key (empty for plaintext)"
+            isSaveEnabled = false
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Recover native recordings")
+            .setMessage("Enter the original access key. Keep it separate from the replay file.")
+            .setView(input)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("Recover", null)
+            .create()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener { input.text.clear() }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val text = input.text
+            val key = if (text.isEmpty()) null else {
+                val chars = CharArray(text.length) { text[it] }
+                val decoded = try { ReplayPortableKey.decodeBase64Url(chars) } finally { chars.fill('\u0000') }
+                decoded.getOrElse { input.error = "Invalid access key"; return@setOnClickListener }
+            }
+            dialog.dismiss()
+            session.recover(resolveOutputDirectory(), key)
+        }
     }
 
     private fun showTestDialog() {
-        var binding: ReplayWindowBinding? = null
+        var binding: VisualRecording.WindowBinding? = null
         val dialog = AlertDialog.Builder(this)
             .setTitle("Confirm Dialog")
             .setMessage("Dialog window for multi-window replay capture.")
             .setPositiveButton("OK", null)
             .setNegativeButton("Cancel", null)
             .create()
-        dialog.setOnDismissListener {
-            binding?.detach()
-            binding = null
-        }
+        dialog.setOnDismissListener { binding?.detach(); binding = null }
         dialog.show()
-        binding = SessionReplay.attachDialog(dialog, "ConfirmDialog")
-        if (binding == null) {
-            toast("Dialog attach skipped (not recording?)")
-        }
+        binding = dialog.window?.let(session::attachDialog)
     }
 
     private fun showTestPopup(anchor: View) {
@@ -370,13 +247,13 @@ class MainActivity : AppCompatActivity() {
             elevation = 8f * density
             isOutsideTouchable = true
         }
-        var binding: ReplayWindowBinding? = null
+        var binding: VisualRecording.WindowBinding? = null
         popup.setOnDismissListener {
             binding?.detach()
             binding = null
         }
         popup.showAsDropDown(anchor, 0, (4 * density).toInt(), Gravity.START)
-        binding = SessionReplay.attachPopup(popup, "ActionPopup", captureTouches = true)
+        binding = session.attachPopup(popup, window)
         if (binding == null) {
             toast("Popup attach skipped (not recording?)")
         }
@@ -386,14 +263,8 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-    private fun reasonLabel(reason: RecordingStopReason): String = when (reason) {
-        RecordingStopReason.UserRequested -> "user"
-        RecordingStopReason.DurationLimit -> "duration"
-        RecordingStopReason.FileSizeLimit -> "file size"
-        RecordingStopReason.LowDiskSpace -> "low disk"
-    }
-
     companion object {
+        // Historical filename extra is retained for callers; VSC3 always reserves a unique filename.
         const val EXTRA_REPLAY_FILE_NAME = "replay_file_name"
         const val EXTRA_REPLAY_SUBDIR = "replay_subdir"
         const val EXTRA_USE_EXTERNAL_FILES = "use_external_files"

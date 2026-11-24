@@ -83,7 +83,8 @@ sealed interface SinkResult {
     data class Success(
         /** Staged temp file ready for atomic promote (JSON `.replay.tmp` or Protobuf `.replay.pb.tmp`). */
         val stagedFile: File,
-        val format: `fun`.abbas.replay.protocol.ReplayPayloadFormat,
+        /** Null for standalone experimental formats not registered for encrypted envelopes. */
+        val format: `fun`.abbas.replay.protocol.ReplayPayloadFormat?,
         val frameCount: Int,
         val eventCount: Int,
         val estimatedDocumentBytes: Long,

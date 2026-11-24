@@ -2,7 +2,7 @@ package `fun`.abbas.replay.recorder
 
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import `fun`.abbas.replay.MainActivity
+import `fun`.abbas.replay.LegacyMainActivity as MainActivity
 import `fun`.abbas.replay.recorder.api.RecorderState
 import `fun`.abbas.replay.recorder.api.ReplayOutput
 import `fun`.abbas.replay.recorder.api.ReplayStartResult

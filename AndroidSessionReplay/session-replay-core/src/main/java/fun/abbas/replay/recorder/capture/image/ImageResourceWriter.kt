@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.capture.image
 
+import `fun`.abbas.replay.recorder.api.replayTrace
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -19,7 +20,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** Runs on the serial writer, before the sampled snapshot can reach the scene aggregator. */
-internal class ImageResourceWriter(private val sink: RecordingReplaySink) {
+internal class ImageResourceWriter(private val sink: RecordingReplaySink, losslessWebp: Boolean = false) {
+    private val useWebp=losslessWebp && android.os.Build.VERSION.SDK_INT>=30
     private val main = Handler(Looper.getMainLooper())
     private val acceptedIds = HashSet<String>()
     private var acceptedBytes = 0L
@@ -30,7 +32,7 @@ internal class ImageResourceWriter(private val sink: RecordingReplaySink) {
 
     fun write(sample: ImageSample) {
         try {
-            writeIfCurrent(sample)
+            replayTrace("Replay.imageWrite") { writeIfCurrent(sample) }
         } finally {
             sample.release()
         }
@@ -39,10 +41,10 @@ internal class ImageResourceWriter(private val sink: RecordingReplaySink) {
     private fun writeIfCurrent(sample: ImageSample) {
         if (sink.failure != null || !isCurrent(sample)) return
         val bitmap = sample.bitmap
-        val fingerprint = bitmap?.let(::fingerprint)
+        val fingerprint = replayTrace("Replay.pixelHash") { bitmap?.let(::fingerprint) }
         val cached = fingerprint?.let(pixelIds::get)
-        val bytes = if (bitmap != null && cached == null) encode(bitmap) else null
-        if (!validate(sample)) return
+        val bytes = replayTrace("Replay.imageEncode") { if (bitmap != null && cached == null) encode(bitmap) else null }
+        if (!replayTrace("Replay.imageValidateWait") { validate(sample) }) return
 
         if (cached != null) {
             sample.reference.resourceId = cached
@@ -65,7 +67,7 @@ internal class ImageResourceWriter(private val sink: RecordingReplaySink) {
             val resource = ReplayResource(
                 id = id,
                 type = "image",
-                mimeType = "image/png",
+                mimeType = if(useWebp) "image/webp" else "image/png",
                 width = bitmap.width,
                 height = bitmap.height,
                 byteSize = bytes.size.toLong(),
@@ -119,7 +121,7 @@ internal class ImageResourceWriter(private val sink: RecordingReplaySink) {
 
     private fun encode(bitmap: Bitmap): ByteArray? {
         val output = ByteArrayOutputStream()
-        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) return null
+        if (!bitmap.compress(if(useWebp) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.PNG, if(useWebp) 60 else 100, output)) return null
         // Leave room for Base64 and metadata in a 256 KiB JSON segment.
         if (output.size() > 160 * 1024) return null
         return output.toByteArray()

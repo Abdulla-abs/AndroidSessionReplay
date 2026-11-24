@@ -14,11 +14,14 @@ object DesktopReplayFilePicker {
         val chooser = JFileChooser().apply {
             dialogTitle = "Open Session Replay"
             fileFilter = FileNameExtensionFilter(
-                "Replay files (*.replay, *.replay.pb, *.replay.enc, *.json)",
+                "Replay files (*.replay, *.replay.pb, *.replay.vsc, *.vsc3, *.replay.enc, *.json, *.bin)",
                 "replay",
                 "pb",
+                "vsc",
+                "vsc3",
                 "enc",
                 "json",
+                "bin", // Some Android document providers export octet-stream recordings as .bin.
             )
             isAcceptAllFileFilterUsed = true
         }

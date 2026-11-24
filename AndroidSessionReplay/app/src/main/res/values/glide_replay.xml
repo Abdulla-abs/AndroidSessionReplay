@@ -2,10 +2,9 @@
 <resources>
     <string name="glide_replay_title">Glide 录制验证</string>
     <string name="glide_replay_finish_current">请先结束当前录制</string>
-    <string name="glide_replay_idle">就绪 · Protobuf 录制</string>
+    <string name="glide_replay_idle">就绪 · VSC3 录制</string>
     <string name="glide_replay_start">开始录制</string>
     <string name="glide_replay_stop">停止录制</string>
-    <string name="glide_replay_preparing">正在准备录制…</string>
     <string name="glide_replay_recording">正在录制</string>
     <string name="glide_replay_saving">正在保存…</string>
     <string name="glide_replay_saved">已保存 %1$s</string>
@@ -16,6 +15,19 @@
     <string name="glide_replay_fail">模拟加载失败</string>
     <string name="glide_replay_clear">清空图片</string>
     <string name="glide_replay_export">导出回放</string>
+    <string name="glide_replay_start_encrypted">开始加密录制</string>
+    <string name="glide_replay_recover">恢复加密录制</string>
+    <string name="glide_replay_key_title">访问密钥</string>
+    <string name="glide_replay_key_instructions">长按复制密钥并单独保存。桌面播放和重启后恢复都需要此密钥。</string>
+    <string name="glide_replay_key_confirm">已保存，开始录制</string>
+    <string name="glide_replay_recover_instructions">输入录制时保存的密钥。留空可检查是否存在待恢复录制。</string>
+    <string name="glide_replay_key_invalid">请输入 43 个字符的可移植访问密钥</string>
+    <string name="glide_replay_encryption_unsupported">此设备不支持 VSC3 加密</string>
+    <string name="glide_replay_key_required">待恢复录制需要访问密钥</string>
+    <string name="glide_replay_auth_failed">认证失败，待恢复文件已保留</string>
+    <string name="glide_replay_recovery_failed">恢复失败</string>
+    <string name="glide_replay_nothing_to_recover">没有待恢复的加密录制</string>
+    <string name="glide_replay_recovered">已恢复 %1$s</string>
     <color name="glide_fixture_loading">#627384</color>
     <color name="glide_fixture_error">#A0363A</color>
 </resources>

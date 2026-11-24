@@ -26,6 +26,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import `fun`.abbas.replay.format.VisualRecordingReader
 import `fun`.abbas.session_replay_player.file.DesktopReplayFilePicker
 import `fun`.abbas.session_replay_player.player.model.PlayerAction
 import `fun`.abbas.session_replay_player.player.model.PlayerEvent
@@ -52,24 +53,37 @@ import kotlinx.coroutines.withContext
 private data class PendingEncryptedOpen(
     val name: String,
     val file: File,
+    val visual: Boolean = false,
 )
+
+private data class VisualOpen(val file: File, val key: ReplayPortableKey? = null)
 
 @Composable
 fun ReplayPlayerScreen(
     viewModel: ReplayPlayerViewModel = viewModel {
         ReplayPlayerViewModel(resourceLoader = createJvmReplayResourceLoader())
     },
+    pickReplayFile: () -> DesktopReplayFilePicker.PickedPath? = DesktopReplayFilePicker::pickReplayFile,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var pendingEncrypted by remember { mutableStateOf<PendingEncryptedOpen?>(null) }
+    var visualFile by remember { mutableStateOf<VisualOpen?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 PlayerEvent.RequestOpenFile -> {
-                    val picked = DesktopReplayFilePicker.pickReplayFile() ?: return@collect
+                    val picked = pickReplayFile() ?: return@collect
+                    if (withContext(Dispatchers.IO) { VisualRecordingReader.requiresKey(picked.file) }) {
+                        pendingEncrypted = PendingEncryptedOpen(picked.name, picked.file, visual = true)
+                        return@collect
+                    }
+                    if (withContext(Dispatchers.IO) { VisualRecordingReader.recognizes(picked.file) }) {
+                        visualFile = VisualOpen(picked.file)
+                        return@collect
+                    }
                     when (val kind = ReplayContainerDetector.detect(picked.file)) {
                         ReplayContainerKind.EncryptedEnvelopeV1 -> {
                             pendingEncrypted = PendingEncryptedOpen(picked.name, picked.file)
@@ -103,7 +117,7 @@ fun ReplayPlayerScreen(
                                 },
                             )
                         }
-                        ReplayContainerKind.PlaintextProtobuf -> {
+                        ReplayContainerKind.PlaintextVisual, ReplayContainerKind.PlaintextProtobuf -> {
                             val documentResult = withContext(Dispatchers.IO) {
                                 ReplayContainerDetector.decodeDocument(picked.file)
                             }
@@ -121,7 +135,7 @@ fun ReplayPlayerScreen(
                                     if (error is CancellationException) throw error
                                     val message = when (error) {
                                         is ReplayDecodeError -> ReplayCore.mapErrorMessage(error)
-                                        else -> "Failed to read protobuf replay: ${error.message ?: "unknown error"}"
+                                        else -> "Failed to read binary replay: ${error.message ?: "unknown error"}"
                                     }
                                     viewModel.onAction(PlayerAction.LoadFailed(message = message))
                                 },
@@ -154,6 +168,10 @@ fun ReplayPlayerScreen(
                     onSuccess = { key ->
                         val open = pending
                         pendingEncrypted = null
+                        if (open.visual) {
+                            visualFile = VisualOpen(open.file, key)
+                            return@fold
+                        }
                         // Parent composition scope — do not key a LaunchedEffect on a request
                         // that is cleared mid-flight (that cancels decrypt and surfaces as
                         // "The coroutine scope left the composition" / cancellation noise).
@@ -202,10 +220,20 @@ fun ReplayPlayerScreen(
         )
     }
 
-    ReplayPlayerContent(
-        state = state,
-        onAction = viewModel::onAction,
-    )
+    val visual = visualFile
+    if (visual != null) {
+        VisualReplayPane(
+            visual.file,
+            visual.key,
+            onClose = { visualFile = null },
+            onRetryKey = {
+                visualFile = null
+                pendingEncrypted = PendingEncryptedOpen(visual.file.name, visual.file, visual = true)
+            },
+        )
+    } else {
+        ReplayPlayerContent(state = state, onAction = viewModel::onAction)
+    }
 }
 
 /**

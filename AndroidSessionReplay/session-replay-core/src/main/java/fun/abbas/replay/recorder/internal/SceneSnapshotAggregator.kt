@@ -24,6 +24,7 @@ internal class SceneSnapshotAggregator(
 
     private val lastKnown = LinkedHashMap<String, ReplayWindowSnapshot>()
     private val pending = LinkedHashMap<String, ReplayWindowSnapshot>()
+    private val sources = HashMap<String, Any>()
     private var bucketStart = Long.MIN_VALUE
     private var bucketLatest = Long.MIN_VALUE
     private var forceFull = false
@@ -32,7 +33,7 @@ internal class SceneSnapshotAggregator(
         require(bucketMs > 0L)
     }
 
-    fun accept(snapshot: ReplayWindowSnapshot, timestampMs: Long, requireFull: Boolean = false) {
+    fun accept(snapshot: ReplayWindowSnapshot, timestampMs: Long, requireFull: Boolean = false, source: Any? = null) {
         if (bucketStart == Long.MIN_VALUE) {
             bucketStart = timestampMs
             bucketLatest = timestampMs
@@ -44,19 +45,24 @@ internal class SceneSnapshotAggregator(
             bucketLatest = timestampMs
         }
         pending[snapshot.id] = snapshot
+        if (source != null) sources[snapshot.id] = source
         forceFull = forceFull || requireFull
     }
 
-    fun acceptIfChanged(snapshot: ReplayWindowSnapshot, timestampMs: Long) {
+    fun isCurrentSource(windowId: String, source: Any): Boolean = sources[windowId] === source
+
+    fun acceptIfChanged(snapshot: ReplayWindowSnapshot, timestampMs: Long, source: Any? = null) {
         if ((pending[snapshot.id] ?: lastKnown[snapshot.id]) != snapshot) {
-            accept(snapshot, timestampMs)
+            accept(snapshot, timestampMs, source = source)
+        } else if (source != null) {
+            sources[snapshot.id] = source
         }
     }
 
     /** Attach starts a new scene immediately so the player can seek to the attach instant. */
-    fun onAttach(snapshot: ReplayWindowSnapshot, timestampMs: Long) {
+    fun onAttach(snapshot: ReplayWindowSnapshot, timestampMs: Long, source: Any? = null) {
         flush()
-        accept(snapshot, timestampMs, requireFull = true)
+        accept(snapshot, timestampMs, requireFull = true, source = source)
         flush()
     }
 
@@ -65,6 +71,7 @@ internal class SceneSnapshotAggregator(
         flush()
         lastKnown.remove(windowId)
         pending.remove(windowId)
+        sources.remove(windowId)
         emit(timestampMs, lastKnown.values.toList(), true)
     }
 
@@ -75,11 +82,10 @@ internal class SceneSnapshotAggregator(
             bucketLatest = Long.MIN_VALUE
             return
         }
-        val merged = LinkedHashMap(lastKnown)
         for ((id, snap) in pending) {
-            merged[id] = snap
+            lastKnown[id] = snap
         }
-        if (merged.isEmpty()) {
+        if (lastKnown.isEmpty()) {
             pending.clear()
             bucketStart = Long.MIN_VALUE
             bucketLatest = Long.MIN_VALUE
@@ -90,10 +96,8 @@ internal class SceneSnapshotAggregator(
             bucketStart != Long.MIN_VALUE -> bucketStart
             else -> 0L
         }
-        emit(timestamp, merged.values.toList(), forceFull)
+        emit(timestamp, lastKnown.values.toList(), forceFull)
         forceFull = false
-        lastKnown.clear()
-        lastKnown.putAll(merged)
         pending.clear()
         bucketStart = Long.MIN_VALUE
         bucketLatest = Long.MIN_VALUE

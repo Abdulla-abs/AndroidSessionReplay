@@ -1,5 +1,9 @@
 # Format Compatibility Policy
 
+## VSC3
+
+VSC3 修订版 1 的明文 `ASRVSC3\x01` 和加密 `VSC3ENC1` 字节布局于 2026-11-12 冻结。修订版 2 使用 `ASRVSC3\x02` 和 `VSC3ENC2`，支持引用同一会话已提交的旧图片。桌面播放器可读取两个修订版和早期明文预览版。`replay-import` 可将历史 JSON、ASRP 和旧加密文件转换为 VSC3。 [VSC3 字节协议](../../docs/visual-scene-v3-protocol.md)
+
 ## Current versions
 
 冻结的 **JSON** 格式标识：

@@ -29,6 +29,12 @@ object ViewTreeSignature {
             mix(System.identityHashCode(view).toLong())
             mix(view.visibility.toLong())
             mix(java.lang.Float.floatToIntBits(view.alpha).toLong())
+            // Image polling no longer provides incidental scene snapshots. A pure
+            // translation/scroll must independently trigger the configured scene cadence.
+            mix(java.lang.Float.floatToIntBits(view.translationX).toLong())
+            mix(java.lang.Float.floatToIntBits(view.translationY).toLong())
+            mix(view.scrollX.toLong())
+            mix(view.scrollY.toLong())
             mix(view.left.toLong())
             mix(view.top.toLong())
             mix(view.right.toLong())

@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SceneSnapshotAggregatorTest {
+    @Test fun imageSourceCannotResurrectReplacedOrDetachedScene() {
+        val emitted = mutableListOf<List<ReplayWindowSnapshot>>()
+        val aggregator = SceneSnapshotAggregator(16) { _, snapshots -> emitted += snapshots }
+        val first = Any(); val next = Any()
+        aggregator.accept(window("activity", 0, "old"), 0, source = first)
+        aggregator.flush()
+        aggregator.accept(window("activity", 0, "new"), 20, source = next)
+        assertTrue(!aggregator.isCurrentSource("activity", first))
+        assertTrue(aggregator.isCurrentSource("activity", next))
+        aggregator.flush()
+        assertEquals("old", emitted[0].single().name)
+        assertEquals("new", emitted[1].single().name)
+        aggregator.onDetach("activity", 30)
+        assertTrue(!aggregator.isCurrentSource("activity", next))
+    }
     @Test
     fun coalescesWindowsInSameTimeBucket() {
         val emitted = mutableListOf<List<ReplayWindowSnapshot>>()

@@ -7,6 +7,7 @@ import androidx.appcompat.app.AlertDialog
 import `fun`.abbas.replay.recorder.DemoReplayArtifacts
 import `fun`.abbas.replay.recorder.DemoReplayFileExport
 import `fun`.abbas.replay.recorder.api.ReplayFile
+import java.io.File
 
 /**
  * Wires Demo "Export replay file" (Save as… / Share…) without bundling PAK.
@@ -45,6 +46,10 @@ class DemoReplayExportHost(
     }
 
     fun onFinished(file: ReplayFile) {
+        onFinished(file.file)
+    }
+
+    fun onFinished(file: File) {
         artifacts.remember(file)
         refreshEnabled()
     }

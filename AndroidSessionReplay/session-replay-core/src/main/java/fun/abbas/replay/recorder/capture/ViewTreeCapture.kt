@@ -190,4 +190,7 @@ data class CapturedTree(
     val dimAmount: Double = 0.0,
 ) {
     internal var images: CapturedImages? = null
+    // Writer-thread-only caches. Geometry is immutable and shared by image-update tasks.
+    internal var resolvedSnapshot: `fun`.abbas.replay.recorder.writer.model.ReplayWindowSnapshot? = null
+    internal var imageNodeIndices: Map<Long, Int>? = null
 }

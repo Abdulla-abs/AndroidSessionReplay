@@ -127,6 +127,7 @@ internal class DefaultSessionReplayBackend(
 
     private fun resolveFileName(session: ReplaySession): String {
         return when (config.encoding) {
+            `fun`.abbas.replay.recorder.api.ReplayEncoding.VISUAL_V2 -> if(session.fileName.endsWith(".replay.vsc")) session.fileName else session.fileName.removeSuffix(".replay")+".replay.vsc"
             `fun`.abbas.replay.recorder.api.ReplayEncoding.JSON_V1 -> session.fileName
             `fun`.abbas.replay.recorder.api.ReplayEncoding.PROTOBUF_V1 -> when {
                 session.fileName.endsWith(".replay.pb") -> session.fileName

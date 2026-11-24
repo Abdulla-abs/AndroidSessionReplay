@@ -1,5 +1,6 @@
 package `fun`.abbas.replay.recorder.capture
 
+import `fun`.abbas.replay.recorder.api.replayTrace
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -11,6 +12,7 @@ import android.view.WindowManager
 import `fun`.abbas.replay.recorder.capture.image.CapturedImages
 import `fun`.abbas.replay.recorder.capture.image.ImageCapture
 import `fun`.abbas.replay.recorder.capture.image.ImageReference
+import `fun`.abbas.replay.recorder.core.BuildConfig
 import androidx.recyclerview.widget.RecyclerView
 import `fun`.abbas.replay.recorder.capture.compose.ReplayComposeRegistry
 import `fun`.abbas.replay.recorder.internal.OfferResult
@@ -73,16 +75,33 @@ class WindowCaptureSession(
     }
     private var lastImagePollMs = Long.MIN_VALUE / 2
     private var nextImagePollMs = Long.MAX_VALUE
+    private var latestTree: CapturedTree? = null
     private val imagePoll = Runnable {
         nextImagePollMs = Long.MAX_VALUE
         if (!stopped && isRecording()) {
             lastImagePollMs = SystemClock.uptimeMillis()
-            if (decorView.isAttachedToWindow && decorView.windowVisibility == View.VISIBLE) {
-                val tree = timedCapture(pollImages = true)
-                val timestampMs = tree.images?.sample?.capturedAtMs ?: elapsedMs()
-                val periodicDue = timestampMs - lastFullSnapshotMs >= fullSnapshotIntervalMs
-                if (periodicDue) lastFullSnapshotMs = timestampMs
-                offerTask(RecorderTask.FullSnapshot(timestampMs, tree, critical = periodicDue))
+            if (canCaptureImages()) {
+                // Keep the existing periodic checkpoint even when a static window has no pre-draw.
+                if (elapsedMs() - lastFullSnapshotMs >= fullSnapshotIntervalMs) {
+                    captureFullSnapshot(critical = true)
+                }
+                val tree = latestTree
+                val references = tree?.images?.references
+                if (tree != null && references != null) {
+                    val images = replayTrace("Replay.imagePoll") {
+                        checkNotNull(imageCapture).poll(decorView, references, elapsedMs, checkNotNull(validateImageWindow))
+                    }
+                    if (images.sceneChanged) {
+                        // Actual drawable/privacy changes need a new scene; ordinary image polling does not.
+                        val updated = timedCapture(pollImages = true)
+                        val timestamp = updated.images?.samples?.firstOrNull()?.capturedAtMs ?: elapsedMs()
+                        offerTask(RecorderTask.FullSnapshot(timestamp, updated, critical = false))
+                    } else if (images.samples.isNotEmpty()) {
+                        offerTask(RecorderTask.ImageUpdate(images.samples.first().capturedAtMs, tree, images))
+                    }
+                }
+            } else {
+                imageCapture?.stop()
             }
             scheduleImagePoll(active = false)
         }
@@ -96,7 +115,8 @@ class WindowCaptureSession(
     private fun scheduleImagePoll(active: Boolean) {
         val handler = imageHandler ?: return
         val now = SystemClock.uptimeMillis()
-        val whenMs = if (active) maxOf(now, lastImagePollMs + 250L) else now + 1_000L
+        val pendingIntervalMs = if (BuildConfig.VSC3_BASELINE_PNG) sampleIntervalMs else 50L
+        val whenMs = if (imageCapture?.hasPendingImages() == true) maxOf(now, lastImagePollMs + pendingIntervalMs) else if (active) maxOf(now, lastImagePollMs + 250L) else now + 1_000L
         if (whenMs >= nextImagePollMs) return
         nextImagePollMs = whenMs
         handler.removeCallbacks(imagePoll)
@@ -180,6 +200,7 @@ class WindowCaptureSession(
         stopped = true
         imageHandler?.removeCallbacks(imagePoll)
         imageCapture?.stop()
+        latestTree = null
         val observer = decorView.viewTreeObserver
         if (observer.isAlive) {
             observer.removeOnPreDrawListener(preDrawListener)
@@ -282,14 +303,14 @@ class WindowCaptureSession(
         }
     }
 
-    private fun timedSignature(): Long {
+    private fun timedSignature(): Long = replayTrace("Replay.signature") {
         val startNs = SystemClock.elapsedRealtimeNanos()
         val signature = ViewTreeSignature.compute(decorView, privacyMask, composeRegistry)
         metrics?.signature?.record(SystemClock.elapsedRealtimeNanos() - startNs)
-        return signature
+        signature
     }
 
-    private fun timedCapture(pollImages: Boolean = false): CapturedTree {
+    private fun timedCapture(pollImages: Boolean = false): CapturedTree = replayTrace("Replay.tree") {
         val startNs = SystemClock.elapsedRealtimeNanos()
         val location = IntArray(2)
         decorView.getLocationOnScreen(location)
@@ -318,10 +339,11 @@ class WindowCaptureSession(
                 decorView, references, pollImages, elapsedMs, checkNotNull(validateImageWindow),
             )
         } else if (pollImages) {
-            tree.images = CapturedImages(emptyMap(), sample = null, polling = true)
+            tree.images = CapturedImages(emptyMap(), samples = emptyList(), polling = true)
         }
         metrics?.capture?.record(SystemClock.elapsedRealtimeNanos() - startNs)
-        return tree
+        latestTree = tree
+        tree
     }
 
     private fun handleTouch(event: MotionEvent) {

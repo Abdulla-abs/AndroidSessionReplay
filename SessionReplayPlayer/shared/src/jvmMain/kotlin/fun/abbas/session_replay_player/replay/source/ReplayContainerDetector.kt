@@ -18,6 +18,7 @@ import java.nio.file.Path
 sealed class ReplayContainerKind {
     data object PlaintextJson : ReplayContainerKind()
     data object PlaintextProtobuf : ReplayContainerKind()
+    data object PlaintextVisual : ReplayContainerKind()
     /** ASRENC01 or ASRENC02 encrypted envelope. */
     data object EncryptedEnvelopeV1 : ReplayContainerKind()
     data class Unknown(val reason: String) : ReplayContainerKind()
@@ -51,6 +52,8 @@ object ReplayContainerDetector {
                     magic[3] == ProtocolConstants.MAGIC_BYTES[3]
                 ) {
                     ReplayContainerKind.PlaintextProtobuf
+                } else if (String(magic,0,4,Charsets.US_ASCII)=="VSC2") {
+                    ReplayContainerKind.PlaintextVisual
                 } else if (magic[0] == '{'.code.toByte()) {
                     ReplayContainerKind.PlaintextJson
                 } else if (file.name.endsWith(".replay.pb", ignoreCase = true)) {
@@ -95,7 +98,7 @@ object ReplayContainerDetector {
             }
             ReplayContainerKind.PlaintextJson ->
                 ReplaySource.fromFile(file = file, maxFileBytes = maxJsonBytes)
-            ReplayContainerKind.PlaintextProtobuf ->
+            ReplayContainerKind.PlaintextVisual, ReplayContainerKind.PlaintextProtobuf ->
                 throw ReplayEnvelopeError.MalformedEnvelope(
                     "ASRP protobuf is binary; use ReplayContainerDetector.decodeDocument",
                 )
@@ -136,6 +139,7 @@ object ReplayContainerDetector {
                         ),
                     )
                 }
+            ReplayContainerKind.PlaintextVisual -> `fun`.abbas.session_replay_player.replay.decoder.VisualReplayDecoder.decode(file,maxBytes)
             ReplayContainerKind.PlaintextProtobuf ->
                 ProtoReplayDecoder.decode(file = file, maxFileBytes = maxBytes)
             ReplayContainerKind.EncryptedEnvelopeV1 -> {

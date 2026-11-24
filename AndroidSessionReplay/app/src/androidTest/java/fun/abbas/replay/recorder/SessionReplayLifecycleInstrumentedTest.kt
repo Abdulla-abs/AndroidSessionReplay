@@ -9,8 +9,8 @@ import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import `fun`.abbas.replay.DetailActivity
-import `fun`.abbas.replay.MainActivity
+import `fun`.abbas.replay.LegacyDetailActivity as DetailActivity
+import `fun`.abbas.replay.LegacyMainActivity as MainActivity
 import `fun`.abbas.replay.R
 import `fun`.abbas.replay.recorder.api.PendingReplayRecoveryResult
 import `fun`.abbas.replay.recorder.api.RecorderState

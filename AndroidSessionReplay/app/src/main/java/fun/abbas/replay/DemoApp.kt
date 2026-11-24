@@ -12,19 +12,15 @@ import `fun`.abbas.replay.recorder.api.SessionReplayConfig
 import java.io.File
 
 /**
- * Demo process scope. Holds the portable-key session across Activity recreation
- * (rotation, dark mode, etc.) so an already-written `.replay.enc` can still export PAK.
- *
- * Recording is owned by [SessionReplay] (process-scoped). Activities must not create
- * their own recorder instances for the main Demo path.
- *
- * Demo default encoding is [ReplayEncoding.PROTOBUF_V1]. Plaintext writes `.replay.pb`;
- * encrypted writes `.replay.enc` with Protobuf inner payload (envelope `payload.format=protobuf`).
+ * Process scope for independent native VSC3, Glide, and historical demo sessions.
+ * Native home/detail recording uses [nativeReplay]. The old facade remains initialized
+ * for Compose pages, performance comparisons, and debug-only historical fixtures.
  */
 class DemoApp : Application() {
     val portableKeySession = DemoPortableKeySession()
     val replayArtifacts = DemoReplayArtifacts()
     val glideReplayArtifacts = DemoReplayArtifacts()
+    val nativeReplay by lazy { NativeReplaySession(this) }
 
     override fun onCreate() {
         super.onCreate()

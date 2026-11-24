@@ -8,6 +8,7 @@ fun ReplayPayloadFormat.Companion.fromEncoding(encoding: ReplayEncoding): Replay
     when (encoding) {
         ReplayEncoding.JSON_V1 -> ReplayPayloadFormat.JSON_V1
         ReplayEncoding.PROTOBUF_V1 -> ReplayPayloadFormat.PROTOBUF_V1
+        ReplayEncoding.VISUAL_V2 -> error("VISUAL_V2 supports plaintext output only")
     }
 
 fun ReplayPayloadFormat.toEncoding(): ReplayEncoding = when (this) {

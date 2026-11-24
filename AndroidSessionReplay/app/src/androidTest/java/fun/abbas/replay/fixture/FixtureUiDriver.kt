@@ -12,7 +12,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
 import `fun`.abbas.replay.ComposeControlsActivity
-import `fun`.abbas.replay.MainActivity
+import `fun`.abbas.replay.LegacyMainActivity as MainActivity
 import `fun`.abbas.replay.MixedViewComposeActivity
 import `fun`.abbas.replay.R
 import `fun`.abbas.replay.recorder.SessionReplayTestSupport

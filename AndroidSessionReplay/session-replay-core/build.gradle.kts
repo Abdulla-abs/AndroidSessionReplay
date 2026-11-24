@@ -20,6 +20,14 @@ android {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "VSC3_BASELINE_PNG", "false")
+    }
+
+    buildTypes {
+        debug {
+            val baseline = providers.gradleProperty("vsc3BaselinePng").map { it == "true" }.orElse(false)
+            buildConfigField("boolean", "VSC3_BASELINE_PNG", baseline.get().toString())
+        }
     }
 
     compileOptions {
@@ -32,6 +40,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 

@@ -15,6 +15,14 @@ sealed interface RecorderTask {
         override val critical: Boolean,
     ) : RecorderTask
 
+    /** Shares immutable scene geometry; only sampled pixels and committed image IDs change. */
+    data class ImageUpdate internal constructor(
+        val timestampMs: Long,
+        val tree: CapturedTree,
+        internal val images: `fun`.abbas.replay.recorder.capture.image.CapturedImages,
+        override val critical: Boolean = false,
+    ) : RecorderTask
+
     /** Forces scene aggregator attach flush (new window visible). */
     data class WindowAttached(
         val timestampMs: Long,
@@ -38,7 +46,8 @@ sealed interface RecorderTask {
 }
 
 private fun RecorderTask.releaseImageSample() {
-    (this as? RecorderTask.FullSnapshot)?.tree?.images?.sample?.release()
+    if (this is RecorderTask.ImageUpdate) images.samples.forEach { it.release() }
+    (this as? RecorderTask.FullSnapshot)?.tree?.images?.samples?.forEach { it.release() }
 }
 
 sealed interface OfferResult {

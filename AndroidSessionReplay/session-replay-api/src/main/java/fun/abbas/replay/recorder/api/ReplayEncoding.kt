@@ -10,4 +10,6 @@ enum class ReplayEncoding {
 
     /** ASRP framed Protobuf v1 (`.replay.pb`, or Protobuf inner `.replay.enc`). */
     PROTOBUF_V1,
+    /** Standalone visual stream; plaintext `.replay.vsc`, no encrypted-envelope support yet. */
+    VISUAL_V2,
 }
