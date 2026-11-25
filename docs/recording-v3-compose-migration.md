@@ -77,3 +77,5 @@ $env:VSC3_COMPOSE_MIGRATION_DIR = (Resolve-Path build/compose-migration-20261125
 ## 后续工作
 
 API 19 真机验收继续暂缓。正式制品发布、原生主页面加密录制的实际强停与系统导出仍待完成。本轮不重做磁盘耗尽、长时内存或性能基线，也不扩展 Compose 图片和复杂绘制能力的承诺。
+
+2026-11-25 后续更新：原生加密实际强停与系统导出已通过独立验收，见[专项报告](recording-v3-native-encrypted-force-stop.md)。API 19 真机、正式发布和 Compose 能力扩展仍待完成。

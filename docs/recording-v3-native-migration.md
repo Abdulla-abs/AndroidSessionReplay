@@ -67,3 +67,5 @@ $env:VSC3_NATIVE_MIGRATION_FILE = (Resolve-Path build/native-migration-20261124/
 下一步核对 Compose 和混合页面的适配能力，再迁移调用方。API 19 实机验收和正式版本发布仍待完成，旧 runtime 暂不删除。
 
 2026-11-25 更新：Compose 控件页和混合页已迁到同一 VSC3 会话。主页面录制期间可以进入两页并返回，原生迁移测试继续回归。支持范围及证据见 [Compose 迁移验收](recording-v3-compose-migration.md)。API 19 真机、加密实际强停与系统导出的待验收项保持不变。
+
+2026-11-25 后续验收：原生主页面已完成加密实际强停、三种密钥恢复检查、系统选择器导出和桌面回放。三份密文均为 8,230 字节且逐字节一致，恢复状态为 `RecoveredPartial`。详情见[加密实际强停验收](recording-v3-native-encrypted-force-stop.md)。API 19 真机与正式发布仍待完成。
