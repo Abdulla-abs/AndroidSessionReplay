@@ -83,8 +83,8 @@ class MainActivity : AppCompatActivity() {
             startActivity(android.content.Intent(this, DetailActivity::class.java))
         }
         findViewById<Button>(R.id.btnOpenGlideReplay).setOnClickListener { openIndependentPage(GlideReplayActivity::class.java) }
-        findViewById<Button>(R.id.btnOpenComposeControls).setOnClickListener { openIndependentPage(ComposeControlsActivity::class.java) }
-        findViewById<Button>(R.id.btnOpenMixedViewCompose).setOnClickListener { openIndependentPage(MixedViewComposeActivity::class.java) }
+        findViewById<Button>(R.id.btnOpenComposeControls).setOnClickListener { openVisualPage(ComposeControlsActivity::class.java) }
+        findViewById<Button>(R.id.btnOpenMixedViewCompose).setOnClickListener { openVisualPage(MixedViewComposeActivity::class.java) }
         findViewById<Button>(R.id.btnShowDialog).setOnClickListener {
             session.event("action:show-dialog")
             showTestDialog()
@@ -118,7 +118,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        session.observer = null
+        if (session.observer == this::refresh) session.observer = null
         session.hide(this)
         mainHandler.removeCallbacks(autoTickRunnable)
         super.onStop()
@@ -168,6 +168,12 @@ class MainActivity : AppCompatActivity() {
             toast("Finish the current recording first")
             return
         }
+        startActivity(android.content.Intent(this, page))
+    }
+
+    private fun openVisualPage(page: Class<out AppCompatActivity>) {
+        if (legacyBusy() || session.recovering || session.state == NativeReplaySession.State.Saving) return
+        session.event("action:open-${page.simpleName}")
         startActivity(android.content.Intent(this, page))
     }
 

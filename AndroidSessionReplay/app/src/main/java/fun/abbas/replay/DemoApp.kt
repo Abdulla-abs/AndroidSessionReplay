@@ -14,13 +14,14 @@ import java.io.File
 /**
  * Process scope for independent native VSC3, Glide, and historical demo sessions.
  * Native home/detail recording uses [nativeReplay]. The old facade remains initialized
- * for Compose pages, performance comparisons, and debug-only historical fixtures.
+ * for performance comparisons and debug-only historical fixtures. Compose pages share VSC3.
  */
 class DemoApp : Application() {
     val portableKeySession = DemoPortableKeySession()
     val replayArtifacts = DemoReplayArtifacts()
     val glideReplayArtifacts = DemoReplayArtifacts()
     val nativeReplay by lazy { NativeReplaySession(this) }
+    val composeCapture = `fun`.abbas.replay.compose.VisualComposeCapture()
 
     override fun onCreate() {
         super.onCreate()

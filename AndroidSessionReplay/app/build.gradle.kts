@@ -63,6 +63,7 @@ androidComponents {
 dependencies {
     implementation(project(":session-replay-core"))
     implementation(project(":replay-sdk"))
+    implementation(project(":replay-compose"))
     implementation(project(":replay-crypto"))
 
     implementation(libs.glide)

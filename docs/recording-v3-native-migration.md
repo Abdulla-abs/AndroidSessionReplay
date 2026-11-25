@@ -65,3 +65,5 @@ $env:VSC3_NATIVE_MIGRATION_FILE = (Resolve-Path build/native-migration-20261124/
 本轮没有重做 API 19 实机验收、磁盘耗尽、长时内存或性能基线。新主页面的加密恢复验证使用提交前缀截断；尚未重做其加密录制的实际强停与系统导出。Glide 试点的相关历史证据见[加密专项审查](visual-scene-v3-encryption-review.md)。
 
 下一步核对 Compose 和混合页面的适配能力，再迁移调用方。API 19 实机验收和正式版本发布仍待完成，旧 runtime 暂不删除。
+
+2026-11-25 更新：Compose 控件页和混合页已迁到同一 VSC3 会话。主页面录制期间可以进入两页并返回，原生迁移测试继续回归。支持范围及证据见 [Compose 迁移验收](recording-v3-compose-migration.md)。API 19 真机、加密实际强停与系统导出的待验收项保持不变。

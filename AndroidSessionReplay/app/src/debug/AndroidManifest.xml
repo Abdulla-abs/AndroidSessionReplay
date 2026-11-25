@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity android:name=".LegacyComposeControlsActivity" android:exported="false" />
+        <activity android:name=".LegacyMixedViewComposeActivity" android:exported="false" />
         <activity android:name=".LegacyMainActivity" android:exported="false" />
         <activity android:name=".LegacyDetailActivity" android:exported="false" />
         <activity android:name="fun.abbas.replay.performance.VisualBenchmarkActivity" android:exported="false" />

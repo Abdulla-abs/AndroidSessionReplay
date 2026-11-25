@@ -12,6 +12,8 @@ Android 4.4 支持必须体现在新内核、新格式、图片录制和恢复�
 
 ## 实施进度
 
+2026-11-25，新增可选的 `replay-compose` 适配器。Compose 控件页和混合页已迁到 VSC3 单写，并与原生页面共用会话。适配器直接生成文本、填充和遮挡原语，基础 SDK 保持 API 19 且不依赖 Compose。图片、富文本及复杂变换尚未进入此适配器的支持范围。详见 [Compose 迁移验收](recording-v3-compose-migration.md)。
+
 2026-11-24，原生主页面和详情页已迁到 VSC3 单写。SDK 补充暂停、恢复和事件 payload 入口。Android 16 真机通过原生流程、窗口、隐私和加密恢复测试，并完成明文实际强停、恢复和系统导出。桌面验证渲染和随机跳转。Compose 和混合页面仍待迁移，API 19 实机验收继续暂缓。详见[原生迁移验收](recording-v3-native-migration.md)。
 
 2026-11-13 的验收缺口审计核对了实现、测试和报告。初次审计新增 12 个回归测试，共 66 项测试通过，包含归档设备文件的播放器复验。Android 16 后续通过原生采集和 PopupWindow 专项。API 19 实机验收暂缓，旧 runtime 保留。当前 SDK 启用图片时写修订版 2，关闭图片时写修订版 1。 [验收缺口审计](recording-v3-acceptance-audit.md) · [字节协议](visual-scene-v3-protocol.md)

@@ -79,6 +79,7 @@ class NativeReplaySession(private val application: Application) {
             outputDirectory = directory,
             protection = if (encrypted) ReplayProtection.EncryptedPortable else ReplayProtection.Plaintext,
             encryption = provider,
+            adapters = listOf((application as DemoApp).composeCapture),
         )) { finished ->
             recording = null
             hostBinding = null

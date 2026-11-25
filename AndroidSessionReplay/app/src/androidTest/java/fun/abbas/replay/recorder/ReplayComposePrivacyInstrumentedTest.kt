@@ -16,13 +16,15 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import `fun`.abbas.replay.ComposeControlsActivity
+import `fun`.abbas.replay.LegacyComposeControlsActivity
 import `fun`.abbas.replay.ComposeDemoSecrets
-import `fun`.abbas.replay.MixedViewComposeActivity
+import `fun`.abbas.replay.LegacyMixedViewComposeActivity
 import `fun`.abbas.replay.R
 import `fun`.abbas.replay.recorder.writer.ReplayJson
 import `fun`.abbas.replay.recorder.writer.ReplayWriterValidator
 import `fun`.abbas.replay.recorder.writer.model.FullSnapshotFrame
+import `fun`.abbas.replay.recorder.writer.model.SceneSnapshotFrame
+import `fun`.abbas.replay.recorder.writer.model.ReplayNode
 import `fun`.abbas.replay.recorder.writer.model.ReplayDocument
 import org.hamcrest.Matchers.containsString
 import org.junit.Assert.assertFalse
@@ -49,17 +51,18 @@ class ReplayComposePrivacyInstrumentedTest {
             it.mkdirs()
             it.listFiles()?.forEach { child -> if (child.isFile) child.delete() }
         }
-        val intent = Intent(context, ComposeControlsActivity::class.java).apply {
-            putExtra(ComposeControlsActivity.EXTRA_USE_EXTERNAL_FILES, true)
-            putExtra(ComposeControlsActivity.EXTRA_REPLAY_SUBDIR, "fixtures/compose-privacy-test")
-            putExtra(ComposeControlsActivity.EXTRA_REPLAY_FILE_NAME, "compose-controls.replay")
-            putExtra(ComposeControlsActivity.EXTRA_PLAINTEXT_RECORDING, true)
-            putExtra(ComposeControlsActivity.EXTRA_SEED_SECRETS, true)
+        val intent = Intent(context, LegacyComposeControlsActivity::class.java).apply {
+            putExtra(LegacyComposeControlsActivity.EXTRA_USE_EXTERNAL_FILES, true)
+            putExtra(LegacyComposeControlsActivity.EXTRA_REPLAY_SUBDIR, "fixtures/compose-privacy-test")
+            putExtra(LegacyComposeControlsActivity.EXTRA_REPLAY_FILE_NAME, "compose-controls.replay")
+            putExtra(LegacyComposeControlsActivity.EXTRA_PLAINTEXT_RECORDING, true)
+            putExtra(LegacyComposeControlsActivity.EXTRA_SEED_SECRETS, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
 
         try {
-        ActivityScenario.launch<ComposeControlsActivity>(intent).use {
+        ActivityScenario.launch<LegacyComposeControlsActivity>(intent).use { scenario ->
+            scenario.onActivity { it.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             clickStart()
             awaitMs(400)
             composeRule.waitForIdle()
@@ -75,6 +78,12 @@ class ReplayComposePrivacyInstrumentedTest {
             composeRule.onNodeWithTag("compose-lazy-list").performTouchInput { swipeUp() }
             awaitMs(500)
             clickStopAndAwait()
+            // Do not let the device password manager open a save dialog over the next fixture.
+            scenario.onActivity { activity ->
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    activity.getSystemService(android.view.autofill.AutofillManager::class.java)?.cancel()
+                }
+            }
         }
 
         val replayFile = File(outDir, "compose-controls.replay")
@@ -96,9 +105,9 @@ class ReplayComposePrivacyInstrumentedTest {
             bytes,
         )
         assertNull(ReplayWriterValidator.validate(document))
-        val frames = document.frames.filterIsInstance<FullSnapshotFrame>()
+        val frames = snapshotNodes(document)
         assertTrue(frames.size >= 2)
-        val blocked = frames.flatMap { it.nodes }.filter { it.type == "blocked" }
+        val blocked = frames.flatten().filter { it.type == "blocked" }
         assertTrue(blocked.isNotEmpty())
         for (node in blocked) {
             assertNull(node.text)
@@ -106,13 +115,13 @@ class ReplayComposePrivacyInstrumentedTest {
             assertTrue(node.children.isEmpty())
             assertTrue(node.right > node.left && node.bottom > node.top)
         }
-        assertTrue(frames.any { frame -> frame.nodes.any { it.type == "editText" } })
-        assertTrue(frames.any { frame -> frame.nodes.any { it.type == "recyclerView" } })
-        assertTrue(frames.any { frame -> frame.nodes.any { it.type == "button" } })
-        assertTrue(frames.any { frame -> frame.nodes.any { it.text == "ComposePublicAlias" } })
-        assertTrue(frames.any { frame -> frame.nodes.any { it.text == "••••" } })
+        assertTrue(frames.any { frame -> frame.any { it.type == "editText" } })
+        assertTrue(frames.any { frame -> frame.any { it.type == "recyclerView" } })
+        assertTrue(frames.any { frame -> frame.any { it.type == "button" } })
+        assertTrue(frames.any { frame -> frame.any { it.text == "ComposePublicAlias" } })
+        assertTrue(frames.any { frame -> frame.any { it.text == "••••" } })
         assertTrue(
-            frames.any { frame -> frame.nodes.any { it.text == "ComposeDynamic: 1" } },
+            frames.any { frame -> frame.any { it.text == "ComposeDynamic: 1" } },
         )
         } finally {
             SessionReplayTestSupport.restoreDemo()
@@ -127,16 +136,17 @@ class ReplayComposePrivacyInstrumentedTest {
             it.mkdirs()
             it.listFiles()?.forEach { child -> if (child.isFile) child.delete() }
         }
-        val intent = Intent(context, MixedViewComposeActivity::class.java).apply {
-            putExtra(MixedViewComposeActivity.EXTRA_USE_EXTERNAL_FILES, true)
-            putExtra(MixedViewComposeActivity.EXTRA_REPLAY_SUBDIR, "fixtures/mixed-privacy-test")
-            putExtra(MixedViewComposeActivity.EXTRA_REPLAY_FILE_NAME, "mixed-view-compose.replay")
-            putExtra(MixedViewComposeActivity.EXTRA_PLAINTEXT_RECORDING, true)
+        val intent = Intent(context, LegacyMixedViewComposeActivity::class.java).apply {
+            putExtra(LegacyMixedViewComposeActivity.EXTRA_USE_EXTERNAL_FILES, true)
+            putExtra(LegacyMixedViewComposeActivity.EXTRA_REPLAY_SUBDIR, "fixtures/mixed-privacy-test")
+            putExtra(LegacyMixedViewComposeActivity.EXTRA_REPLAY_FILE_NAME, "mixed-view-compose.replay")
+            putExtra(LegacyMixedViewComposeActivity.EXTRA_PLAINTEXT_RECORDING, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
 
         try {
-            ActivityScenario.launch<MixedViewComposeActivity>(intent).use {
+            ActivityScenario.launch<LegacyMixedViewComposeActivity>(intent).use { scenario ->
+                scenario.onActivity { it.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
                 clickStart()
                 awaitMs(700)
                 clickStopAndAwait()
@@ -154,19 +164,26 @@ class ReplayComposePrivacyInstrumentedTest {
                 bytes,
             )
             assertNull(ReplayWriterValidator.validate(document))
-            val frame = document.frames.filterIsInstance<FullSnapshotFrame>().last()
-            val byId = frame.nodes.associateBy { it.id }
-            val composeLabel = frame.nodes.first { it.text == "ComposeUnderView" }
+            val nodes = snapshotNodes(document).last()
+            val byId = nodes.associateBy { it.id }
+            val composeLabel = nodes.first { it.text == "ComposeUnderView" }
             val parentId = composeLabel.parentId
             assertNotNull(parentId)
             val parent = byId[parentId]
             assertNotNull(parent)
             assertNotNull(parent!!.parentId)
-            assertTrue(frame.nodes.any { it.type == "blocked" })
+            assertTrue(nodes.any { it.type == "blocked" })
         } finally {
             SessionReplayTestSupport.restoreDemo()
         }
     }
+
+    private fun snapshotNodes(document: ReplayDocument): List<List<ReplayNode>> =
+        document.frames.mapNotNull { frame -> when (frame) {
+            is FullSnapshotFrame -> frame.nodes
+            is SceneSnapshotFrame -> frame.windows.flatMap { it.nodes }
+            else -> null
+        } }
 
     private fun clickStart() {
         onView(withId(R.id.btnStart)).perform(click())

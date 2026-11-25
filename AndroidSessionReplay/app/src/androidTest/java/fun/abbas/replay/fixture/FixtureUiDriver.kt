@@ -11,9 +11,9 @@ import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
-import `fun`.abbas.replay.ComposeControlsActivity
+import `fun`.abbas.replay.LegacyComposeControlsActivity
 import `fun`.abbas.replay.LegacyMainActivity as MainActivity
-import `fun`.abbas.replay.MixedViewComposeActivity
+import `fun`.abbas.replay.LegacyMixedViewComposeActivity
 import `fun`.abbas.replay.R
 import `fun`.abbas.replay.recorder.SessionReplayTestSupport
 import org.hamcrest.Matchers.containsString
@@ -41,18 +41,18 @@ object FixtureUiDriver {
             putExtra(MainActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
             putExtra(MainActivity.EXTRA_PLAINTEXT_RECORDING, true)
             putExtra(MainActivity.EXTRA_AUTO_TICK, false)
-            if (activityClass == ComposeControlsActivity::class.java) {
-                putExtra(ComposeControlsActivity.EXTRA_USE_EXTERNAL_FILES, true)
-                putExtra(ComposeControlsActivity.EXTRA_REPLAY_SUBDIR, "fixtures/$scenarioName")
-                putExtra(ComposeControlsActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
-                putExtra(ComposeControlsActivity.EXTRA_PLAINTEXT_RECORDING, true)
-                putExtra(ComposeControlsActivity.EXTRA_SEED_SECRETS, seedSecrets)
+            if (activityClass == LegacyComposeControlsActivity::class.java) {
+                putExtra(LegacyComposeControlsActivity.EXTRA_USE_EXTERNAL_FILES, true)
+                putExtra(LegacyComposeControlsActivity.EXTRA_REPLAY_SUBDIR, "fixtures/$scenarioName")
+                putExtra(LegacyComposeControlsActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
+                putExtra(LegacyComposeControlsActivity.EXTRA_PLAINTEXT_RECORDING, true)
+                putExtra(LegacyComposeControlsActivity.EXTRA_SEED_SECRETS, seedSecrets)
             }
-            if (activityClass == MixedViewComposeActivity::class.java) {
-                putExtra(MixedViewComposeActivity.EXTRA_USE_EXTERNAL_FILES, true)
-                putExtra(MixedViewComposeActivity.EXTRA_REPLAY_SUBDIR, "fixtures/$scenarioName")
-                putExtra(MixedViewComposeActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
-                putExtra(MixedViewComposeActivity.EXTRA_PLAINTEXT_RECORDING, true)
+            if (activityClass == LegacyMixedViewComposeActivity::class.java) {
+                putExtra(LegacyMixedViewComposeActivity.EXTRA_USE_EXTERNAL_FILES, true)
+                putExtra(LegacyMixedViewComposeActivity.EXTRA_REPLAY_SUBDIR, "fixtures/$scenarioName")
+                putExtra(LegacyMixedViewComposeActivity.EXTRA_REPLAY_FILE_NAME, "$scenarioName.replay")
+                putExtra(LegacyMixedViewComposeActivity.EXTRA_PLAINTEXT_RECORDING, true)
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }

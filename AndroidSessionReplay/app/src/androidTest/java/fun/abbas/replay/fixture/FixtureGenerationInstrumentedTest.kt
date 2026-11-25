@@ -2,9 +2,9 @@ package `fun`.abbas.replay.fixture
 
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import `fun`.abbas.replay.ComposeControlsActivity
+import `fun`.abbas.replay.LegacyComposeControlsActivity
 import `fun`.abbas.replay.LegacyMainActivity as MainActivity
-import `fun`.abbas.replay.MixedViewComposeActivity
+import `fun`.abbas.replay.LegacyMixedViewComposeActivity
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -161,9 +161,9 @@ class FixtureGenerationInstrumentedTest {
         val scenario = FixtureScenarios.composeControls
         val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)
 
-        ActivityScenario.launch<ComposeControlsActivity>(
+        ActivityScenario.launch<LegacyComposeControlsActivity>(
             FixtureUiDriver.fixtureLaunchIntent(
-                activityClass = ComposeControlsActivity::class.java,
+                activityClass = LegacyComposeControlsActivity::class.java,
                 scenarioName = scenario.name,
                 seedSecrets = true,
             ),
@@ -198,9 +198,9 @@ class FixtureGenerationInstrumentedTest {
         val scenario = FixtureScenarios.mixedViewCompose
         val outputDir = FixtureUiDriver.prepareOutputDir(scenario.name)
 
-        ActivityScenario.launch<MixedViewComposeActivity>(
+        ActivityScenario.launch<LegacyMixedViewComposeActivity>(
             FixtureUiDriver.fixtureLaunchIntent(
-                activityClass = MixedViewComposeActivity::class.java,
+                activityClass = LegacyMixedViewComposeActivity::class.java,
                 scenarioName = scenario.name,
             ),
         ).use {

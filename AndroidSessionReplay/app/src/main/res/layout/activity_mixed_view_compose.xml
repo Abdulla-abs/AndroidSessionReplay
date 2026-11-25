@@ -61,6 +61,10 @@
         android:text="Compose section below"
         android:textStyle="bold" />
 
+    <Button android:id="@+id/btnRecoverNativeReplay"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Recover recordings" />
+
     <androidx.compose.ui.platform.ComposeView
         android:id="@+id/composeHost"
         android:layout_width="match_parent"

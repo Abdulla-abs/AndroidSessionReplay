@@ -54,6 +54,7 @@ data class VisualReplayConfig(
     val protection: ReplayProtection = ReplayProtection.Plaintext,
     val encryption: VisualEncryptionProvider? = null,
     val collectDiagnostics: Boolean = false,
+    val adapters: List<VisualViewAdapter> = emptyList(),
 ) {
     init {
         val encrypted = protection == ReplayProtection.EncryptedPortable
@@ -99,7 +100,7 @@ class VisualRecording internal constructor(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val startedAt = SystemClock.uptimeMillis()
-    private val capture = NativeSceneCapture(config.captureImages)
+    private val capture = NativeSceneCapture(config.captureImages, adapters = config.adapters.toList())
     private val queue = CaptureQueue(config.collectDiagnostics)
     private val diagnostics = if (config.collectDiagnostics) Diagnostics() else null
     private val windows = LinkedHashMap<Long, CaptureWindow>()

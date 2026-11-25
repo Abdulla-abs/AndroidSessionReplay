@@ -115,10 +115,10 @@ class LegacyMainActivity : AppCompatActivity() {
             startActivity(android.content.Intent(this, LegacyDetailActivity::class.java))
         }
         findViewById<Button>(R.id.btnOpenComposeControls).setOnClickListener {
-            startActivity(android.content.Intent(this, ComposeControlsActivity::class.java))
+            startActivity(android.content.Intent(this, LegacyComposeControlsActivity::class.java))
         }
         findViewById<Button>(R.id.btnOpenMixedViewCompose).setOnClickListener {
-            startActivity(android.content.Intent(this, MixedViewComposeActivity::class.java))
+            startActivity(android.content.Intent(this, LegacyMixedViewComposeActivity::class.java))
         }
         findViewById<Button>(R.id.btnShowDialog).setOnClickListener {
             showTestDialog()

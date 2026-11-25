@@ -64,6 +64,7 @@ internal data class CapturedScene(
 internal class NativeSceneCapture(
     private val captureImages: Boolean,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
+    private val adapters: List<VisualViewAdapter> = emptyList(),
 ) {
     private var nextViewId = 1L
     private var nextRevision = 1L
@@ -192,6 +193,22 @@ internal class NativeSceneCapture(
             }
         }
         if (mode == ReplayPrivacyMode.Block || password || view !is ViewGroup) return
+        for (adapter in adapters) {
+            val adapted = adapter.capture(view, mode) ?: continue
+            val baseId = (visible[view] ?: (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it }) * 32_768
+            val ids = HashSet<Long>()
+            for (element in adapted) {
+                // Adapter hosts are ViewGroups; slots 0 and 1 hold background/redaction.
+                require(element.id in 2L..32767L && ids.add(element.id)) { "Invalid adapter element ID" }
+                require(element.alpha.isFinite() && element.alpha in 0f..1f)
+                if (((element.paint as? VisualPaint.Text)?.text?.length ?: 0) > 65_536) throw VisualSceneLimit()
+                val captured = element.copy(id = baseId + element.id, alpha = alpha.coerceAtMost(1f) * element.alpha,
+                    clips = clips + bounds + element.clips)
+                observation.add(captured)
+                elements += captured
+            }
+            return
+        }
         if (view.clipsPadding(sdkInt)) {
             val right = view.width - view.paddingRight
             val bottom = view.height - view.paddingBottom
