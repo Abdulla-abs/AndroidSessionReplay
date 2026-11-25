@@ -1,6 +1,6 @@
 package `fun`.abbas.replay.recorder.api
 
-/** Result of [SessionReplay.start]. */
+/** Result of the historical `SessionReplay.start` operation. */
 sealed class ReplayStartResult {
     data object Success : ReplayStartResult()
 
@@ -9,7 +9,7 @@ sealed class ReplayStartResult {
     ) : ReplayStartResult()
 }
 
-/** Result of [SessionReplay.stop]. */
+/** Result of the historical `SessionReplay.stop` operation. */
 sealed class ReplayStopResult {
     data class Success(
         val file: ReplayFile,

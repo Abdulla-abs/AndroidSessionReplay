@@ -1,9 +1,9 @@
 package `fun`.abbas.replay.recorder.api
 
 enum class ReplayProtection {
-    /** Legacy / test plaintext `.replay` file. */
+    /** Unencrypted recording; the recorder determines the container format. */
     Plaintext,
 
-    /** Portable-key encrypted `.replay.enc` envelope. */
+    /** Portable-key encrypted recording, with no plaintext fallback when unsupported. */
     EncryptedPortable,
 }

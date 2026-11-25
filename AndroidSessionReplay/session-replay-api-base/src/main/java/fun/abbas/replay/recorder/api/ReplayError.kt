@@ -1,7 +1,7 @@
 package `fun`.abbas.replay.recorder.api
 
 /**
- * Java-friendly structured error for the [SessionReplay] facade.
+ * Java-friendly structured error for the historical `SessionReplay` facade.
  * Prefer this over Kotlin [Result] at the public boundary.
  */
 data class ReplayError(

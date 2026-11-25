@@ -53,7 +53,7 @@ sealed class RecorderError(
     )
 
     /**
-     * Synchronous [ReplayRecorder.start] was invoked on the main thread.
+     * The historical synchronous `ReplayRecorder.start` was invoked on the main thread.
      * UI code must use the async overload so directory/disk work never blocks the UI.
      */
     class MainThreadForbidden(

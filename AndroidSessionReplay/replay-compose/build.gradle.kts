@@ -1,6 +1,10 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.dokka)
+    alias(libs.plugins.dokka.javadoc)
+    `maven-publish`
+    signing
 }
 
 android {
@@ -12,7 +16,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     buildFeatures { compose = true }
+    publishing { singleVariant("release") { withSourcesJar() } }
 }
+
+apply(from = rootProject.file("gradle/replay-v3-publishing.gradle.kts"))
+apply(from = rootProject.file("gradle/session-replay-dokka.gradle.kts"))
 
 dependencies {
     api(project(":replay-sdk"))

@@ -6,6 +6,10 @@ plugins {
     signing
 }
 
+// VSC3 uses the privacy revision API added after the already-published 0.2.0 artifact.
+group = rootProject.group
+version = providers.gradleProperty("replayV3.version").get()
+
 android {
     // Distinct from api / api-legacy (`fun.abbas.replay.recorder`) so R/BuildConfig
     // do not collide when both runtime lines resolve api-base.

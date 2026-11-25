@@ -4,9 +4,9 @@ plugins.withId("maven-publish") {
             register<org.gradle.api.publish.maven.MavenPublication>("release") {
                 groupId = rootProject.group.toString()
                 artifactId = project.name
-                version = rootProject.version.toString()
+                version = project.version.toString().takeUnless { it == "unspecified" } ?: rootProject.version.toString()
                 afterEvaluate {
-                    from(components["release"])
+                    from(components.findByName("release") ?: components.findByName("javaPlatform") ?: components["java"])
                 }
                 pom {
                     name.set(project.name)
@@ -36,7 +36,8 @@ plugins.withId("maven-publish") {
         repositories {
             maven {
                 name = "LocalBuild"
-                url = uri(rootProject.layout.buildDirectory.dir("maven-local"))
+                url = uri(providers.gradleProperty("sessionReplay.localRepository").orNull
+                    ?: rootProject.layout.buildDirectory.dir("maven-local").get().asFile)
             }
             maven {
                 name = "CentralPortal"
@@ -50,9 +51,4 @@ plugins.withId("maven-publish") {
     }
 }
 
-plugins.withId("signing") {
-    extensions.configure<org.gradle.plugins.signing.SigningExtension> {
-        useGpgCmd()
-        sign(extensions.getByType<org.gradle.api.publish.PublishingExtension>().publications["release"])
-    }
-}
+apply(from = rootProject.file("gradle/session-replay-signing.gradle.kts"))

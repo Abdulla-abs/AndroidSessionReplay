@@ -1,6 +1,7 @@
 plugins {
     `java-platform`
     `maven-publish`
+    signing
 }
 
 group = rootProject.group
@@ -63,7 +64,8 @@ publishing {
     repositories {
         maven {
             name = "LocalBuild"
-            url = uri(rootProject.layout.buildDirectory.dir("maven-local"))
+            url = uri(providers.gradleProperty("sessionReplay.localRepository").orNull
+                ?: rootProject.layout.buildDirectory.dir("maven-local").get().asFile)
         }
         maven {
             name = "CentralPortal"
@@ -75,3 +77,5 @@ publishing {
         }
     }
 }
+
+apply(from = rootProject.file("gradle/session-replay-signing.gradle.kts"))

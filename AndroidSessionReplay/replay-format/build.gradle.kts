@@ -1,5 +1,16 @@
 plugins {
+    `java-library`
     id("org.jetbrains.kotlin.jvm")
+}
+
+if (rootProject.name == "ASR") {
+    apply(plugin = "maven-publish")
+    apply(plugin = "signing")
+    apply(plugin = "org.jetbrains.dokka")
+    apply(plugin = "org.jetbrains.dokka-javadoc")
+    java.withSourcesJar()
+    apply(from = rootProject.file("gradle/replay-v3-publishing.gradle.kts"))
+    apply(from = rootProject.file("gradle/session-replay-dokka.gradle.kts"))
 }
 
 // Both applications include this source directory and use different Kotlin toolchains.

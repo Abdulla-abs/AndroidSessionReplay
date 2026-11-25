@@ -2,7 +2,7 @@ package `fun`.abbas.replay.recorder.api
 
 enum class RecorderState {
     Idle,
-    /** Async [ReplayRecorder.start] is preparing output directory / disk space. */
+    /** The historical async recorder is preparing its output directory and checking disk space. */
     Preparing,
     Recording,
     Paused,

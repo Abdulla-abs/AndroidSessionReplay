@@ -21,7 +21,7 @@ enum class RecordingStopReason {
 }
 
 /**
- * Notified when the recorder auto-stops due to a limit (not user [ReplayRecorder.stop]).
+ * Notified when the historical recorder auto-stops due to a limit, rather than a user stop.
  * Invoked after writer/finalize completes, at most once per recording.
  */
 fun interface ReplayRecorderListener {
