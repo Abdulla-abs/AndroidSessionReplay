@@ -32,6 +32,32 @@ class VisualDesktopSessionTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun chineseAndLatinRenderAsGlyphsInsteadOfMissingGlyphBoxes() {
+        val manager = org.jetbrains.skia.FontMgr.default
+        val fallback = manager.matchFamilyStyleCharacter(
+            "sans-serif", org.jetbrains.skia.FontStyle.NORMAL, arrayOf("zh-CN"), '会'.code,
+        )
+        assumeTrue("A system Chinese font is required", fallback != null)
+        fallback?.close()
+        for ((bold, italic) in listOf(false to false, true to false, false to true, true to true)) {
+            fun render(text: String): IntArray {
+                val bounds = VisualRect(0f, 0f, 320f, 60f)
+                val scene = VisualScene(320, 60, listOf(VisualWindow(1, 1, bounds, listOf(
+                    VisualElement(1, bounds, 1f, emptyList(),
+                        VisualPaint.Text(text, -1, 28f, 40f, 0f, bold, italic)),
+                ))))
+                return IntArray(320 * 60).also { pixels ->
+                    renderVisualScene(scene) { error("No images") }.readPixels(pixels)
+                }
+            }
+            val chinese = render("会员中心 ABC 123")
+            val missing = render("\u0000\u0000\u0000\u0000 ABC 123")
+            assertFalse(chinese.contentEquals(missing), "Chinese rendered as missing glyphs: bold=$bold italic=$italic")
+            assertTrue(chinese.any { it == -1 }, "No text pixels rendered")
+        }
+    }
+
+    @Test
     fun directlyRendersImageArrivalAndOrderedClipping() {
         val file = folder.newFile("render.vsc3")
         val bounds = VisualRect(0f, 0f, 32f, 32f)
