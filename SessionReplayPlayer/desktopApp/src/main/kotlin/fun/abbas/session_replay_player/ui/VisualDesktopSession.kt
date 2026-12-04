@@ -17,6 +17,7 @@ import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.shaper.Shaper
 import kotlin.math.roundToInt
 
 internal class VisualDesktopSession(file: File, encryption: VisualEncryptionProvider? = null) : Closeable {
@@ -79,57 +80,63 @@ internal fun renderVisualScene(scene: VisualScene, loadImage: (Long) -> Image): 
     val canvas = Canvas(output).skiaCanvas
     canvas.clear(0xff1b1c20.toInt())
     canvas.scale(scale, scale)
-    Paint().use { brush ->
-        brush.isAntiAlias = true
-        for (window in scene.windows) {
-            for (element in window.elements) {
-                canvas.save()
-                try {
-                    for (clip in element.clips) canvas.clipRect(clip.skia, true)
-                    val bounds = element.bounds
-                    when (val style = element.paint) {
-                        is VisualPaint.Fill -> {
-                            brush.color = style.argb.withOpacity(element.alpha)
-                            canvas.drawRect(bounds.skia, brush)
-                        }
-                        VisualPaint.Redaction -> {
-                            brush.color = 0xff42464d.toInt().withOpacity(element.alpha)
-                            canvas.drawRect(bounds.skia, brush)
-                        }
-                        is VisualPaint.Text -> {
-                            canvas.clipRect(bounds.skia, true)
-                            brush.color = style.argb.withOpacity(element.alpha)
-                            val fontStyle = when {
-                                style.bold && style.italic -> FontStyle.BOLD_ITALIC
-                                style.bold -> FontStyle.BOLD
-                                style.italic -> FontStyle.ITALIC
-                                else -> FontStyle.NORMAL
+    Shaper.make(FontMgr.default).use { shaper ->
+        Paint().use { brush ->
+            brush.isAntiAlias = true
+            for (window in scene.windows) {
+                for (element in window.elements) {
+                    canvas.save()
+                    try {
+                        for (clip in element.clips) canvas.clipRect(clip.skia, true)
+                        val bounds = element.bounds
+                        when (val style = element.paint) {
+                            is VisualPaint.Fill -> {
+                                brush.color = style.argb.withOpacity(element.alpha)
+                                canvas.drawRect(bounds.skia, brush)
                             }
-                            val typeface = FontMgr.default.matchFamilyStyle("sans-serif", fontStyle)
-                                ?: FontMgr.default.legacyMakeTypeface("", fontStyle)
-                            typeface.use {
-                                Font(it, style.size).use { font ->
-                                    canvas.drawString(style.text, bounds.left + style.x, bounds.top + style.baseline, font, brush)
+                            VisualPaint.Redaction -> {
+                                brush.color = 0xff42464d.toInt().withOpacity(element.alpha)
+                                canvas.drawRect(bounds.skia, brush)
+                            }
+                            is VisualPaint.Text -> {
+                                canvas.clipRect(bounds.skia, true)
+                                brush.color = style.argb.withOpacity(element.alpha)
+                                val fontStyle = when {
+                                    style.bold && style.italic -> FontStyle.BOLD_ITALIC
+                                    style.bold -> FontStyle.BOLD
+                                    style.italic -> FontStyle.ITALIC
+                                    else -> FontStyle.NORMAL
+                                }
+                                val typeface = FontMgr.default.matchFamilyStyle("sans-serif", fontStyle)
+                                    ?: FontMgr.default.legacyMakeTypeface("", fontStyle)
+                                typeface.use {
+                                    Font(it, style.size).use { font ->
+                                        // Shape with the system font manager so missing glyphs use fallback fonts.
+                                        // Keep the recorded line's baseline and bounds; do not reflow its text.
+                                        shaper.shapeLine(style.text, font).use { line ->
+                                            canvas.drawTextLine(line, bounds.left + style.x, bounds.top + style.baseline, brush)
+                                        }
+                                    }
+                                }
+                            }
+                            is VisualPaint.Image -> {
+                                val resource = style.resource
+                                if (resource == null) {
+                                    brush.color = 0xff747982.toInt().withOpacity(element.alpha)
+                                    canvas.drawRect(bounds.skia, brush)
+                                } else {
+                                    val image = loadImage(resource)
+                                    brush.color = (-1).withOpacity(element.alpha)
+                                    canvas.drawImageRect(
+                                        image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+                                        bounds.skia, SamplingMode.LINEAR, brush, true,
+                                    )
                                 }
                             }
                         }
-                        is VisualPaint.Image -> {
-                            val resource = style.resource
-                            if (resource == null) {
-                                brush.color = 0xff747982.toInt().withOpacity(element.alpha)
-                                canvas.drawRect(bounds.skia, brush)
-                            } else {
-                                val image = loadImage(resource)
-                                brush.color = (-1).withOpacity(element.alpha)
-                                canvas.drawImageRect(
-                                    image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
-                                    bounds.skia, SamplingMode.LINEAR, brush, true,
-                                )
-                            }
-                        }
+                    } finally {
+                        canvas.restore()
                     }
-                } finally {
-                    canvas.restore()
                 }
             }
         }

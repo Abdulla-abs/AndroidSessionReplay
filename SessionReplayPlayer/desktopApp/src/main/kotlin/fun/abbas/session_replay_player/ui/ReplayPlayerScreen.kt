@@ -75,7 +75,13 @@ fun ReplayPlayerScreen(
         viewModel.events.collect { event ->
             when (event) {
                 PlayerEvent.RequestOpenFile -> {
-                    val picked = pickReplayFile() ?: return@collect
+                    // Open the modal on a later AWT event, outside Compose's input coroutine.
+                    val picked = kotlinx.coroutines.suspendCancellableCoroutine<DesktopReplayFilePicker.PickedPath?> { continuation ->
+                        java.awt.EventQueue.invokeLater {
+                            val result = runCatching { pickReplayFile() }
+                            if (continuation.isActive) continuation.resumeWith(result)
+                        }
+                    } ?: return@collect
                     if (withContext(Dispatchers.IO) { VisualRecordingReader.requiresKey(picked.file) }) {
                         pendingEncrypted = PendingEncryptedOpen(picked.name, picked.file, visual = true)
                         return@collect
