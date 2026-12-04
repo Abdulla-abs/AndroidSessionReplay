@@ -45,6 +45,95 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeCaptureInstrumentedTest {
     @Test
+    fun stableImagesSkipWorkButRedrawAndMutationRefreshThem() {
+        withImage { _, host, capture, binding ->
+            fun observe() = capture.observe(listOf(binding), 4096, 4096)
+            fun acceptAt(time: Long): Long {
+                val job = checkNotNull(capture.nextImage(time))
+                try { assertTrue(capture.accept(job.id, job.revision)) }
+                finally { job.pixels.discard() }
+                return job.revision
+            }
+            observe()
+            val original = acceptAt(0)
+            observe()
+            assertNull(capture.nextImage(1_000))
+            assertNull(capture.nextImage(9_999))
+            assertNull(capture.nextImage(10_000))
+            capture.invalidateImages()
+            assertNull(capture.nextImage(10_100))
+            assertNull(capture.nextImage(11_000))
+            val image = host.getChildAt(0) as ImageView
+            (image.drawable as android.graphics.drawable.ColorDrawable).color = Color.BLUE
+            observe()
+            assertNotEquals(original, acceptAt(11_001))
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.RED)
+            image.setImageBitmap(bitmap)
+            observe()
+            val before = acceptAt(11_002)
+            bitmap.eraseColor(Color.GREEN)
+            observe()
+            assertNotEquals(before, acceptAt(11_003))
+            // An opaque shader cannot use the plain bitmap fast path.
+            (image.drawable as android.graphics.drawable.BitmapDrawable).paint.shader =
+                android.graphics.LinearGradient(0f, 0f, 8f, 8f, Color.RED, Color.BLUE,
+                    android.graphics.Shader.TileMode.CLAMP)
+            observe()
+            acceptAt(11_004)
+            capture.invalidateImages()
+            val pending = checkNotNull(capture.nextImage(12_004))
+            try {
+                capture.invalidateImages()
+                assertTrue(capture.accept(pending.id, pending.revision))
+            } finally { pending.pixels.discard() }
+            // A redraw while the worker was busy must not be lost on acceptance.
+            acceptAt(13_004)
+        }
+    }
+
+    @Test
+    fun idleSamplingBacksOffAndRedrawResumesWithoutWaitingForFallback() {
+        ActivityScenario.launch(CaptureTestActivity::class.java).use { scenario ->
+            val results = ArrayBlockingQueue<VisualRecordingResult>(1)
+            lateinit var recording: VisualRecording
+            lateinit var view: View
+            scenario.onActivity { activity ->
+                view = View(activity).apply { setBackgroundColor(Color.RED) }
+                activity.setContentView(view)
+                recording = (VisualReplay.start(activity, VisualReplayConfig(
+                    captureImages = false, collectDiagnostics = true,
+                ), results::offer) as VisualStartResult.Started).recording
+                recording.attach(activity.window)
+            }
+            try {
+                SystemClock.sleep(1_500)
+                var before = 0L
+                scenario.onActivity { before = checkNotNull(recording.diagnostics()).samples }
+                SystemClock.sleep(2_100)
+                scenario.onActivity {
+                    val count = checkNotNull(recording.diagnostics()).samples - before
+                    assertTrue("Idle samples: $count", count in 2L..3L)
+                    view.setBackgroundColor(Color.BLUE)
+                    before = checkNotNull(recording.diagnostics()).samples
+                }
+                SystemClock.sleep(300)
+                scenario.onActivity {
+                    assertTrue(checkNotNull(recording.diagnostics()).samples > before)
+                }
+            } finally {
+                scenario.onActivity { recording.stop() }
+            }
+            val result = results.poll(10, TimeUnit.SECONDS)
+            assertTrue(result is VisualRecordingResult.Published)
+            VisualRecordingReader.open((result as VisualRecordingResult.Published).file).use { reader ->
+                assertTrue(checkNotNull(reader.sceneAt(reader.durationMs)).windows.flatMap { it.elements }
+                    .any { it.paint == VisualPaint.Fill(Color.BLUE) })
+            }
+        }
+    }
+
+    @Test
     fun pauseRetainsTimeRejectsEventsAndStopWhilePausedPublishes() {
         ActivityScenario.launch(CaptureTestActivity::class.java).use { scenario ->
             val directory = Files.createTempDirectory("vsc3-pause").toFile()
@@ -96,6 +185,8 @@ class NativeCaptureInstrumentedTest {
                 assertFalse(events.any { it.name == "must-not-exist" })
                 assertEquals(2, events.count { it.name == "recording:pause" })
                 assertEquals(1, events.count { it.name == "recording:resume" })
+                assertEquals(1, events.count { it.name == "recording:stop" })
+                assertEquals(events.single { it.name == "recording:stop" }.timeMs, reader.durationMs)
                 assertEquals("""{"x":12.5,"y":24.0}""", events.single { it.name == "touch:down" }.payloadJson)
                 val pause = events.first { it.name == "recording:pause" }
                 val resume = events.single { it.name == "recording:resume" }

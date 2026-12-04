@@ -12,9 +12,11 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.text.InputType
+import android.text.Layout
 import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
 import android.widget.EditText
@@ -38,8 +40,35 @@ internal class CaptureWindow(
     private val popup: PopupWindow? = null,
 ) {
     val identity: Any get() = popup ?: owner
-    val viewIds = IdentityHashMap<View, Long>()
+    var viewIds = IdentityHashMap<View, Long>()
+    var spareViewIds = IdentityHashMap<View, Long>()
+
+    fun clearViewIds() { viewIds.clear(); spareViewIds.clear() }
     var active = true
+    private var observedRoot: View? = null
+    private var observer: ViewTreeObserver? = null
+    private var drawListener: ViewTreeObserver.OnDrawListener? = null
+
+    fun watchChanges(invalidate: () -> Unit) {
+        val current = root()
+        val tree = current?.viewTreeObserver
+        if (current === observedRoot && tree === observer && tree?.isAlive != false) return
+        stopWatching()
+        invalidate()
+        observedRoot = current
+        if (tree?.isAlive == true) {
+            observer = tree
+            drawListener = ViewTreeObserver.OnDrawListener { invalidate() }.also(tree::addOnDrawListener)
+        }
+    }
+
+    fun stopWatching() {
+        val tree = observer
+        if (tree?.isAlive == true) drawListener?.let(tree::removeOnDrawListener)
+        observer = null
+        observedRoot = null
+        drawListener = null
+    }
 
     fun root(): View? {
         if (owner.isSecure()) return null
@@ -65,34 +94,62 @@ internal class NativeSceneCapture(
     private val captureImages: Boolean,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val adapters: List<VisualViewAdapter> = emptyList(),
+    private val performance: CapturePerformance? = null,
 ) {
     private var nextViewId = 1L
     private var nextRevision = 1L
     private val images = LinkedHashMap<Long, ImageCandidate>()
     private var inFlight = 0
+    private var imageGeneration = 0L
+    private var observationGeneration = 0L
+    private val textCache = IdentityHashMap<TextView, CachedText>()
+    private val location = IntArray(2)
+    private val clip = Rect()
+    private val clips = CaptureClipStack()
+    internal val cachedTextCount get() = textCache.size
+    internal val imageCandidateCount get() = images.size
     val imagesInFlight get() = inFlight
 
+    fun invalidateImages() {
+        imageGeneration++
+    }
+
     fun observe(windows: Collection<CaptureWindow>, width: Int, height: Int): CapturedScene {
+        observationGeneration++
         val observation = Observation()
         val viewport = VisualRect(0f, 0f, width.toFloat(), height.toFloat())
         val observed = windows.mapNotNull { captureWindow(it, viewport, observation) }
         images.entries.removeAll { (id, image) ->
             (id !in observation.revisions).also { removed -> if (removed) image.dispose() }
         }
+        textCache.entries.removeAll { it.value.generation != observationGeneration }
+        performance?.let { it.visitedViews += observation.visits }
         return CapturedScene(VisualScene(width, height, observed), observation.revisions, observation.bytes)
     }
 
     fun nextImage(now: Long): ImageJob? {
         if (inFlight >= 2) return null
-        val candidate = images.values.asSequence()
-            .filter { !it.pending && (it.lastSample == null || now - it.lastSample!! >= 1_000L) }
-            .minByOrNull { it.lastSample ?: Long.MIN_VALUE } ?: return null
+        var oldest: ImageCandidate? = null
+        for (image in images.values) {
+            if (!image.needsSample(now)) continue
+            if (oldest == null || (image.lastSample ?: Long.MIN_VALUE) < (oldest.lastSample ?: Long.MIN_VALUE)) oldest = image
+        }
+        val candidate = oldest ?: return null
         candidate.lastSample = now
         if (!candidate.isCurrent()) return null
+        candidate.sampledGeneration = imageGeneration
         val pixels = captureTrace("VSC3.captureImage") { ImagePixels.capture(candidate.view, candidate.drawable) }
         candidate.pending = true
         inFlight++
         return ImageJob(candidate.id, candidate.revision, pixels)
+    }
+
+    fun hasImageWork(now: Long) = inFlight < 2 && images.values.any { it.needsSample(now) }
+
+    private fun ImageCandidate.needsSample(now: Long): Boolean {
+        if (pending || (accepted && appearance.reusable)) return false
+        val interval = if (accepted && sampledGeneration == imageGeneration) 10_000L else 1_000L
+        return lastSample == null || now - lastSample!! >= interval
     }
 
     fun accept(id: Long, revision: Long): Boolean {
@@ -100,12 +157,13 @@ internal class NativeSceneCapture(
         val candidate = images[id] ?: return false
         if (candidate.revision != revision) return false
         candidate.pending = false
-        return candidate.isCurrent()
+        return candidate.isCurrent().also { candidate.accepted = it }
     }
 
     fun clear() {
         images.values.forEach(ImageCandidate::dispose)
         images.clear()
+        textCache.clear()
     }
 
     private fun captureWindow(
@@ -115,22 +173,27 @@ internal class NativeSceneCapture(
     ): VisualWindow? {
         val root = binding.root()
         if (root == null || !root.isAttachedToWindow || !root.isShown) {
-            binding.viewIds.clear()
+            binding.clearViewIds()
             return null
         }
-        val location = IntArray(2)
         root.getLocationOnScreen(location)
         val left = location[0].toFloat()
         val top = location[1].toFloat()
         val bounds = VisualRect(left, top, left + root.width, top + root.height)
         val elements = ArrayList<VisualElement>()
-        val visible = IdentityHashMap<View, Long>()
-        walk(
-            root, binding, root, left, top, root.alpha, listOf(viewport, bounds),
-            ReplayPrivacyMode.Default, observation, visible, elements, 0,
-        )
-        binding.viewIds.clear()
-        binding.viewIds.putAll(visible)
+        val visible = binding.spareViewIds
+        visible.clear()
+        clips.restore(0)
+        clips.push(viewport)
+        clips.push(bounds)
+        try {
+            walk(root, binding, root, left, top, root.alpha,
+                ReplayPrivacyMode.Default, observation, visible, elements, 0)
+        } finally { clips.restore(0) }
+        val previous = binding.viewIds
+        binding.viewIds = visible
+        binding.spareViewIds = previous
+        previous.clear()
         return VisualWindow(binding.id, binding.generation, bounds, elements)
     }
 
@@ -141,7 +204,6 @@ internal class NativeSceneCapture(
         left: Float,
         top: Float,
         alpha: Float,
-        parentClips: List<VisualRect>,
         inherited: ReplayPrivacyMode,
         observation: Observation,
         visible: IdentityHashMap<View, Long>,
@@ -152,80 +214,90 @@ internal class NativeSceneCapture(
         if (depth >= 64 || ++observation.visits > 32_768) throw VisualSceneLimit()
         val parent = view.parent as? ViewGroup
         val bounds = VisualRect(left, top, left + view.width, top + view.height)
-        var clips = parentClips
-        if (view !== root && parent?.clipChildren == true) clips = clips + bounds
-        view.clipBounds?.let { rect ->
-            if (rect.isEmpty) return
-            clips = clips + VisualRect(left + rect.left, top + rect.top, left + rect.right, top + rect.bottom)
-        }
-        val mode = view.effectiveMode(inherited)
-        val password = view.isPassword()
-        val protected = password || mode == ReplayPrivacyMode.Mask || mode == ReplayPrivacyMode.Block
-        val onScreen = clips.intersects(bounds)
-        if (onScreen) {
-            val baseId = (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it } * 32_768
-            fun add(slot: Int, paint: VisualPaint) {
-                val element = VisualElement(baseId + slot, bounds, alpha.coerceAtMost(1f), clips, paint)
-                observation.add(element)
-                elements += element
+        val clipDepth = clips.size
+        try {
+            if (view !== root && parent?.clipChildren == true) clips.push(bounds)
+            val hasClip = if (Build.VERSION.SDK_INT >= 23) Api23.clipBounds(view, clip)
+                else view.clipBounds?.let { clip.set(it); true } ?: false
+            if (hasClip) {
+                if (clip.isEmpty) return
+                clips.push(VisualRect(left + clip.left, top + clip.top, left + clip.right, top + clip.bottom))
             }
-            if (protected || (view is EditText && mode != ReplayPrivacyMode.Unmask)) {
-                add(1, VisualPaint.Redaction)
-            } else {
-                (view.background as? ColorDrawable)?.color?.let { add(0, VisualPaint.Fill(it)) }
-                if (view is TextView) captureText(view) { line, paint -> add(3 + line, paint) }
-                if (captureImages && view is ImageView) {
-                    val drawable = view.drawable
-                    if (drawable != null && supported(drawable)) {
-                        val id = baseId + 2
-                        val privacy = ReplayPrivacy.revision()
-                        val current = images[id]
-                        val candidate = if (current?.matches(drawable, privacy) == true) current else {
-                            current?.dispose()
-                            ImageCandidate(id, nextRevision++, binding, root, view, drawable,
-                                ImageAppearance(view, drawable), privacy)
-                                .also { images[id] = it }
+            val mode = view.effectiveMode(inherited)
+            val password = view.isPassword()
+            val protected = password || mode == ReplayPrivacyMode.Mask || mode == ReplayPrivacyMode.Block
+            val onScreen = clips.intersects(bounds)
+            if (onScreen) {
+                val baseId = (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it } * 32_768
+                val elementClips = if (protected || view is TextView || (captureImages && view is ImageView) ||
+                    view.background is ColorDrawable) clips.snapshot() else emptyList()
+                fun add(slot: Int, paint: VisualPaint) {
+                    val element = VisualElement(baseId + slot, bounds, alpha.coerceAtMost(1f), elementClips, paint)
+                    observation.add(element)
+                    elements += element
+                }
+                if (protected || (view is EditText && mode != ReplayPrivacyMode.Unmask)) {
+                    add(1, VisualPaint.Redaction)
+                } else {
+                    (view.background as? ColorDrawable)?.color?.let { add(0, VisualPaint.Fill(it)) }
+                    if (view is TextView) {
+                        val started = if (performance != null) System.nanoTime() else 0L
+                        captureText(view) { line, paint -> add(3 + line, paint) }
+                        performance?.let { it.textNanos += System.nanoTime() - started }
+                    }
+                    if (captureImages && view is ImageView) {
+                        val drawable = view.drawable
+                        if (drawable != null && supported(drawable)) {
+                            val id = baseId + 2
+                            val privacy = ReplayPrivacy.revision()
+                            val current = images[id]
+                            val candidate = if (current?.matches(drawable, privacy) == true) current else {
+                                current?.dispose()
+                                ImageCandidate(id, nextRevision++, binding, root, view, drawable,
+                                    ImageAppearance(view, drawable), privacy)
+                                    .also { images[id] = it }
+                            }
+                            observation.revisions[id] = candidate.revision
+                            add(2, VisualPaint.Image(null))
                         }
-                        observation.revisions[id] = candidate.revision
-                        add(2, VisualPaint.Image(null))
                     }
                 }
             }
-        }
-        if (mode == ReplayPrivacyMode.Block || password || view !is ViewGroup) return
-        for (adapter in adapters) {
-            val adapted = adapter.capture(view, mode) ?: continue
-            val baseId = (visible[view] ?: (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it }) * 32_768
-            val ids = HashSet<Long>()
-            for (element in adapted) {
-                // Adapter hosts are ViewGroups; slots 0 and 1 hold background/redaction.
-                require(element.id in 2L..32767L && ids.add(element.id)) { "Invalid adapter element ID" }
-                require(element.alpha.isFinite() && element.alpha in 0f..1f)
-                if (((element.paint as? VisualPaint.Text)?.text?.length ?: 0) > 65_536) throw VisualSceneLimit()
-                val captured = element.copy(id = baseId + element.id, alpha = alpha.coerceAtMost(1f) * element.alpha,
-                    clips = clips + bounds + element.clips)
-                observation.add(captured)
-                elements += captured
+            if (mode == ReplayPrivacyMode.Block || password || view !is ViewGroup) return
+            for (adapter in adapters) {
+                val adapted = adapter.capture(view, mode) ?: continue
+                val baseId = (visible[view] ?: (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it }) * 32_768
+                val ids = HashSet<Long>()
+                for (element in adapted) {
+                    // Adapter hosts are ViewGroups; slots 0 and 1 hold background/redaction.
+                    require(element.id in 2L..32767L && ids.add(element.id)) { "Invalid adapter element ID" }
+                    require(element.alpha.isFinite() && element.alpha in 0f..1f)
+                    if (((element.paint as? VisualPaint.Text)?.text?.length ?: 0) > 65_536) throw VisualSceneLimit()
+                    val captured = element.copy(id = baseId + element.id, alpha = alpha.coerceAtMost(1f) * element.alpha,
+                        clips = clips.snapshot() + bounds + element.clips)
+                    observation.add(captured)
+                    elements += captured
+                }
+                return
             }
-            return
-        }
-        if (view.clipsPadding(sdkInt)) {
-            val right = view.width - view.paddingRight
-            val bottom = view.height - view.paddingBottom
-            if (right <= view.paddingLeft || bottom <= view.paddingTop) return
-            if (view.paddingLeft != 0 || view.paddingTop != 0 || view.paddingRight != 0 || view.paddingBottom != 0) {
-                clips = clips + VisualRect(left + view.paddingLeft, top + view.paddingTop, left + right, top + bottom)
+            if (view.clipsPadding(sdkInt)) {
+                val right = view.width - view.paddingRight
+                val bottom = view.height - view.paddingBottom
+                if (right <= view.paddingLeft || bottom <= view.paddingTop) return
+                if (view.paddingLeft != 0 || view.paddingTop != 0 || view.paddingRight != 0 || view.paddingBottom != 0) {
+                    clips.push(VisualRect(left + view.paddingLeft, top + view.paddingTop, left + right, top + bottom))
+                }
             }
-        }
-        for (index in 0 until view.childCount) {
-            val child = view.getChildAt(index)
-            walk(
-                child, binding, root,
-                left + child.left + child.translationX - view.scrollX,
-                top + child.top + child.translationY - view.scrollY,
-                alpha * child.alpha, clips, mode, observation, visible, elements, depth + 1,
-            )
-        }
+            for (index in 0 until view.childCount) {
+                val child = view.getChildAt(index)
+                walk(
+                    child, binding, root,
+                    left + child.left + child.translationX - view.scrollX,
+                    top + child.top + child.translationY - view.scrollY,
+                    alpha * child.alpha, mode, observation, visible, elements, depth + 1,
+                )
+            }
+        } finally { clips.restore(clipDepth) }
     }
 
     private fun captureText(view: TextView, emit: (Int, VisualPaint.Text) -> Unit) {
@@ -234,6 +306,20 @@ internal class NativeSceneCapture(
         val source = layout.text ?: return
         if (source.length > 65_536 || layout.lineCount > 16_384) throw VisualSceneLimit()
         val top = view.baseline - layout.getLineBaseline(0) - view.scrollY
+        val left = view.compoundPaddingLeft - view.scrollX
+        val cacheable = source is String && (layout.javaClass == android.text.BoringLayout::class.java ||
+            layout.javaClass == android.text.StaticLayout::class.java)
+        val cached = textCache[view]
+        if (cacheable && cached?.matches(view, layout, source as String, top, left) == true) {
+            cached.generation = observationGeneration
+            performance?.let { it.textCacheHits++ }
+            for ((line, paint) in cached.lines) emit(line, paint)
+            return
+        }
+        textCache.remove(view)
+        // Editable/spanned text is intentionally not cached; bound retained text and View keys.
+        val lines = if (cacheable && source.length <= 4_096 && textCache.size < 512)
+            ArrayList<Pair<Int, VisualPaint.Text>>() else null
         for (line in 0 until layout.lineCount) {
             val start = layout.getLineStart(line)
             val end = layout.getLineVisibleEnd(line)
@@ -244,13 +330,49 @@ internal class NativeSceneCapture(
                 source.subSequence(start, at).toString() + "…" +
                     source.subSequence((at + ellipsisCount).coerceAtMost(end), end)
             }
-            emit(line, VisualPaint.Text(
+            val paint = VisualPaint.Text(
                 text, view.currentTextColor, view.textSize,
                 top.toFloat() + layout.getLineBaseline(line),
-                view.compoundPaddingLeft - view.scrollX + layout.getLineLeft(line),
+                left + layout.getLineLeft(line),
                 view.typeface?.isBold == true, view.typeface?.isItalic == true,
-            ))
+            )
+            emit(line, paint)
+            lines?.add(line to paint)
         }
+        if (lines != null) textCache[view] = CachedText(layout, source as String, top, left,
+            view.currentTextColor, view.textSize, view.typeface?.isBold == true,
+            view.typeface?.isItalic == true, lines, observationGeneration)
+    }
+
+    private class CachedText(
+        val layout: Layout, val source: String, val top: Int, val left: Int,
+        val color: Int, val size: Float, val bold: Boolean, val italic: Boolean,
+        val lines: List<Pair<Int, VisualPaint.Text>>, var generation: Long,
+    ) {
+        private val width = layout.width
+        private val height = layout.height
+        private val ellipsizedWidth = layout.ellipsizedWidth
+        private val typeface = layout.paint.typeface
+        private val scaleX = layout.paint.textScaleX
+        private val skewX = layout.paint.textSkewX
+        private val alignment = layout.alignment
+        // BoringLayout.replaceOrMake can mutate the same instance without changing its size.
+        private val firstLineLeft = layout.getLineLeft(0)
+        private val firstLineBaseline = layout.getLineBaseline(0)
+        private val firstLineEnd = layout.getLineVisibleEnd(0)
+        private val ellipsisStart = layout.getEllipsisStart(0)
+        private val ellipsisCount = layout.getEllipsisCount(0)
+        fun matches(view: TextView, layout: Layout, source: String, top: Int, left: Int) =
+            this.layout === layout && this.source == source && this.top == top && this.left == left &&
+                width == layout.width && height == layout.height && ellipsizedWidth == layout.ellipsizedWidth &&
+                typeface === layout.paint.typeface && scaleX == layout.paint.textScaleX && skewX == layout.paint.textSkewX &&
+                alignment == layout.alignment &&
+                (layout !is android.text.BoringLayout ||
+                    (firstLineLeft == layout.getLineLeft(0) && firstLineBaseline == layout.getLineBaseline(0) &&
+                        firstLineEnd == layout.getLineVisibleEnd(0) && ellipsisStart == layout.getEllipsisStart(0) &&
+                        ellipsisCount == layout.getEllipsisCount(0))) &&
+                color == view.currentTextColor && size == view.textSize &&
+                bold == (view.typeface?.isBold == true) && italic == (view.typeface?.isItalic == true)
     }
 
     private class Observation {
@@ -278,8 +400,13 @@ internal class NativeSceneCapture(
         val privacy: Long,
     ) : View.OnAttachStateChangeListener {
         var pending = false
+        // Redraws advance imageGeneration; appearance changes create a fresh revision. A slow
+        // fallback still catches state with no invalidation (e.g. custom shader state).
+        var accepted = false
+        var sampledGeneration = -1L
         var lastSample: Long? = null
         private var valid = true
+        private val visibleRect = Rect()
 
         init {
             view.addOnAttachStateChangeListener(this)
@@ -301,24 +428,10 @@ internal class NativeSceneCapture(
 
         fun isCurrent(): Boolean =
             valid && binding.active && binding.root() === root &&
-                view.isAttachedToWindow && view.isShown && view.getGlobalVisibleRect(Rect()) &&
+                view.isAttachedToWindow && view.isShown && view.getGlobalVisibleRect(visibleRect) &&
                 view.drawable === drawable && supported(drawable) && privacy == ReplayPrivacy.revision() &&
                 allowed(root, view) && appearance.matches(view, drawable)
     }
-}
-
-private fun List<VisualRect>.intersects(bounds: VisualRect): Boolean {
-    var left = bounds.left
-    var top = bounds.top
-    var right = bounds.right
-    var bottom = bounds.bottom
-    for (clip in this) {
-        left = maxOf(left, clip.left)
-        top = maxOf(top, clip.top)
-        right = minOf(right, clip.right)
-        bottom = minOf(bottom, clip.bottom)
-    }
-    return right > left && bottom > top
 }
 
 private fun Window.isSecure() = attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
@@ -427,6 +540,25 @@ private class ImageAppearance(view: ImageView, drawable: Drawable) {
     private val tint = imageTint(view)
     private val color = (drawable as? ColorDrawable)?.color
     private val bitmapGeneration = (drawable as? BitmapDrawable)?.bitmap?.generationId
+    private val bitmap = (drawable as? BitmapDrawable)?.bitmap
+    private val bitmapDensity = bitmap?.density
+    private val bitmapAlpha = bitmap?.hasAlpha()
+    private val bitmapPremultiplied = bitmap?.isPremultiplied
+    private val bitmapMipMap = bitmap?.hasMipMap()
+    private val paintFlags = (drawable as? BitmapDrawable)?.paint?.flags
+    private val gravity = (drawable as? BitmapDrawable)?.gravity
+    private val tileX = (drawable as? BitmapDrawable)?.tileModeX
+    private val tileY = (drawable as? BitmapDrawable)?.tileModeY
+    private val intrinsicWidth = drawable.intrinsicWidth
+    private val intrinsicHeight = drawable.intrinsicHeight
+    private val mirrored = drawable.isAutoMirrored
+    private val direction = if (Build.VERSION.SDK_INT >= 23) Api23.direction(drawable) else 0
+    // Opaque mutable filters/shaders retain polling. Plain Bitmap pixels use generationId,
+    // including mutable Bitmap edits, and never need rasterization just to discover equality.
+    val reusable = colorFilter == null && ((drawable as? BitmapDrawable)?.paint?.let {
+        it.shader == null && it.colorFilter == null && it.maskFilter == null &&
+            it.pathEffect == null && it.xfermode == null
+    } ?: true)
 
     fun matches(view: ImageView, drawable: Drawable): Boolean =
         width == view.width && height == view.height &&
@@ -437,7 +569,25 @@ private class ImageAppearance(view: ImageView, drawable: Drawable) {
             state.contentEquals(drawable.state) && level == drawable.level && alpha == drawable.alpha &&
             colorFilter == imageColorFilter(view, drawable) && tint == imageTint(view) &&
             color == (drawable as? ColorDrawable)?.color &&
-            bitmapGeneration == (drawable as? BitmapDrawable)?.bitmap?.generationId
+            bitmapGeneration == (drawable as? BitmapDrawable)?.bitmap?.generationId &&
+            bitmap === (drawable as? BitmapDrawable)?.bitmap &&
+            bitmapDensity == bitmap?.density && bitmapAlpha == bitmap?.hasAlpha() &&
+            bitmapPremultiplied == bitmap?.isPremultiplied && bitmapMipMap == bitmap?.hasMipMap() &&
+            paintFlags == (drawable as? BitmapDrawable)?.paint?.flags &&
+            gravity == (drawable as? BitmapDrawable)?.gravity &&
+            tileX == (drawable as? BitmapDrawable)?.tileModeX && tileY == (drawable as? BitmapDrawable)?.tileModeY &&
+            intrinsicWidth == drawable.intrinsicWidth && intrinsicHeight == drawable.intrinsicHeight &&
+            mirrored == drawable.isAutoMirrored && direction == (if (Build.VERSION.SDK_INT >= 23) Api23.direction(drawable) else 0) &&
+            (!reusable || (drawable as? BitmapDrawable)?.paint?.let {
+                it.shader == null && it.colorFilter == null && it.maskFilter == null &&
+                    it.pathEffect == null && it.xfermode == null
+            } != false)
+}
+
+@TargetApi(23)
+private object Api23 {
+    fun direction(drawable: Drawable) = drawable.layoutDirection
+    fun clipBounds(view: View, result: Rect) = view.getClipBounds(result)
 }
 
 private fun imageColorFilter(view: ImageView, drawable: Drawable): ColorFilter? =

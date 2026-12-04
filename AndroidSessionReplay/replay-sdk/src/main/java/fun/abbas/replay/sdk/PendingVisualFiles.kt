@@ -35,12 +35,11 @@ internal object PendingVisualFiles {
     }
 
     fun recover(directory: File, encryption: VisualEncryptionProvider?): List<VisualRecoveryResult> =
-        directory.canonicalFile.listFiles { file ->
-            file.isFile && file.name.startsWith(PREFIX) &&
-                (file.name.endsWith(SUFFIX) || file.name.endsWith(ENCRYPTED_SUFFIX))
+        directory.canonicalFile.listFiles { _, name ->
+            name.startsWith(PREFIX) && (name.endsWith(SUFFIX) || name.endsWith(ENCRYPTED_SUFFIX))
         }.orEmpty().mapNotNull { file ->
             synchronized(this) {
-                if (!file.exists() || !active.add(file)) return@mapNotNull null
+                if (!file.isFile || !active.add(file)) return@mapNotNull null
             }
             try {
                 val provider = if (file.name.endsWith(ENCRYPTED_SUFFIX) || VisualRecordingReader.requiresKey(file)) {

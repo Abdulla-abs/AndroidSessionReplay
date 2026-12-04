@@ -1,0 +1,165 @@
+{
+  "rows": [
+    {
+      "kind": "baseline",
+      "run": 1,
+      "phase": "active",
+      "elapsedMs": 6274,
+      "mainCpuMs": 905.572544,
+      "cpuPercent": 14.433735160981831,
+      "allocatedMiB": 6.234375,
+      "gc": 3
+    },
+    {
+      "kind": "baseline",
+      "run": 1,
+      "phase": "idle",
+      "elapsedMs": 6016,
+      "mainCpuMs": 353.35567,
+      "cpuPercent": 5.8735982380319145,
+      "allocatedMiB": 3.515625,
+      "gc": 2
+    },
+    {
+      "kind": "baseline",
+      "run": 2,
+      "phase": "active",
+      "elapsedMs": 6261,
+      "mainCpuMs": 917.181825,
+      "cpuPercent": 14.64912673694298,
+      "allocatedMiB": 6.21875,
+      "gc": 3
+    },
+    {
+      "kind": "baseline",
+      "run": 2,
+      "phase": "idle",
+      "elapsedMs": 6019,
+      "mainCpuMs": 352.738753,
+      "cpuPercent": 5.860421216148862,
+      "allocatedMiB": 3.5625,
+      "gc": 2
+    },
+    {
+      "kind": "baseline",
+      "run": 3,
+      "phase": "active",
+      "elapsedMs": 6268,
+      "mainCpuMs": 922.718084,
+      "cpuPercent": 14.721092597319718,
+      "allocatedMiB": 6.171875,
+      "gc": 3
+    },
+    {
+      "kind": "baseline",
+      "run": 3,
+      "phase": "idle",
+      "elapsedMs": 6018,
+      "mainCpuMs": 350.641167,
+      "cpuPercent": 5.826539830508475,
+      "allocatedMiB": 3.5,
+      "gc": 2
+    },
+    {
+      "kind": "optimized",
+      "run": 1,
+      "phase": "active",
+      "elapsedMs": 6311,
+      "mainCpuMs": 978.134037,
+      "cpuPercent": 15.49887556647124,
+      "allocatedMiB": 4.48046875,
+      "gc": 3
+    },
+    {
+      "kind": "optimized",
+      "run": 1,
+      "phase": "idle",
+      "elapsedMs": 6015,
+      "mainCpuMs": 73.306709,
+      "cpuPercent": 1.2187316541978388,
+      "allocatedMiB": 0.7109375,
+      "gc": 0
+    },
+    {
+      "kind": "optimized",
+      "run": 2,
+      "phase": "active",
+      "elapsedMs": 6509,
+      "mainCpuMs": 1019.464745,
+      "cpuPercent": 15.662386618528194,
+      "allocatedMiB": 4.82421875,
+      "gc": 3
+    },
+    {
+      "kind": "optimized",
+      "run": 2,
+      "phase": "idle",
+      "elapsedMs": 6014,
+      "mainCpuMs": 73.320332,
+      "cpuPercent": 1.2191608247422678,
+      "allocatedMiB": 0.67578125,
+      "gc": 1
+    },
+    {
+      "kind": "optimized",
+      "run": 3,
+      "phase": "active",
+      "elapsedMs": 6351,
+      "mainCpuMs": 910.921315,
+      "cpuPercent": 14.34295882538183,
+      "allocatedMiB": 4.7421875,
+      "gc": 3
+    },
+    {
+      "kind": "optimized",
+      "run": 3,
+      "phase": "idle",
+      "elapsedMs": 6013,
+      "mainCpuMs": 68.51683,
+      "cpuPercent": 1.1394782970231165,
+      "allocatedMiB": 0.7265625,
+      "gc": 0
+    }
+  ],
+  "median": {
+    "active": {
+      "baseline": {
+        "mainCpuMs": 917.181825,
+        "cpuPercent": 14.64912673694298,
+        "allocatedMiB": 6.21875,
+        "gc": 3
+      },
+      "optimized": {
+        "mainCpuMs": 978.134037,
+        "cpuPercent": 15.49887556647124,
+        "allocatedMiB": 4.7421875,
+        "gc": 3
+      }
+    },
+    "idle": {
+      "baseline": {
+        "mainCpuMs": 352.738753,
+        "cpuPercent": 5.860421216148862,
+        "allocatedMiB": 3.515625,
+        "gc": 2
+      },
+      "optimized": {
+        "mainCpuMs": 73.306709,
+        "cpuPercent": 1.2187316541978388,
+        "allocatedMiB": 0.7109375,
+        "gc": 0
+      }
+    }
+  },
+  "baseline": "a767c513186a0b1bf804978173693d79a8dc36d0",
+  "device": "192.168.5.135:5555",
+  "workload": "80 TextViews, 20 ImageViews; 1.5s warmup; 60 active updates 100ms apart; 6s idle; collectDiagnostics=true",
+  "probes": {
+    "baseline-1": "INSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=\nfun.abbas.replay.sdk.CapturePerformanceInstrumentedTest:\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: stream=PROBE phase=active elapsedMs=6274 mainCpuMs=905.572544 allocatedBytes=6537216 gc=3 stats=VisualRecordingDiagnostics(samples=72, maxSampleGapMs=190, peakQueueItems=8, peakQueueBytes=195778, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=3, peakImageCacheBytes=7074, reusedImageBindings=0)\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: stream=PROBE phase=idle elapsedMs=6016 mainCpuMs=353.35567 allocatedBytes=3686400 gc=2 stats=VisualRecordingDiagnostics(samples=132, maxSampleGapMs=190, peakQueueItems=8, peakQueueBytes=195778, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=5, peakImageCacheBytes=7074, reusedImageBindings=0)\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=.\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\n\nTime: 15.718\n\nOK (1 test)\n\n\nINSTRUMENTATION_CODE: -1\n",
+    "baseline-2": "INSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=\nfun.abbas.replay.sdk.CapturePerformanceInstrumentedTest:\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: stream=PROBE phase=active elapsedMs=6261 mainCpuMs=917.181825 allocatedBytes=6520832 gc=3 stats=VisualRecordingDiagnostics(samples=71, maxSampleGapMs=182, peakQueueItems=7, peakQueueBytes=195778, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=3, peakImageCacheBytes=7074, reusedImageBindings=0)\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: stream=PROBE phase=idle elapsedMs=6019 mainCpuMs=352.738753 allocatedBytes=3735552 gc=2 stats=VisualRecordingDiagnostics(samples=132, maxSampleGapMs=182, peakQueueItems=7, peakQueueBytes=195778, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=5, peakImageCacheBytes=7074, reusedImageBindings=0)\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=.\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\n\nTime: 15.593\n\nOK (1 test)\n\n\nINSTRUMENTATION_CODE: -1\n",
+    "baseline-3": "INSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=\nfun.abbas.replay.sdk.CapturePerformanceInstrumentedTest:\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: stream=PROBE phase=active elapsedMs=6268 mainCpuMs=922.718084 allocatedBytes=6471680 gc=3 stats=VisualRecordingDiagnostics(samples=71, maxSampleGapMs=186, peakQueueItems=8, peakQueueBytes=195778, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=3, peakImageCacheBytes=7074, reusedImageBindings=0)\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: stream=PROBE phase=idle elapsedMs=6018 mainCpuMs=350.641167 allocatedBytes=3670016 gc=2 stats=VisualRecordingDiagnostics(samples=132, maxSampleGapMs=186, peakQueueItems=8, peakQueueBytes=195778, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=5, peakImageCacheBytes=7074, reusedImageBindings=0)\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=.\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\n\nTime: 15.663\n\nOK (1 test)\n\n\nINSTRUMENTATION_CODE: -1\n",
+    "optimized-1": "INSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=\nfun.abbas.replay.sdk.CapturePerformanceInstrumentedTest:\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: stream=PROBE phase=active elapsedMs=6311 mainCpuMs=978.134037 allocatedBytes=4698112 gc=3 stats=VisualRecordingDiagnostics(samples=45, maxSampleGapMs=1112, peakQueueItems=2, peakQueueBytes=32768, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=3, peakImageCacheBytes=7074, reusedImageBindings=0, performance=CapturePerformanceDiagnostics(sceneNanos=661059957, maxSceneNanos=194805333, textNanos=158833172, imageNanos=56428501, maxImageNanos=9344791, imageJobs=20, budgetOverruns=16, backpressureSkips=0, textCacheHits=3564, visitedViews=4815))\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: stream=PROBE phase=idle elapsedMs=6015 mainCpuMs=73.306709 allocatedBytes=745472 gc=0 stats=VisualRecordingDiagnostics(samples=50, maxSampleGapMs=1112, peakQueueItems=2, peakQueueBytes=32768, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=5, peakImageCacheBytes=7074, reusedImageBindings=0, performance=CapturePerformanceDiagnostics(sceneNanos=691597540, maxSceneNanos=194805333, textNanos=163074255, imageNanos=56428501, maxImageNanos=9344791, imageJobs=20, budgetOverruns=17, backpressureSkips=0, textCacheHits=3969, visitedViews=5350))\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=.\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\n\nTime: 15.802\n\nOK (1 test)\n\n\nINSTRUMENTATION_CODE: -1\n",
+    "optimized-2": "INSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=\nfun.abbas.replay.sdk.CapturePerformanceInstrumentedTest:\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: stream=PROBE phase=active elapsedMs=6509 mainCpuMs=1019.464745 allocatedBytes=5058560 gc=3 stats=VisualRecordingDiagnostics(samples=48, maxSampleGapMs=1026, peakQueueItems=2, peakQueueBytes=32768, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=3, peakImageCacheBytes=7074, reusedImageBindings=0, performance=CapturePerformanceDiagnostics(sceneNanos=675341125, maxSceneNanos=177698292, textNanos=214742080, imageNanos=48473751, maxImageNanos=8588042, imageJobs=20, budgetOverruns=25, backpressureSkips=0, textCacheHits=3807, visitedViews=5136))\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: stream=PROBE phase=idle elapsedMs=6014 mainCpuMs=73.320332 allocatedBytes=708608 gc=1 stats=VisualRecordingDiagnostics(samples=53, maxSampleGapMs=1026, peakQueueItems=2, peakQueueBytes=32768, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=5, peakImageCacheBytes=7074, reusedImageBindings=0, performance=CapturePerformanceDiagnostics(sceneNanos=706702416, maxSceneNanos=177698292, textNanos=227487449, imageNanos=48473751, maxImageNanos=8588042, imageJobs=20, budgetOverruns=27, backpressureSkips=0, textCacheHits=4212, visitedViews=5671))\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=.\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\n\nTime: 15.88\n\nOK (1 test)\n\n\nINSTRUMENTATION_CODE: -1\n",
+    "optimized-3": "INSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=\nfun.abbas.replay.sdk.CapturePerformanceInstrumentedTest:\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: stream=PROBE phase=active elapsedMs=6351 mainCpuMs=910.921315 allocatedBytes=4972544 gc=3 stats=VisualRecordingDiagnostics(samples=47, maxSampleGapMs=1072, peakQueueItems=2, peakQueueBytes=32768, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=3, peakImageCacheBytes=7074, reusedImageBindings=0, performance=CapturePerformanceDiagnostics(sceneNanos=581951413, maxSceneNanos=185992166, textNanos=144696697, imageNanos=52295710, maxImageNanos=9166250, imageJobs=20, budgetOverruns=13, backpressureSkips=0, textCacheHits=3726, visitedViews=5029))\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: stream=PROBE phase=idle elapsedMs=6013 mainCpuMs=68.51683 allocatedBytes=761856 gc=0 stats=VisualRecordingDiagnostics(samples=52, maxSampleGapMs=1072, peakQueueItems=2, peakQueueBytes=32768, peakImagesInFlight=2, peakImageCandidates=20, peakImageBindings=20, peakPendingIndexEntries=5, peakImageCacheBytes=7074, reusedImageBindings=0, performance=CapturePerformanceDiagnostics(sceneNanos=603411121, maxSceneNanos=185992166, textNanos=149154241, imageNanos=52295710, maxImageNanos=9166250, imageJobs=20, budgetOverruns=14, backpressureSkips=0, textCacheHits=4131, visitedViews=5564))\n\nINSTRUMENTATION_STATUS_CODE: 2\nINSTRUMENTATION_STATUS: class=fun.abbas.replay.sdk.CapturePerformanceInstrumentedTest\nINSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: id=AndroidJUnitRunner\nINSTRUMENTATION_STATUS: numtests=1\nINSTRUMENTATION_STATUS: stream=.\nINSTRUMENTATION_STATUS: test=activeAndIdleCaptureProbe\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\n\nTime: 15.784\n\nOK (1 test)\n\n\nINSTRUMENTATION_CODE: -1\n"
+  }
+}
