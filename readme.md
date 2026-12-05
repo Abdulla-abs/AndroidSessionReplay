@@ -1,21 +1,221 @@
 # Android Session Replay
 
-为 Android 应用提供**可视化会话回放**：用户授权后，SDK 记录应用界面在真实使用过程中的状态变化和交互事件，导出回放文件；播放器再按原始时间轴重建界面。
+Android 视觉会话回放 SDK 与播放器。SDK 将已绑定窗口中的视觉元素、图片资源和宿主事件写入文件，播放器按录制时间轴重建场景，不重新执行业务逻辑或网络请求。
 
-它记录的是已经发生的视觉状态，而不是自动化脚本或业务流程。因此回放时不会重新请求网络、执行 ViewModel、调用接口，或触发原 App 的业务逻辑。
+当前开发线采用 **VSC3** 架构，默认候选版本为 `1.0.0-rc.1`，尚未正式发布。以下接入说明对应当前 `release/1.0.0-rc.1` 源码；旧 `SessionReplay` runtime 仍保留在仓库中，供历史 Demo 和兼容场景使用。
 
 ```text
-Android Recorder SDK
-  View / Compose 采集 · 触摸与滚动 · 生命周期 · 隐私过滤
+Android 宿主
+  VisualReplay.start → attach(Window) / attachPopup(...)
+  原生 View + 可选 Compose 显式适配 + 隐私过滤 + 宿主 recordEvent
                               │
-                 快照 + 差量帧 + 时间轴事件
+              主线程场景采集 → 有界队列 → 后台资源与文件写入
                               │
-           .replay / .replay.pb / .replay.enc
+                    .vsc3 / .vsc3.enc
                               │
-       Kotlin Multiplatform Player（Desktop 优先）
+              VisualRecordingReader → Desktop Player
 ```
 
-仓库同时保留 **0.2.0 旧线路**和 **VSC3 1.0.0-rc.1 候选线路**。下文 `SessionReplay` 快速开始对应旧线路；VSC3 的依赖与迁移见[候选发布说明](docs/recording-v3-release-notes.md)。详细变更请参阅 [CHANGELOG.md](CHANGELOG.md)。
+## 当前实现与模块
+
+| 模块 | 职责 | 平台边界 |
+| --- | --- | --- |
+| `replay-sdk` | `VisualReplay`、窗口采集、会话调度、恢复及保留规划 | Android minSdk 19 |
+| `replay-format` | VSC3 容器、场景模型、PNG 资源、索引与读写接口 | JVM 库，由录制端和桌面端共享源码 |
+| `session-replay-api-base` | 隐私标记、保护策略等共享契约 | Android minSdk 19；须使用与 VSC3 候选匹配的版本 |
+| `replay-crypto` | `VisualAesGcm` 提供器 | JVM/JCA 库；Android SDK 加密入口要求 API 24 及能力检查通过 |
+| `replay-compose` | `VisualComposeCapture` 与显式捕获标记 | Android minSdk 24，可选依赖 |
+| `replay-bom` | 统一上述库的候选版本 | 只提供版本约束，不自动引入可选模块 |
+| `SessionReplayPlayer/desktopApp` | VSC3 文件打开、场景渲染和时间轴 | Desktop/JVM，是当前 VSC3 播放入口 |
+| `SessionReplayPlayer/replay-import` | 将受支持的历史文件转换为 VSC3 | Desktop/JVM 命令行工具 |
+
+基础原生采集覆盖纯色背景、TextView、受支持的 ImageView，以及裁剪、透明度、窗口顺序和隐私遮挡。ImageView 图片仅支持标准 `ColorDrawable` 和未回收、非硬件 Bitmap 的标准 `BitmapDrawable`，不包含自定义子类；不能将其理解为任意 Drawable、自定义 Canvas、视频、SurfaceView 或游戏画面的完整录屏。
+
+Compose 需要显式注册采集标记，不能自动遍历所有 Compose 内容。当前支持填充、普通文本与隐私遮挡；图片资源、样式文本、旋转和缩放尚未接入。支持的坐标变换为平移，祖先关系、顺序与透明度由宿主显式提供。
+
+当前开发线保留静止采样、文字/图片版本缓存和软预算。主线程回调基础周期为 100 ms，静止原生场景每 1 秒兜底遍历；重绘使后续回调重新采样。默认预算为 8 ms，超预算退让到 100～1000 ms，但不会中断正在进行的场景采集或平台绘制。裁剪栈、ID 双缓冲和图片邮箱属于已撤回的实验，见后面的分支状态。
+
+## 快速开始：VSC3 原生录制
+
+### 1. 生成本地候选制品
+
+`replayV3.version` 决定 VSC3 各库及共享 API 的版本。修改源码后使用新的本地版本，避免覆盖已测试或已发布的制品。下面的版本是本地示例，不代表远端已有该版本。
+
+在仓库的 `AndroidSessionReplay/` 目录执行：
+
+```powershell
+.\gradlew.bat :session-replay-api-base:publishReleasePublicationToLocalBuildRepository `
+  :replay-format:publishReleasePublicationToLocalBuildRepository `
+  :replay-sdk:publishReleasePublicationToLocalBuildRepository `
+  :replay-crypto:publishReleasePublicationToLocalBuildRepository `
+  :replay-compose:publishReleasePublicationToLocalBuildRepository `
+  :replay-bom:publishReleasePublicationToLocalBuildRepository `
+  '-PreplayV3.version=1.0.0-rc.1-local.20261205' --console=plain
+```
+
+输出仓库为 `AndroidSessionReplay/build/maven-local`，不会上传远端。正式候选的构建与制品验证流程见[发布前检查](docs/recording-v3-release-preflight.md)。
+
+### 2. 添加仓库与依赖
+
+在消费端 `settings.gradle.kts` 的仓库列表中加入本地路径，替换为实际检出目录：
+
+```kotlin
+maven {
+    name = "ReplayLocal"
+    url = uri("F:/AndroidSessionReplay/AndroidSessionReplay/build/maven-local")
+}
+```
+
+在消费端模块的 `build.gradle.kts` 中配置：
+
+```kotlin
+val replayVersion = "1.0.0-rc.1-local.20261205"
+dependencies {
+    implementation(platform("io.github.abdulla-abs:replay-bom:$replayVersion"))
+    implementation("io.github.abdulla-abs:replay-sdk")
+
+    // 按需要添加；Compose 或 Android 加密接入要求 API 24。
+    // implementation("io.github.abdulla-abs:replay-compose")
+    // implementation("io.github.abdulla-abs:replay-crypto")
+}
+```
+
+API 19 的基础原生录制也使用 `replay-sdk`，无需转向旧 legacy runtime。不要强制将传递依赖 `session-replay-api-base` 降到历史 `0.2.0`，它缺少当前采集器使用的隐私修订接口。旧 `session-replay-bom` 与新 `replay-bom` 属于不同版本体系。
+
+### 3. 开始、绑定和结束
+
+以下是单 Activity 的最小接入示例。宿主在用户授权并符合业务录制条件后调用 `startRecording()`，在业务结束时调用 `stopRecording()`。SDK 不提供全局 `initialize` 或 `release` 步骤。
+
+```kotlin
+import android.app.Activity
+import android.util.Log
+import `fun`.abbas.replay.sdk.VisualRecording
+import `fun`.abbas.replay.sdk.VisualRecordingResult
+import `fun`.abbas.replay.sdk.VisualReplay
+import `fun`.abbas.replay.sdk.VisualReplayConfig
+import `fun`.abbas.replay.sdk.VisualStartResult
+import java.io.File
+
+class ReplayActivity : Activity() {
+    private var recording: VisualRecording? = null
+    private var binding: VisualRecording.WindowBinding? = null
+
+    fun startRecording() {
+        if (recording != null) return
+        val result = VisualReplay.start(
+            this,
+            VisualReplayConfig(outputDirectory = File(filesDir, "replays-v3")),
+        ) { finished ->
+            recording = null
+            binding = null
+            when (finished) {
+                is VisualRecordingResult.Published -> {
+                    // finished.file 已完成发布，由宿主保存或导出。
+                    Log.i("Replay", "Published: ${finished.file.name}")
+                }
+                is VisualRecordingResult.Failed -> {
+                    Log.e("Replay", "Failed: ${finished.stage}", finished.cause)
+                }
+            }
+        }
+        when (result) {
+            is VisualStartResult.Started -> {
+                recording = result.recording
+                binding = result.recording.attach(window)
+                result.recording.recordEvent("screen:example")
+            }
+            VisualStartResult.Unsupported -> {
+                Log.w("Replay", "Requested protection is unsupported")
+            }
+        }
+    }
+
+    fun stopRecording() {
+        binding?.detach()
+        binding = null
+        recording?.takeUnless { it.isStopped }?.stop()
+    }
+
+    override fun onDestroy() {
+        stopRecording()
+        super.onDestroy()
+    }
+}
+```
+
+`start`、窗口绑定、事件写入、`pause/resume/stop` 和 `isStopped` 检查都在主线程调用，终态回调也在主线程。`stop()` 只发起停止并排空已接受工作，文件结果以 `start` 时传入的回调为准；容量、队列或场景限制也可能提前结束会话，需处理 `Published.reason` 与失败结果。
+
+跨 Activity 会话由宿主管理：前台绑定窗口，离开时 `detach()`，没有可采集窗口时调用 `pause()`，返回后重新绑定并 `resume()`。暂停保留时间轴时长。Activity/Dialog 用 `attach(window)`，Popup 在显示后用 `attachPopup(popup, ownerWindow)`，关闭时解绑。实际宿主示例见 [NativeReplaySession.kt](AndroidSessionReplay/app/src/main/java/fun/abbas/replay/NativeReplaySession.kt)。
+
+## 宿主事件、Compose 与隐私
+
+VSC3 不自动拦截点击、触摸、滚动或页面生命周期。视觉状态通过周期采集和重绘失效检查更新；如果回放需要操作标记，由宿主调用 `recordEvent(name, payloadJson)`。Demo 的触摸转发也由宿主实现。
+
+Compose 接入需要将同一个 `VisualComposeCapture` 实例加入 `VisualReplayConfig.adapters`，并在目标组件上配置 `Modifier.visualCapture`。普通文本可用 `visualText` 转换布局结果。示例见 [ComposeReplayActivity.kt](AndroidSessionReplay/app/src/main/java/fun/abbas/replay/ComposeReplayActivity.kt) 和[适配器实现](AndroidSessionReplay/replay-compose/src/main/java/fun/abbas/replay/compose/VisualComposeCapture.kt)。
+
+原生 View 使用 `ReplayPrivacy` 标记，支持继承的遮罩或阻断。原生 EditText 默认遮罩，密码内容保持保护，`FLAG_SECURE` 窗口不采集。Compose 的 `parentKey`、隐私标记和绘制供应函数同样需要显式配置，不能假设适配器会自动推断全部敏感内容。
+
+需要加密时仍调用同一个 `VisualReplay.start`，配置 `protection = ReplayProtection.EncryptedPortable` 和非空 `encryption` 提供器。可选库 `VisualAesGcm` 使用 AES-256-GCM，其密钥供应函数每次须返回新的 32 字节密钥副本，库会清零取得的副本。宿主负责原密钥保管和回放端分发。Android 加密要求 API 24 且提供器能力检查通过；不满足时返回 `Unsupported`，不会自动降为明文。实际接入见 [NativeReplaySession.kt](AndroidSessionReplay/app/src/main/java/fun/abbas/replay/NativeReplaySession.kt) 与[加密强停回归](docs/recording-v3-native-encrypted-force-stop.md)。
+
+## 文件、恢复与保留
+
+| 文件 | 当前用途 |
+| --- | --- |
+| `replay-*.vsc3` | 已发布的明文 VSC3 |
+| `replay-*.vsc3.enc` | 已发布的认证加密 VSC3 |
+| `*.vsc3.pending` / `*.vsc3.enc.pending` | 尚未发布或被中断的录制 |
+
+未指定目录时，SDK 写入 `filesDir/replays-v3`。默认 `captureImages = true`，图片写为独立 PNG 资源，当前选择 `VisualFormatRevision.V2`；关闭图片时使用 V1。两者均属于 VSC3 容器，与旧 JSON/Protobuf `.replay*` 格式不同。默认单文件上限为 64 MiB。
+
+应用可在后台线程调用 `VisualReplay.recoverPending(directory, encryption)`，校验并恢复中断文件的有效提交前缀。加密文件需要原密钥；恢复不会将损坏或缺密钥的文件降级为明文。恢复与完成结果都要由宿主处理，SDK 不自动上传或导出。
+
+`VisualReplayRetention.plan` 只根据宿主提供的“已确认取走”文件索引生成清理计划，默认不自动运行，也不删除文件。`VisualReplayRetentionPolicy` 的默认值为 7 天、20 份和 512 MiB，只有显式调用计划接口时生效；原件和导出副本分目录管理，不是合计全局容量限额。
+
+## 打开回放与历史兼容
+
+在仓库的 `SessionReplayPlayer/` 目录执行：
+
+```powershell
+.\gradlew.bat :desktopApp:run
+```
+
+Desktop Player 按内容识别 VSC3，支持 `.vsc3` 和加密 VSC3；加密文件需要对应的密钥。VSC3 由 `VisualRecordingReader` 按场景与资源读取，播放器不会重跑原 App。
+
+历史 `.replay`、`.replay.pb`、`.replay.enc` 的模型、解码和兼容逻辑仍在仓库中；桌面打开路径保留历史格式处理。`replay-import` 可把受支持历史文件转换成 VSC3，不代表旧容器就是新录制器的输出格式。Android、iOS 宿主目录仍保留，不能据此宣称它们已完成与 Desktop 同等的 VSC3 播放验收。
+
+## 仓库与验证入口
+
+仓库包含两套独立 Gradle 工程，使用各自的 wrapper：
+
+| 路径 | 内容 |
+| --- | --- |
+| [AndroidSessionReplay/](AndroidSessionReplay/) | SDK、共享契约、原生/Compose Demo 和消费端 fixture；使用 AGP 9.2.1、Gradle 9.4.1、Kotlin 2.2.10 |
+| [SessionReplayPlayer/](SessionReplayPlayer/) | Desktop 播放器、共享历史模型和格式导入；使用 Gradle 9.1.0 |
+| [tools/vsc3-consumer-fixture/](tools/vsc3-consumer-fixture/) | 从本地候选仓库解析制品的独立消费端 |
+| [fixtures/](fixtures/) | 格式与跨工程兼容性资料 |
+
+在 `AndroidSessionReplay/` 目录进行无设备检查：
+
+```powershell
+.\gradlew.bat :replay-sdk:testDebugUnitTest :replay-sdk:assembleRelease `
+  :replay-sdk:assembleDebugAndroidTest :replay-sdk:lintRelease --console=plain
+.\gradlew.bat :app:assembleDebug :replay-v3-smoke:assembleDebug --console=plain
+```
+
+`assembleDebugAndroidTest` 只构建测试 APK，不运行设备测试。当前分支回退后的 20 项 JVM 单测、Release 构建、测试 APK 构建和 Lint 已通过；本次 README 更新没有新增性能实测。API 19 APK 构建通过不等于 API 19 真机验收通过。
+
+## 文档导航
+
+| 内容 | 文档或源码 |
+| --- | --- |
+| VSC3 候选依赖、发布状态与迁移 | [候选发布说明](docs/recording-v3-release-notes.md)、[发布前检查](docs/recording-v3-release-preflight.md) |
+| 容器、场景和资源模型 | [VSC3 协议](docs/visual-scene-v3-protocol.md)、[VisualScene.kt](AndroidSessionReplay/replay-format/src/main/kotlin/fun/abbas/replay/format/VisualScene.kt) |
+| 原生窗口和应用会话 | [原生迁移记录](docs/recording-v3-native-migration.md)、[NativeReplaySession.kt](AndroidSessionReplay/app/src/main/java/fun/abbas/replay/NativeReplaySession.kt) |
+| Compose 能力与迁移 | [Compose 迁移](docs/recording-v3-compose-migration.md)、[VisualComposeCapture.kt](AndroidSessionReplay/replay-compose/src/main/java/fun/abbas/replay/compose/VisualComposeCapture.kt) |
+| 格式恢复和按需读取 | [VisualRecordingReader.kt](AndroidSessionReplay/replay-format/src/main/kotlin/fun/abbas/replay/format/VisualRecordingReader.kt) |
+| 当前采样、缓存与软预算 | [采集优化记录](docs/visual-scene-v3-capture-optimization-20261204.md) |
+| TV 设备、测试口径与逐轮数据 | [实测记录](docs/tv-performance-20261204.md)、[数据 JSON](docs/tv-performance-20261204.json) |
+| 已撤回实验的实现与风险 | [主线程与图片回传实验](docs/visual-scene-v3-main-thread-20261204.md) |
 
 ## 分支状态（2026-12-05）
 
@@ -90,163 +290,9 @@ CPU 按单核统计，100% 表示占满一个核心。内存为 PSS 快照，帧
 - SDK 本地验证版本为 `1.0.0-rc.1-tvscene.20261204.2`，最终 TV 包为 `2026120405`；常规对照使用诊断包 `2026120404` 和 `2026120406`。这些是本地验证制品，不代表正式发布。
 - 本轮保持业务列表、压缩算法、录制窗口和启停时机。文件保留 API 只生成清理计划，默认不删除历史录制。
 
-## 实机运行对比
+## 历史实机效果截图
 
 | |
 | :---: |
 | **实机界面**<br>![实机界面](screenshot/origin1.png) |
 | **Player 回放**<br>![Player 回放](screenshot/player1.png) |
-
-## 能力概览
-
-- 采集传统 View、Jetpack Compose，以及混合页面的结构化 UI 状态。
-- 记录点击、滚动、页面切换和生命周期等时间轴事件。
-- 使用完整快照与差量帧降低录制体积；采样与序列化解耦，允许在繁忙时丢帧以避免阻塞主线程。
-- 支持 JSON v1 和 Protobuf v1 载荷，以及带可移植密钥的 AES-256-GCM 加密封装。
-- 支持敏感文本、输入内容和图片的遮罩或排除策略。
-- 提供 Android、Desktop 与 iOS 宿主的 KMP 播放器；Desktop 是当前主要使用入口。
-
-## 仓库结构
-
-| 目录 | 作用 |
-| --- | --- |
-| [AndroidSessionReplay/](AndroidSessionReplay/) | Android Recorder SDK、Demo 和消费者集成 fixture |
-| [SessionReplayPlayer/](SessionReplayPlayer/) | KMP 解码与回放播放器 |
-| [fixtures/](fixtures/) | 跨项目格式、加密和兼容性测试数据 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本与兼容性变更 |
-| [BUSINESS_PLAN.md](BUSINESS_PLAN.md) | 产品目标、阶段和验收标准 |
-
-## 快速开始：录制一段会话
-
-SDK 有两条运行时线路。每个 App **只能选择其中一条**：
-
-| 线路 | 最低 API | 适用范围 |
-| --- | --- | --- |
-| 现代线路 | 24 | View + Compose、Protobuf、可移植加密、多窗口 |
-| Legacy 线路 | 19 | 仅 View、明文录制、恢复和完整性检查 |
-
-### 1. 添加依赖
-
-现代线路需要 API、core 与文件输出模块。请将 `<version>` 替换为需要使用的已发布版本。
-
-```kotlin
-implementation("io.github.abdulla-abs:session-replay-api:<version>")
-implementation("io.github.abdulla-abs:session-replay-core:<version>")
-implementation("io.github.abdulla-abs:session-replay-file:<version>")
-```
-
-API 19 项目改用同版本的 `session-replay-api-legacy`、`session-replay-core-legacy` 和 `session-replay-file-legacy`。Legacy 不支持 Compose、Android Keystore 加密或可移植加密；请求这些能力会明确返回 `Unsupported`，绝不会降级为明文。
-
-### 2. 在 Application 初始化
-
-下面以现代线路的明文录制为例。生产环境优先使用加密输出；示例项目可参考 [DemoApp.kt](AndroidSessionReplay/app/src/main/java/fun/abbas/replay/DemoApp.kt)。
-
-```kotlin
-class App : Application() {
-    override fun onCreate() {
-        super.onCreate()
-
-        SessionReplay.initialize(
-            application = this,
-            config = SessionReplayConfig(
-                sampleIntervalMs = 100L,
-                fullSnapshotIntervalMs = 1_000L,
-                outputDirectory = File(cacheDir, "replays").also { it.mkdirs() },
-            ),
-        )
-    }
-}
-```
-
-在应用启动时也应调用 `SessionReplay.scheduleRecoverPending(...)`，以便在进程被杀死后恢复尚未完成发布的录制文件。完整初始化、加密和恢复用法见 Demo。
-
-### 3. 按用户意图开始和结束录制
-
-```kotlin
-SessionReplay.setScreen("Checkout")
-
-SessionReplay.start(
-    output = ReplayOutput(replayDir, "checkout.replay"),
-    session = ReplaySession(
-        screenName = "Checkout",
-        fileName = "checkout.replay",
-    ),
-) { result ->
-    // ReplayStartResult.Success 或 ReplayStartResult.Failure
-}
-
-// 在用户结束录制或达到你的业务边界时调用。
-SessionReplay.stop { result ->
-    // ReplayStopResult.Success 中包含最终文件；处理 Failure。
-}
-```
-
-`stop` 的回调代表最终文件已经完成写入。应用退出时调用 `release()` 释放进程级录制器。对于 Dialog、Popup 和 Compose 专项采集，请以 Demo 和公开 API 为准接入；不要依赖 core 或 file 模块的内部类型。
-
-## 打开回放文件
-
-Desktop Player 是最直接的验证方式：
-
-```powershell
-cd SessionReplayPlayer
-./gradlew :desktopApp:run
-```
-
-在播放器中打开 `.replay`、`.replay.pb` 或 `.replay.enc` 文件，并在时间轴上查看结构化界面、事件和属性。加密文件需要相匹配的可移植密钥材料；缺少密钥时播放器会提示需要密钥，不会尝试以明文打开。
-
-播放器的构建、各平台入口和测试命令见 [SessionReplayPlayer/README.md](SessionReplayPlayer/README.md)。
-
-## 录制与文件模型
-
-| 文件 | 含义 |
-| --- | --- |
-| `.replay` | JSON v1 明文回放 |
-| `.replay.pb` | Protobuf v1 明文回放 |
-| `.replay.enc` | 经过版本化 AEAD 封装的加密回放，内部可为 JSON 或 Protobuf |
-
-录制器在主线程读取 UI；编码、压缩、加密和文件 I/O 在后台执行。交互事件仅用于提示界面可能发生变化，最终状态在绘制前确认。这个设计优先保证应用流畅度，而非视频式的 30/60 FPS 完整采样。
-
-## 隐私与安全
-
-会话回放可能包含高度敏感的信息。接入前请明确征得用户同意，并在采集前配置好脱敏策略：
-
-- 对密码、令牌、个人资料和支付信息使用文本遮罩或直接排除。
-- 为敏感图片和自定义渲染内容设置遮罩或阻断。
-- 生产环境使用 `startEncrypted` 和受控的可移植密钥分发流程。
-- 将回放文件视为敏感数据：限制导出、传输、保留周期和访问权限。
-
-加密封装及本地恢复策略见 [可移植加密实现说明](SessionReplayPlayer/docs/IMPLEMENTATION_PORTABLE_REPLAY_ENCRYPTION.md)。
-
-## 重要边界
-
-- 不回放原始业务逻辑、网络请求或用户操作本身。
-- 不通过 `AccessibilityService` 读取其他 App。
-- 不以逐像素视频为目标；自定义 Canvas 的视觉结果不保证完全还原。
-- 在设备繁忙时允许跳过采样帧，避免主线程积压。
-
-## 文档导航
-
-| 想了解什么 | 文档 |
-| --- | --- |
-| Recorder 模块、依赖方向和 ABI 约束 | [模块架构](AndroidSessionReplay/docs/MODULE_ARCHITECTURE.md) |
-| API 19 兼容性 | [API19_COMPATIBILITY.md](AndroidSessionReplay/docs/API19_COMPATIBILITY.md) |
-| 回放格式与版本策略 | [REPLAY_FORMAT.md](SessionReplayPlayer/docs/REPLAY_FORMAT.md)、[FORMAT_COMPATIBILITY.md](SessionReplayPlayer/docs/FORMAT_COMPATIBILITY.md) |
-| Player 架构与渲染 | [ARCHITECTURE.md](SessionReplayPlayer/docs/ARCHITECTURE.md)、[RENDERING_MODEL.md](SessionReplayPlayer/docs/RENDERING_MODEL.md) |
-| Player 产品需求与测试 | [PRODUCT_REQUIREMENTS.md](SessionReplayPlayer/docs/PRODUCT_REQUIREMENTS.md)、[TEST_PLAN.md](SessionReplayPlayer/docs/TEST_PLAN.md) |
-| Protobuf 与实施路线 | [IMPLEMENTATION_BINARY_PROTOBUF.md](SessionReplayPlayer/docs/IMPLEMENTATION_BINARY_PROTOBUF.md)、[IMPLEMENTATION_ROADMAP.md](SessionReplayPlayer/docs/IMPLEMENTATION_ROADMAP.md) |
-
-## 开发与验证
-
-仓库包含两套独立 Gradle 工程。请在对应目录运行命令：
-
-```powershell
-# 启动 Desktop Player
-cd SessionReplayPlayer
-./gradlew :desktopApp:run
-
-# 构建 Android Recorder Demo
-cd ../AndroidSessionReplay
-./gradlew :app:assembleDebug
-```
-
-跨端 fixture、格式冻结与加密兼容性资料位于 [fixtures/](fixtures/) 和播放器文档中。
