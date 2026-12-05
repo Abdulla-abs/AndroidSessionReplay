@@ -40,10 +40,7 @@ internal class CaptureWindow(
     private val popup: PopupWindow? = null,
 ) {
     val identity: Any get() = popup ?: owner
-    var viewIds = IdentityHashMap<View, Long>()
-    var spareViewIds = IdentityHashMap<View, Long>()
-
-    fun clearViewIds() { viewIds.clear(); spareViewIds.clear() }
+    val viewIds = IdentityHashMap<View, Long>()
     var active = true
     private var observedRoot: View? = null
     private var observer: ViewTreeObserver? = null
@@ -105,7 +102,6 @@ internal class NativeSceneCapture(
     private val textCache = IdentityHashMap<TextView, CachedText>()
     private val location = IntArray(2)
     private val clip = Rect()
-    private val clips = CaptureClipStack()
     internal val cachedTextCount get() = textCache.size
     internal val imageCandidateCount get() = images.size
     val imagesInFlight get() = inFlight
@@ -173,7 +169,7 @@ internal class NativeSceneCapture(
     ): VisualWindow? {
         val root = binding.root()
         if (root == null || !root.isAttachedToWindow || !root.isShown) {
-            binding.clearViewIds()
+            binding.viewIds.clear()
             return null
         }
         root.getLocationOnScreen(location)
@@ -181,19 +177,13 @@ internal class NativeSceneCapture(
         val top = location[1].toFloat()
         val bounds = VisualRect(left, top, left + root.width, top + root.height)
         val elements = ArrayList<VisualElement>()
-        val visible = binding.spareViewIds
-        visible.clear()
-        clips.restore(0)
-        clips.push(viewport)
-        clips.push(bounds)
-        try {
-            walk(root, binding, root, left, top, root.alpha,
-                ReplayPrivacyMode.Default, observation, visible, elements, 0)
-        } finally { clips.restore(0) }
-        val previous = binding.viewIds
-        binding.viewIds = visible
-        binding.spareViewIds = previous
-        previous.clear()
+        val visible = IdentityHashMap<View, Long>()
+        walk(
+            root, binding, root, left, top, root.alpha, listOf(viewport, bounds),
+            ReplayPrivacyMode.Default, observation, visible, elements, 0,
+        )
+        binding.viewIds.clear()
+        binding.viewIds.putAll(visible)
         return VisualWindow(binding.id, binding.generation, bounds, elements)
     }
 
@@ -204,6 +194,7 @@ internal class NativeSceneCapture(
         left: Float,
         top: Float,
         alpha: Float,
+        parentClips: List<VisualRect>,
         inherited: ReplayPrivacyMode,
         observation: Observation,
         visible: IdentityHashMap<View, Long>,
@@ -214,90 +205,86 @@ internal class NativeSceneCapture(
         if (depth >= 64 || ++observation.visits > 32_768) throw VisualSceneLimit()
         val parent = view.parent as? ViewGroup
         val bounds = VisualRect(left, top, left + view.width, top + view.height)
-        val clipDepth = clips.size
-        try {
-            if (view !== root && parent?.clipChildren == true) clips.push(bounds)
-            val hasClip = if (Build.VERSION.SDK_INT >= 23) Api23.clipBounds(view, clip)
-                else view.clipBounds?.let { clip.set(it); true } ?: false
-            if (hasClip) {
-                if (clip.isEmpty) return
-                clips.push(VisualRect(left + clip.left, top + clip.top, left + clip.right, top + clip.bottom))
+        var clips = parentClips
+        if (view !== root && parent?.clipChildren == true) clips = clips + bounds
+        val hasClip = if (Build.VERSION.SDK_INT >= 23) Api23.clipBounds(view, clip)
+            else view.clipBounds?.let { clip.set(it); true } ?: false
+        if (hasClip) {
+            if (clip.isEmpty) return
+            clips = clips + VisualRect(left + clip.left, top + clip.top, left + clip.right, top + clip.bottom)
+        }
+        val mode = view.effectiveMode(inherited)
+        val password = view.isPassword()
+        val protected = password || mode == ReplayPrivacyMode.Mask || mode == ReplayPrivacyMode.Block
+        val onScreen = clips.intersects(bounds)
+        if (onScreen) {
+            val baseId = (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it } * 32_768
+            fun add(slot: Int, paint: VisualPaint) {
+                val element = VisualElement(baseId + slot, bounds, alpha.coerceAtMost(1f), clips, paint)
+                observation.add(element)
+                elements += element
             }
-            val mode = view.effectiveMode(inherited)
-            val password = view.isPassword()
-            val protected = password || mode == ReplayPrivacyMode.Mask || mode == ReplayPrivacyMode.Block
-            val onScreen = clips.intersects(bounds)
-            if (onScreen) {
-                val baseId = (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it } * 32_768
-                val elementClips = if (protected || view is TextView || (captureImages && view is ImageView) ||
-                    view.background is ColorDrawable) clips.snapshot() else emptyList()
-                fun add(slot: Int, paint: VisualPaint) {
-                    val element = VisualElement(baseId + slot, bounds, alpha.coerceAtMost(1f), elementClips, paint)
-                    observation.add(element)
-                    elements += element
+            if (protected || (view is EditText && mode != ReplayPrivacyMode.Unmask)) {
+                add(1, VisualPaint.Redaction)
+            } else {
+                (view.background as? ColorDrawable)?.color?.let { add(0, VisualPaint.Fill(it)) }
+                if (view is TextView) {
+                    val started = if (performance != null) System.nanoTime() else 0L
+                    captureText(view) { line, paint -> add(3 + line, paint) }
+                    performance?.let { it.textNanos += System.nanoTime() - started }
                 }
-                if (protected || (view is EditText && mode != ReplayPrivacyMode.Unmask)) {
-                    add(1, VisualPaint.Redaction)
-                } else {
-                    (view.background as? ColorDrawable)?.color?.let { add(0, VisualPaint.Fill(it)) }
-                    if (view is TextView) {
-                        val started = if (performance != null) System.nanoTime() else 0L
-                        captureText(view) { line, paint -> add(3 + line, paint) }
-                        performance?.let { it.textNanos += System.nanoTime() - started }
-                    }
-                    if (captureImages && view is ImageView) {
-                        val drawable = view.drawable
-                        if (drawable != null && supported(drawable)) {
-                            val id = baseId + 2
-                            val privacy = ReplayPrivacy.revision()
-                            val current = images[id]
-                            val candidate = if (current?.matches(drawable, privacy) == true) current else {
-                                current?.dispose()
-                                ImageCandidate(id, nextRevision++, binding, root, view, drawable,
-                                    ImageAppearance(view, drawable), privacy)
-                                    .also { images[id] = it }
-                            }
-                            observation.revisions[id] = candidate.revision
-                            add(2, VisualPaint.Image(null))
+                if (captureImages && view is ImageView) {
+                    val drawable = view.drawable
+                    if (drawable != null && supported(drawable)) {
+                        val id = baseId + 2
+                        val privacy = ReplayPrivacy.revision()
+                        val current = images[id]
+                        val candidate = if (current?.matches(drawable, privacy) == true) current else {
+                            current?.dispose()
+                            ImageCandidate(id, nextRevision++, binding, root, view, drawable,
+                                ImageAppearance(view, drawable), privacy)
+                                .also { images[id] = it }
                         }
+                        observation.revisions[id] = candidate.revision
+                        add(2, VisualPaint.Image(null))
                     }
                 }
             }
-            if (mode == ReplayPrivacyMode.Block || password || view !is ViewGroup) return
-            for (adapter in adapters) {
-                val adapted = adapter.capture(view, mode) ?: continue
-                val baseId = (visible[view] ?: (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it }) * 32_768
-                val ids = HashSet<Long>()
-                for (element in adapted) {
-                    // Adapter hosts are ViewGroups; slots 0 and 1 hold background/redaction.
-                    require(element.id in 2L..32767L && ids.add(element.id)) { "Invalid adapter element ID" }
-                    require(element.alpha.isFinite() && element.alpha in 0f..1f)
-                    if (((element.paint as? VisualPaint.Text)?.text?.length ?: 0) > 65_536) throw VisualSceneLimit()
-                    val captured = element.copy(id = baseId + element.id, alpha = alpha.coerceAtMost(1f) * element.alpha,
-                        clips = clips.snapshot() + bounds + element.clips)
-                    observation.add(captured)
-                    elements += captured
-                }
-                return
+        }
+        if (mode == ReplayPrivacyMode.Block || password || view !is ViewGroup) return
+        for (adapter in adapters) {
+            val adapted = adapter.capture(view, mode) ?: continue
+            val baseId = (visible[view] ?: (binding.viewIds[view] ?: nextViewId++).also { visible[view] = it }) * 32_768
+            val ids = HashSet<Long>()
+            for (element in adapted) {
+                // Adapter hosts are ViewGroups; slots 0 and 1 hold background/redaction.
+                require(element.id in 2L..32767L && ids.add(element.id)) { "Invalid adapter element ID" }
+                require(element.alpha.isFinite() && element.alpha in 0f..1f)
+                if (((element.paint as? VisualPaint.Text)?.text?.length ?: 0) > 65_536) throw VisualSceneLimit()
+                val captured = element.copy(id = baseId + element.id, alpha = alpha.coerceAtMost(1f) * element.alpha,
+                    clips = clips + bounds + element.clips)
+                observation.add(captured)
+                elements += captured
             }
-            if (view.clipsPadding(sdkInt)) {
-                val right = view.width - view.paddingRight
-                val bottom = view.height - view.paddingBottom
-                if (right <= view.paddingLeft || bottom <= view.paddingTop) return
-                if (view.paddingLeft != 0 || view.paddingTop != 0 || view.paddingRight != 0 || view.paddingBottom != 0) {
-                    clips.push(VisualRect(left + view.paddingLeft, top + view.paddingTop, left + right, top + bottom))
-                }
+            return
+        }
+        if (view.clipsPadding(sdkInt)) {
+            val right = view.width - view.paddingRight
+            val bottom = view.height - view.paddingBottom
+            if (right <= view.paddingLeft || bottom <= view.paddingTop) return
+            if (view.paddingLeft != 0 || view.paddingTop != 0 || view.paddingRight != 0 || view.paddingBottom != 0) {
+                clips = clips + VisualRect(left + view.paddingLeft, top + view.paddingTop, left + right, top + bottom)
             }
-            for (index in 0 until view.childCount) {
-                val child = view.getChildAt(index)
-                walk(
-                    child, binding, root,
-                    left + child.left + child.translationX - view.scrollX,
-                    top + child.top + child.translationY - view.scrollY,
-                    alpha * child.alpha, mode, observation, visible, elements, depth + 1,
-                )
-            }
-        } finally { clips.restore(clipDepth) }
+        }
+        for (index in 0 until view.childCount) {
+            val child = view.getChildAt(index)
+            walk(
+                child, binding, root,
+                left + child.left + child.translationX - view.scrollX,
+                top + child.top + child.translationY - view.scrollY,
+                alpha * child.alpha, clips, mode, observation, visible, elements, depth + 1,
+            )
+        }
     }
 
     private fun captureText(view: TextView, emit: (Int, VisualPaint.Text) -> Unit) {
@@ -432,6 +419,20 @@ internal class NativeSceneCapture(
                 view.drawable === drawable && supported(drawable) && privacy == ReplayPrivacy.revision() &&
                 allowed(root, view) && appearance.matches(view, drawable)
     }
+}
+
+private fun List<VisualRect>.intersects(bounds: VisualRect): Boolean {
+    var left = bounds.left
+    var top = bounds.top
+    var right = bounds.right
+    var bottom = bounds.bottom
+    for (clip in this) {
+        left = maxOf(left, clip.left)
+        top = maxOf(top, clip.top)
+        right = minOf(right, clip.right)
+        bottom = minOf(bottom, clip.bottom)
+    }
+    return right > left && bottom > top
 }
 
 private fun Window.isSecure() = attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0

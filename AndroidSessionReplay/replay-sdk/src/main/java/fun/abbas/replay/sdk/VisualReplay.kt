@@ -106,8 +106,6 @@ class VisualRecording internal constructor(
     private val main = Handler(Looper.getMainLooper())
     private val startedAt = SystemClock.uptimeMillis()
     private val queue = CaptureQueue(config.collectDiagnostics)
-    // NativeSceneCapture admits at most two outstanding image jobs, including completed results.
-    private val imageBindings = CaptureMailbox<ImageBinding>(2)
     private val diagnostics = if (config.collectDiagnostics) Diagnostics() else null
     private val capture = NativeSceneCapture(config.captureImages, adapters = config.adapters.toList(),
         performance = diagnostics?.performance)
@@ -184,8 +182,6 @@ class VisualRecording internal constructor(
         requireMainThread()
         check(!stopped)
         if (paused) return
-        drainImageBindings()
-        if (stopped) return
         recordEvent("recording:pause")
         paused = true
         captureEpoch++
@@ -209,7 +205,6 @@ class VisualRecording internal constructor(
     /** Stops sampling and drains already accepted work before publication. */
     fun stop() {
         requireMainThread()
-        if (!stopped) drainImageBindings()
         // Preserve the end of a quiet (or paused) interval even when no scene was sampled.
         if (!stopped) offer(Work.Event(elapsed(), "recording:stop"))
         requestStop(VisualEndReason.Stopped)
@@ -239,7 +234,7 @@ class VisualRecording internal constructor(
             current.stopWatching()
             cadence.invalidate()
             current.active = false
-            current.clearViewIds()
+            current.viewIds.clear()
             if (retired.size == 64) retired.removeFirst()
             retired.addLast(RetiredWindow(WeakReference(current.identity), current.id, current.generation))
         }
@@ -251,15 +246,12 @@ class VisualRecording internal constructor(
         if (stopped || paused) return@captureTrace
         val now = SystemClock.uptimeMillis()
         val started = System.nanoTime()
+        if (queue.hasBackpressure()) {
+            diagnostics?.performance?.let { it.backpressureSkips++ }
+            main.postDelayed(sample, 100L)
+            return@captureTrace
+        }
         try {
-            // Reuse the existing main-thread wakeup rather than posting one message per image.
-            drainImageBindings()
-            if (stopped) return@captureTrace
-            if (queue.hasBackpressure()) {
-                diagnostics?.performance?.let { it.backpressureSkips++ }
-                main.postDelayed(sample, 100L)
-                return@captureTrace
-            }
             windows.values.forEach { it.watchChanges(invalidateCapture) }
             val privacy = ReplayPrivacy.revision()
             if (privacy != privacyRevision) {
@@ -329,7 +321,6 @@ class VisualRecording internal constructor(
 
     private fun clearCapture() {
         stopped = true
-        imageBindings.close()
         main.removeCallbacks(sample)
         capture.clear()
         windows.values.forEach(CaptureWindow::stopWatching)
@@ -379,11 +370,7 @@ class VisualRecording internal constructor(
                         is Work.Scene -> scenes.observe(work.time, work.scene)
                         is Work.Event -> writer.appendEvent(work.time, work.name, work.payloadJson)
                         is Work.Pixels -> captureTrace("VSC3.prepare") {
-                            val prepared = work.image.pixels.prepare(scenes)
-                            val binding = ImageBinding(work.image.id, work.image.revision, work.epoch, prepared)
-                            // A closed mailbox means capture has stopped. Dropping its detached result
-                            // does not retain a View, bitmap or callback in the main message queue.
-                            check(imageBindings.offer(binding) || imageBindings.isClosed)
+                            postImageBinding(work.image, work.epoch, work.image.pixels.prepare(scenes))
                         }
                         is Work.BindImage -> scenes.bind(work.time, work.id, work.revision, work.image)
                     }
@@ -400,20 +387,17 @@ class VisualRecording internal constructor(
         }
     }
 
-    private fun drainImageBindings() {
-        // At most two items, bounded by the capture in-flight limit. Revalidate on the main
-        // thread before binding; epoch, privacy, appearance and attachment may have changed.
-        repeat(2) {
-            if (stopped) return
-            val binding = imageBindings.poll() ?: return
-            val accepted = captureTrace("VSC3.acceptImage") { capture.accept(binding.id, binding.revision) }
-            if (accepted && !paused && binding.epoch == captureEpoch) {
-                offer(Work.BindImage(elapsed(), binding.id, binding.revision, binding.prepared))
+    private fun postImageBinding(image: NativeSceneCapture.ImageJob, epoch: Long, prepared: PreparedImage) {
+        val id = image.id
+        val revision = image.revision
+        main.post {
+            val accepted = captureTrace("VSC3.acceptImage") { capture.accept(id, revision) }
+            if (accepted && !stopped && !paused && epoch == captureEpoch) {
+                offer(Work.BindImage(elapsed(), id, revision, prepared))
             }
         }
     }
 
-    private data class ImageBinding(val id: Long, val revision: Long, val epoch: Long, val prepared: PreparedImage)
     private data class RetiredWindow(val identity: WeakReference<Any>, val id: Long, val generation: Long)
 }
 

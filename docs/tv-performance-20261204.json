@@ -1262,5 +1262,15 @@
     "not temperature/network/frequency/JIT controlled",
     "no game or API 19 device or Release acceptance",
     "raw app logs, APKs and recordings retained in local archives, excluded from repository"
-  ]
+  ],
+  "branch_disposition": {
+    "date": "2026-12-05",
+    "working_branch": "release/1.0.0-rc.1",
+    "restored_scope": "before second-round clip stack, view ID double buffering, and image mailbox experiment; first optimization retained",
+    "experiment_branch": "codex/replay-performance-experiment-20261205",
+    "experiment_commit": "ef560be1ea042d0bc6c27b3a3cf429e4fca42a9a",
+    "master_unchanged": true,
+    "device_reinstalled": false,
+    "new_performance_measurements": false
+  }
 }
